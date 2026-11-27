@@ -723,7 +723,7 @@ async function start() {
   else if (!target.newChat) { current={...current,...target,newChat:undefined,initialModes:undefined};modePicker.refresh();followCurrent();void pollQuestions();void pollApprovals();void loadModels(); }
   void delivery.flush();
   void incoming.open().catch(failed);
-  if (globalThis.Notification?.permission === 'granted') void enablePush(true);
+  if (globalThis.Notification?.permission === 'granted') void restorePush();
 }
 async function createChat(cwd = state.workspace || undefined) {
   if(current?.newChat && !current.queued && current.cwd===cwd)return current;
@@ -1437,65 +1437,82 @@ function renderApprovals(items) {
 }
 setInterval(() => { void pollQuestions(); pollApprovals().catch(() => {}); }, 4000);
 
-// 通知开关：只有用户点过才申请权限（iOS 上必须在用户手势里申请）。
-// 关键区别：页面里的 Notification 只在这页活着时有效，切后台就被系统挂起；
-// 真正常驻的是 Web Push —— 注册 Service Worker 的 PushManager 订阅，交给网关在回合结束时发。
+function pushTestLabel(test) {
+  if (test.state === 'scheduled') return Date.now() - test.at < 90000 ? '等待网关发送' : '未取得投递回执，请重试';
+  if (test.state === 'accepted') return '推送服务已接受' + (test.status ? ' · HTTP ' + test.status : '');
+  if (test.state === 'expired') return '订阅已失效，请重新开启';
+  return test.status ? '推送服务拒绝 · HTTP ' + test.status + (test.reason ? ' · ' + test.reason : '') : '网关未取得推送服务回执';
+}
+
+function samePushKey(subscription, key) {
+  const saved = subscription?.options?.applicationServerKey;
+  return !saved || b64(saved) === key;
+}
+
+async function registerPush(subscription, generation) {
+  if (generation !== authGeneration) return;
+  const {endpoint, keys} = subscription.toJSON();
+  await client.pushSubscribe({ endpoint, keys, agent: navigator.userAgent.slice(0,120) });
+  if (generation === authGeneration) webPushActive = true;
+}
+
+async function restorePush() {
+  const generation = authGeneration;
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration('/m/');
+    const local = await reg?.pushManager?.getSubscription();
+    if (!local || generation !== authGeneration) return;
+    const status = await client.call('push/status', {endpoint:local.endpoint});
+    if (generation !== authGeneration || status.lastTest?.state === 'expired') return;
+    if (status.subscriptions) { webPushActive = true; return; }
+    const {publicKey} = await client.pushKey();
+    if (publicKey && samePushKey(local, publicKey)) await registerPush(local, generation);
+  } catch { /* Opening notification settings offers an explicit retry. */ }
+}
+
 async function pushSettings() {
+  const generation = authGeneration;
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  const result = await client.call('push/status');
-  const registration = supported ? await navigator.serviceWorker.getRegistration('/m/') : null;
-  const local = await registration?.pushManager?.getSubscription();
-  const enrolled = !!local && Notification.permission === 'granted' && result.subscriptions > 0;
+  const reg = supported ? await navigator.serviceWorker.getRegistration('/m/') : null;
+  const local = await reg?.pushManager?.getSubscription();
+  const [result, keyInfo] = await Promise.all([
+    client.call('push/status', local ? { endpoint: local.endpoint } : {}),
+    reg ? client.pushKey() : null,
+  ]);
+  if (generation !== authGeneration) return;
+  const key = keyInfo?.publicKey;
+  const matchingKey = samePushKey(local, key);
+  const enrolled = !!local && matchingKey && Notification.permission === 'granted' && result.subscriptions > 0;
   webPushActive = enrolled;
   const items = [];
-  if (!supported) items.push({label:'请从 iPhone 主屏幕打开后开启推送'});
+  if (result.lastTest) {
+    const test = result.lastTest, time = new Date(test.at).toLocaleTimeString();
+    items.push({label:pushTestLabel(test), hint:'最近测试 · ' + time + ' · 点按刷新', leave:true, run:pushSettings});
+  }
+  if (!supported) items.push({label:'在 iPhone 上，请从主屏幕图标打开通知设置'});
   else if (Notification.permission === 'denied') items.push({label:'请在系统通知设置中允许 DSH Mobile'});
-  else if (!result.available) items.push({label:'Mac 尚未配置后台推送'});
-  else {
-    items.push({label:enrolled ? '重新登记本机订阅' : '开启这台设备的后台推送', leave:true, run:askNotify});
-    if (enrolled) items.push({label:'发送测试通知到这台设备', hint:'10 秒后发送，留出锁屏时间', leave:true, run:async () => {
-      const result = await client.call('push/test',{delaySeconds:10,session:current?.newChat ? undefined : current?.id});
-      notice(result.scheduled ? '已安排，立即锁屏，10 秒后查看通知' : result.sent ? '推送服务已接收，请查看本机通知' : '推送未送达，请重新登记订阅');
+  else if (!result.available || !key) items.push({label:!reg ? '页面正在准备推送，请稍后再打开' : 'Mac 尚未配置后台推送'});
+  else if (local && (!matchingKey || result.lastTest?.state === 'expired')) {
+    items.push({label:'重置本机失效的订阅', leave:true, run:async () => {
+      await local.unsubscribe();
+      await client.pushUnsubscribe(local.endpoint);
+      webPushActive = false;
+      await pushSettings();
+    }});
+  } else {
+    const applicationServerKey = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    items.push({label:enrolled ? '重新登记本机订阅' : '开启这台设备的后台推送', leave:true, run:async () => {
+      // In Safari subscribe must start in the tap handler. Fetch the key and registration before drawing the button.
+      const subscription = local || await reg.pushManager.subscribe({userVisibleOnly:true, applicationServerKey});
+      await registerPush(subscription, generation);
+      if (generation === authGeneration) notice('本机已登记后台推送');
+    }});
+    if (enrolled) items.push({label:'发送测试通知到这台设备', hint:'10 秒后发送，可以先关闭窗口或锁屏', leave:true, run:async () => {
+      const delivery = await client.call('push/test',{endpoint:local.endpoint,delaySeconds:10,session:current?.newChat ? undefined : current?.id});
+      notice(delivery.scheduled ? '已安排，10 秒后发送。可回到通知设置查看回执' : delivery.sent ? '推送服务已接受' : '推送未送达，请查看回执');
     }});
   }
   openSheet(enrolled ? '后台推送已登记' : '后台推送未登记', items);
-}
-async function askNotify() {
-  if (typeof Notification === 'undefined') { notice('这个浏览器不支持系统通知，先装到主屏再试'); return; }
-  if (Notification.permission === 'denied') { notice('通知被拒绝了，去 iOS 设置 → 通知 → 这个网站 打开'); return; }
-  const permission = Notification.permission === 'granted'
-    ? 'granted' : await Notification.requestPermission();
-  if (permission !== 'granted') { notice('通知被拒绝，可在系统设置里改'); return; }
-  const outcome = await enablePush();
-  notice(outcome);
-}
-
-// 把浏览器的推送订阅交给网关；失败了要说清楚，别让「已开启」骗人。
-async function enablePush(existingOnly=false) {
-  try {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return '这台设备不支持后台推送';
-    const registration = await navigator.serviceWorker.ready;
-    const { publicKey } = await client.pushKey().catch(() => ({}));
-    if (!publicKey) return 'Mac 尚未配置推送密钥，后台推送未登记';
-    const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), ch => ch.charCodeAt(0));
-    let subscription = await registration.pushManager.getSubscription();
-    if (!subscription && existingOnly) { webPushActive = false; return; }
-    if (!subscription) {
-      subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    }
-    await client.pushSubscribe({
-      endpoint: subscription.endpoint,
-      keys: {
-        p256dh: subscription.toJSON().keys.p256dh,
-        auth: subscription.toJSON().keys.auth,
-      },
-      agent: navigator.userAgent.slice(0, 120),
-    });
-    webPushActive=true;
-    return '已开启后台推送：关掉页面也能收到回复提醒';
-  } catch (error) {
-    return '推送订阅失败：' + (error.message || error);
-  }
 }
 
 // 点通知回到对应会话（SW 里 postMessage 过来，或从 URL 的 #session= 进）。

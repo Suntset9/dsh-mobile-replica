@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createDecipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto';
+import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +60,7 @@ test('推送载荷能被浏览器那一侧解开（aes128gcm + VAPID）', async 
   try {
     const result = await push.notify({ title: '会话有新回复', body: '好了，改完了。', sessionId: 'session-1' });
     assert.deepEqual(result, { sent: 1, dead: 0, total: 1 });
+    await push.notify({ title: '第二条' });
   } finally {
     globalThis.fetch = original;
   }
@@ -68,6 +69,17 @@ test('推送载荷能被浏览器那一侧解开（aes128gcm + VAPID）', async 
   const header = options.headers;
   assert.equal(header['Content-Encoding'], 'aes128gcm');
   assert.match(header.Authorization, /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]+$/);
+  assert.equal(captured[1].options.headers.Authorization, header.Authorization);
+  const [protectedHeader, claim, signature] = header.Authorization.slice(8).split(',')[0].split('.');
+  const jwt = JSON.parse(Buffer.from(claim, 'base64url'));
+  assert.equal(jwt.sub, process.env.REPLICA_PUSH_CONTACT || 'https://github.com/Suntset9');
+  assert.equal(jwt.aud, new URL(browser.endpoint).origin);
+  assert.ok(jwt.exp * 1000 > Date.now() && jwt.exp * 1000 < Date.now() + 86400000);
+  const point = Buffer.from(push.publicKey(), 'base64url');
+  const publicKey = createPublicKey({ format: 'jwk', key: { kty:'EC', crv:'P-256',
+    x:point.subarray(1,33).toString('base64url'), y:point.subarray(33).toString('base64url') } });
+  assert.ok(verify('sha256', Buffer.from(protectedHeader + '.' + claim),
+    {key:publicKey, dsaEncoding:'ieee-p1363'}, Buffer.from(signature, 'base64url')));
   const payload = JSON.parse(decrypt(browser, options.body));
   assert.equal(payload.title, '会话有新回复');
   assert.equal(payload.body, '好了，改完了。');

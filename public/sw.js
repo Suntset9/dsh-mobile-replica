@@ -1,4 +1,4 @@
-const cacheName = 'replica-shell-0.21.0';
+const cacheName = 'replica-shell-0.21.1';
 const files = ['/m/', '/m/app.js', '/m/text-input.js', '/m/child-view.js', '/m/client.js', '/m/markdown.js',
   '/m/markdown-controls.js', '/m/model-picker.js', '/m/session-modes.js', '/m/effort-slider.js', '/m/message-tools.js', '/m/mobile-ui.js', '/m/workspace-picker.js', '/m/operations.js', '/m/review-tools.js', '/m/references.js', '/m/more-tools.js', '/m/archive.js', '/m/outbox.js', '/m/phone-delivery.js', '/m/history.js', '/m/offline-history.js', '/m/share-import.js', '/m/sidebar-folds.js', '/m/interactions.js', '/m/heal.js', '/m/bridge.js', '/m/protocol.js', '/m/style.css', '/m/app.webmanifest', '/m/icon-192.png', '/m/icon-512.png'];
 self.addEventListener('install', event => event.waitUntil((async () => {

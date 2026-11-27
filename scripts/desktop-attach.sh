@@ -1,8 +1,8 @@
 #!/bin/bash
 # 重启桌面宿主之后跑这个：自动找出网关现在挂在哪个端口，顺便打印新的配对码。
 set -uo pipefail
-NODE=/Applications/ChatGPT.app/Contents/Resources/node
-REPO=/Users/hml/project/dsh-mobile-replica
+NODE="${REPLICA_NODE:-node}"
+REPO=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 
 ports=$(lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk '$9 ~ /^127\.0\.0\.1:/ {split($9, a, ":"); print a[2]}' | sort -un)
 

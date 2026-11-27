@@ -671,4 +671,33 @@ test('手机切到后台后由网关向同一设备发送延时测试通知',asy
   assert.equal(scheduled.scheduled,true);
   const result = await sent.promise;
   assert.equal(result.id,device.id); assert.equal(result.message.sessionId,'session-fixture');
+  assert.equal((await client.call('push/status')).lastTest.state, 'accepted');
+});
+
+test('同一配对的多个订阅按当前端点测试，Apple 拒绝原因只回到发起设备', async t => {
+  const {client, store, push, url} = await setup(t, { pushState:true });
+  const owner = await client.pair(store.invite());
+  const other = new MobileClient(url);
+  await other.pair(store.invite());
+  const first = 'https://web.push.apple.com/first', second = 'https://web.push.apple.com/second';
+  const { createECDH, randomBytes } = await import('node:crypto');
+  const ecdh = createECDH('prime256v1'); ecdh.generateKeys();
+  const keys = {p256dh:ecdh.getPublicKey().toString('base64url'), auth:randomBytes(16).toString('base64url')};
+  for (const endpoint of [first, second]) push.subscribe({device:owner.id, endpoint, keys});
+  const realFetch = globalThis.fetch, seen = [];
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (!String(url).startsWith('https://web.push.apple.com/')) return realFetch(url, options);
+    seen.push(url);
+    return Response.json({reason:'BadJwtToken'}, {status:403});
+  });
+  assert.equal((await client.call('push/status', {endpoint:second})).subscriptions, 1);
+  await client.call('push/test', {endpoint:second});
+  assert.deepEqual(seen, [second]);
+  const {lastTest} = await client.call('push/status');
+  assert.equal(lastTest.state, 'failed');
+  assert.equal(lastTest.status, 403);
+  assert.equal(lastTest.reason, 'BadJwtToken');
+  assert.equal((await client.call('push/status', {endpoint:first})).lastTest, null);
+  assert.equal((await other.call('push/status')).lastTest, null);
+  await assert.rejects(other.call('push/test', {endpoint:second}), {status:409});
 });

@@ -2,7 +2,34 @@
 
 在 iPhone 主屏幕上打开自己的 DSH 对话。PWA 与 Mac 网关使用独立的配对身份。网关通过本机真实 DSH 的会话接口创建对话、发送消息和订阅回复。挂入桌面端时可以接着聊已有的桌面会话，独立宿主则使用自己的会话库。当前实测范围见 [实施进度](docs/MILESTONES.md)。
 
-## 在 Mac 启动
+## 在另一台 Mac 安装桌面插件
+
+私有仓库的每台 Mac 分别登录有访问权的 GitHub 账号。先安装 Git、GitHub CLI、Node 24 和 pnpm，打开一次 DeepSeek Harness 生成桌面配置，然后退出桌面端。在用于长期存放插件的目录执行以下命令。
+
+```sh
+gh auth login
+gh repo clone Suntset9/dsh-mobile-replica
+cd dsh-mobile-replica
+git switch --detach v0.21.1
+pnpm install --frozen-lockfile
+node scripts/desktop-install.js
+```
+
+重新打开 DeepSeek Harness，在侧栏「手机网关」核对版本并配对。要从这台 Mac 提供手机页面，在此目录运行 `node scripts/lan.js`，按下方「同一 Wi-Fi 的 iPhone」配置 HTTPS。每台 Mac 有自己的工作区、模型配置和配对身份。
+
+在私有仓库的 **Watch → Custom → Releases** 可以订阅版本通知。需要升级时退出桌面端。若还运行着局域网入口，先停下它，再到同一插件目录获取标签，查看要安装的版本。以下命令会展示最新版，再让你输入选中的发行标签。
+
+```sh
+git fetch origin --tags
+gh release view --repo Suntset9/dsh-mobile-replica --json tagName,name,url
+printf '要安装的发行标签：'
+read -r tag
+git switch --detach "refs/tags/$tag" && pnpm install --frozen-lockfile
+```
+
+升级完成后，重新打开桌面端。使用手机入口时也要重新运行 `node scripts/lan.js`。如果由 launchd 托管，重启对应的局域网服务。下次更新沿用同一目录和配对。手机关闭此站点所有窗口再从原主屏幕图标打开，可加载新版页面。
+
+## 在 Mac 启动独立网关
 
 在本目录运行以下命令。开发环境使用 Node 24、pnpm 和 macOS 版 DeepSeek Harness。本机 Codex 提供的 Node 路径为 `/Applications/ChatGPT.app/Contents/Resources/node`，若终端找不到 `node`，可以用这个绝对路径运行下面的 JS 文件。
 
@@ -102,7 +129,9 @@ Markdown 代码块的标题栏显示语言、自动换行和复制按钮。复�
 
 手机保存最近看过的 24 个会话，每个会话最多 600 条用户和助手正文，合计最多 512 Ki 个字符。断网重开可阅读已缓存正文，图片原件与工具详情按需从 Mac 读取。重新联网后会显示宿主最新历史。清除配对或确认设备已被撤销会清除对应的离线正文。同一网关的日常和完整管理设备重新打开侧栏时会同步工作区折叠状态。
 
-在 iPhone 主屏幕打开 PWA，从「设置与工具 → 通知设置」允许本机推送。登记成功后可以发送一条测试通知。推送服务接收后，在锁屏上确认出现提醒，点按核对是否返回原会话。
+在 iPhone 主屏幕打开 PWA，从「设置与工具 → 通知设置」允许本机推送。点「发送测试通知到这台设备」后关闭 PWA 窗口并锁屏。网关在十秒后投递，点按锁屏或通知中心里的提醒可返回会话。再次打开通知设置可以看到最近一次测试的回执，包括推送服务接受或拒绝的状态。Mac 需保持运行并能联网。
+
+网关使用保存在本地的 VAPID 密钥签名。默认联系地址是维护账号的公开 GitHub 主页。自托管者可在 Mac 网关进程中设置 `REPLICA_PUSH_CONTACT` 为自己可公开访问的 HTTPS 联系页或有效的 `mailto:` 地址。更换联系地址沿用原密钥和设备订阅。
 
 ### 会话草稿与手机工具
 
