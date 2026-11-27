@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>手机网关 · 设置</title>
+<style>
+  :root{--bg:#f5f6f8;--card:#fff;--ink:#1b1f24;--muted:#8b929c;--line:#e6e8ec;--accent:#163b36;--pill:#f0f2f5}
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#101214;--card:#181b1e;--ink:#e8eaed;--muted:#8b929c;--line:#262a2f;--accent:#9ad0c4;--pill:#202429}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:18px;background:var(--bg);color:var(--ink);
+    font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro SC","PingFang SC",system-ui,sans-serif}
+  .wrap{max-width:960px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px}
+  h1{font-size:17px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:13px;margin:0}
+  .top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .badge{background:var(--pill);color:var(--muted);border-radius:999px;padding:3px 10px;font-size:12px}
+  .grid{display:grid;grid-template-columns:minmax(180px,240px) 1fr;gap:20px}
+  .qr{background:var(--pill);border-radius:14px;min-height:200px;display:flex;align-items:center;justify-content:center;
+    flex-direction:column;gap:8px;padding:12px;color:var(--muted);font-size:13px;text-align:center}
+  .qr svg{width:100%;height:auto;max-width:220px;background:#fff;border-radius:8px;padding:6px}
+  .row{display:flex;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}
+  .row:last-child{border-bottom:0}
+  .row .label{flex:1;min-width:0}
+  .row .label b{font-weight:500;display:block}
+  .row .label span{color:var(--muted);font-size:12px}
+  code{background:var(--pill);border-radius:6px;padding:2px 6px;font-size:12px;word-break:break-all}
+  button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);
+    border-radius:999px;padding:6px 14px;cursor:pointer}
+  button.primary{background:var(--accent);color:#fff;border-color:transparent}
+  button:disabled{opacity:.5;cursor:default}
+  .dev{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .dev:last-child{border-bottom:0}
+  .dev .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hint{color:var(--muted);font-size:12px;margin:8px 0 0}
+  .warn{color:#b4453a}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="card">
+    <div class="top">
+      <h1>手机网关</h1>
+      <span class="badge" id="version">—</span>
+      <span class="badge" id="service">—</span>
+      <span class="badge" id="host">—</span>
+    </div>
+    <div class="grid">
+      <div class="qr" id="qr">二维码已隐藏<br><span>点下面「生成配对码」</span></div>
+      <div>
+        <div class="row">
+          <div class="label"><b>允许配对</b><span id="pair-state">还没有可以用的码</span></div>
+          <button class="primary" id="gen">生成配对码</button>
+        </div>
+        <div class="row">
+          <div class="label"><b>配对码</b><span>5 分钟内有效，一次一用；只在本机显示</span></div>
+          <code id="code">—</code>
+        </div>
+        <div class="row">
+          <div class="label"><b>局域网地址</b><span>手机和这台 Mac 连同一个 Wi-Fi 时用</span></div>
+          <div id="lan">—</div>
+        </div>
+        <p class="hint">手机扫上面的二维码：会用 Safari 打开 PWA 并自动填好配对码，点一次「配对」即可。
+          扫不动就直接把码粘进来。</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="top"><h1>已配对设备</h1><span class="badge" id="dev-count">0</span></div>
+    <div id="devices"><p class="hint">还没有设备配对过。</p></div>
+    <p class="hint">撤销后那台设备下次请求会被拒（401），需要重新扫码。</p>
+  </section>
+
+  <section class="card">
+    <div class="top"><h1>工作区</h1></div>
+    <div class="row"><div class="label"><b>默认工作区</b><span>手机上传的文件、新建的会话默认落在这里</span></div>
+      <code id="workspace">—</code></div>
+    <div class="row"><div class="label"><b>协议</b><span>手机端与网关之间的信封协议版本</span></div>
+      <code id="protocol">—</code></div>
+  </section>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const api = '/api/m/v1';
+let timer = null;
+
+function fmtTime(ms) {
+  if (!ms) return '';
+  const d = new Date(ms); const pad = n => String(n).padStart(2, '0');
+  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function load() {
+  const response = await fetch('/m/panel/status', { cache: 'no-store' });
+  if (!response.ok) { $('qr').textContent = '设置页只能在 Mac 本机打开（' + response.status + '）'; return; }
+  const data = await response.json();
+  $('version').textContent = 'v' + data.version;
+  $('service').textContent = data.service;
+  $('host').textContent = String(data.hostId || '').slice(0, 12) + '…';
+  $('workspace').textContent = data.workspace || '—';
+  $('protocol').textContent = data.protocol || '—';
+  $('lan').innerHTML = (data.lan || []).map(url => '<code>' + url + '</code>').join('<br>') || '—';
+  $('dev-count').textContent = (data.devices || []).length;
+  const box = $('devices');
+  box.replaceChildren();
+  if (!data.devices?.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '还没有设备配对过。'; box.append(p); }
+  for (const device of data.devices || []) {
+    const row = document.createElement('div'); row.className = 'dev';
+    const name = document.createElement('span'); name.className = 'name';
+    name.textContent = device.name + ' · ' + String(device.id).slice(0, 10) + '…';
+    const when = document.createElement('span'); when.className = 'hint'; when.textContent = fmtTime(device.paired);
+    const tier=document.createElement('select');tier.setAttribute('aria-label','设备权限');
+    for(const [value,title] of Object.entries({readonly:'只读',approve:'只读与审批',standard:'日常会话',full:'完整管理'})){
+      const o=document.createElement('option');o.value=value;o.textContent=title;tier.append(o);
+    }
+    tier.value=device.tier || 'standard';
+    tier.onchange=async()=>{const r=await fetch('/m/panel/access',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:device.id,tier:tier.value})});
+      if(!r.ok)alert('访问级别更新失败');await load();};
+    row.append(name, when,tier);
+    const revoke = document.createElement('button');
+    revoke.textContent = '撤销';
+    revoke.onclick = async () => {
+      if (!confirm('撤销 ' + device.name + '？那台设备需要重新扫码。')) return;
+      await fetch('/m/panel/revoke', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: device.id }) });
+      await load();
+    };
+    row.append(revoke);
+    box.append(row);
+  }
+}
+
+async function makePair() {
+  const button = $('gen'); button.disabled = true;
+  try {
+    const response = await fetch('/m/panel/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    if (!response.ok) { $('qr').textContent = '生成失败（' + response.status + '）'; return; }
+    const data = await response.json();
+    $('code').textContent = data.code;
+    $('qr').innerHTML = '';
+    if (data.svg) {
+      const holder = document.createElement('div'); holder.innerHTML = data.svg;
+      $('qr').append(holder);
+      const tip = document.createElement('span'); tip.textContent = '用手机相机扫这张码';
+      $('qr').append(tip);
+    } else {
+      $('qr').textContent = '把下面这串码粘贴到手机里';
+    }
+    clearInterval(timer);
+    const until = data.expiresAt;
+    const tick = () => {
+      const left = Math.max(0, Math.round((until - Date.now()) / 1000));
+      $('pair-state').textContent = left ? '有效 ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '这串码已经过期，重新生成';
+      if (!left) clearInterval(timer);
+    };
+    tick(); timer = setInterval(tick, 1000);
+  } finally { button.disabled = false; }
+}
+
+$('gen').onclick = makePair;
+load().catch(error => { $('qr').textContent = '读取失败：' + error.message; });
+</script>
+</body>
+</html>

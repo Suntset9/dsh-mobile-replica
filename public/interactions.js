@@ -1,0 +1,118 @@
+import { renderMarkdown } from './markdown.js?v=0.16.0-ui.1';
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+// Leave an open form mounted between polls, including focus, multi-selects and feedback.
+export function questionCards(container, submit) {
+  const forms = new Map();
+  function formFor(item) {
+    const form = element('form', '', 'interaction-card');
+    const plan = item.questions.some(q => q.intent?.kind === 'plan-review');
+    form.append(element('h3', plan ? '评审计划' : 'DSH 有问题想问你'));
+    const read = item.questions.map(q => {
+      const field = element('fieldset');
+      field.append(element('legend', q.question));
+      if (q.detail) {
+        const detail = element('div', '', 'md review-detail');
+        detail.innerHTML = renderMarkdown(q.detail);
+        field.append(detail);
+      }
+      const review = q.intent?.kind === 'plan-review';
+      const choices = (q.options || []).map(option => {
+        const label = element('label', '', 'question-option');
+        const input = element('input');
+        input.type = q.multiSelect ? 'checkbox' : 'radio';
+        input.name = q.id;
+        input.value = option.label;
+        const title = review ? (option.label === q.intent.approve ? '批准计划' : '继续修改') : option.label;
+        label.append(input, element('span', title));
+        if (option.description && !review) label.append(element('small', option.description));
+        field.append(label);
+        return input;
+      });
+      const custom = element('textarea');
+      custom.rows = 2; custom.maxLength = 12000;
+      custom.placeholder = review ? '修改意见（选填）' : '输入你的回答或补充';
+      custom.setAttribute('aria-label', custom.placeholder);
+      if (review) {
+        custom.oninput = () => {
+          if (custom.value.trim()) {
+            const revise = choices.find(input => input.value !== q.intent.approve);
+            if (revise) revise.checked = true;
+          }
+        };
+        for (const choice of choices) choice.onchange = () => {
+          custom.disabled = choice.checked && choice.value === q.intent.approve;
+        };
+      }
+      field.append(custom);
+      const skip = element('input');
+      if (!review) {
+        skip.type = 'checkbox';
+        const label = element('label', '', 'question-option');
+        label.append(skip, element('span', '跳过此题')); field.append(label);
+        skip.onchange = () => {
+          custom.disabled = skip.checked;
+          for (const choice of choices) choice.disabled = skip.checked;
+        };
+      }
+      form.append(field);
+      return () => {
+        if (skip.checked) return { id: q.id, selected: [] };
+        const selected = choices.filter(input => input.checked).map(input => input.value);
+        const text = custom.disabled ? '' : custom.value.trim();
+        if (review && !selected.length) throw new Error('请选择批准计划或继续修改');
+        if (!review && !selected.length && !text) throw new Error('请回答每一道题');
+        return { id: q.id, selected, ...(text ? { custom: text } : {}) };
+      };
+    });
+    const button = element('button', plan ? '提交评审' : '提交回答', 'quiet');
+    const status = element('p', '', 'hint');
+    status.setAttribute('role', 'status'); form.append(button, status);
+    form.onsubmit = async event => {
+      event.preventDefault(); button.disabled = true;
+      try { await submit(item.id, read.map(fn => fn())); }
+      catch (error) { status.textContent = error.message; }
+      finally { button.disabled = false; }
+    };
+    return form;
+  }
+  return {
+    show(items) {
+      const ids = new Set(items.map(item => item.id));
+      for (const [id, form] of forms) if (!ids.has(id)) { form.remove(); forms.delete(id); }
+      for (const item of items) if (!forms.has(item.id)) {
+        const form = formFor(item); forms.set(item.id, form); container.append(form);
+      }
+      container.hidden = !forms.size;
+    },
+  };
+}
+
+export function renderQueue(container, items, change) {
+  container.replaceChildren();
+  container.hidden = !items.length;
+  for (const item of items) {
+    const row = element('div', '', 'queued-row');
+    const title = item.target === 'next-step' ? '等待插话' : '已排队';
+    row.append(element('span', title + ' · ' + (item.text || '图片')));
+    const action = (label, fn) => {
+      const button = element('button', label, 'quiet small');
+      button.type = 'button';
+      button.onclick = async () => { button.disabled = true; try { await fn(); } finally { button.disabled = false; } };
+      row.append(button);
+    };
+    if (item.target === 'next-turn') action('现在插话', () => change(item.id, { kind: 'steer' }));
+    if (!item.hasAttachments) action('编辑', () => {
+      const text = window.prompt('编辑排队消息', item.text)?.trim();
+      if (text) return change(item.id, { kind: 'edit', content: [{ type: 'text', text }] });
+    });
+    action('撤回', () => change(item.id, { kind: 'remove' }));
+    container.append(row);
+  }
+}

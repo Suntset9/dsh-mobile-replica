@@ -1,0 +1,51 @@
+{
+  "name": "dsh-mobile-replica",
+  "version": "0.20.0",
+  "private": true,
+  "description": "手机网关：把自己的 DSH 桌面会话接到 iPhone（PWA + 自有协议，不依赖作者 App）",
+  "type": "module",
+  "main": "./lib/plugin.js",
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.1-0"
+  },
+  "files": [
+    "lib",
+    "public",
+    "scripts",
+    "cordis.patch.yml"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    }
+  },
+  "scripts": {
+    "start": "node scripts/start.js",
+    "pair": "node scripts/device.js pair",
+    "test": "node --test test/*.test.js",
+    "start:lan": "node scripts/lan.js",
+    "test:host": "node test/host-e2e.js"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4"
+  },
+  "keywords": [
+    "dsh",
+    "mobile",
+    "pwa",
+    "gateway"
+  ],
+  "exports": {
+    ".": "./lib/plugin.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  }
+}

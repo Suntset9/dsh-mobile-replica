@@ -1,0 +1,126 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { withPhoneHost, until } from './phone-host-fixture.js';
+const browsers=await import(process.env.REPLICA_PLAYWRIGHT_PATH || 'playwright');
+const engine=process.env.REPLICA_BROWSER_ENGINE || 'chromium';
+await withPhoneHost(async({base,client,store,a})=>{
+  const {id}=await client.newSession(a);
+  await client.selectModel(id,{provider:'fixture-vision',model:'fixture-vision'});
+  const browser=await browsers[engine].launch({headless:true,...(engine==='chromium'?{executablePath:process.env.REPLICA_BROWSER_PATH}:{})});
+  const ctx=await browser.newContext({...browsers.devices['iPhone 13'],viewport:{width:390,height:844},deviceScaleFactor:1,locale:'zh-CN',reducedMotion:'reduce'});
+  try {
+    const page=await ctx.newPage(), errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(base+'/m/');
+    const photos=await page.evaluate(()=>['#356959','#3e5b7f'].map((color,i)=>{
+      const c=document.createElement('canvas');c.width=i?1240:620;c.height=i?760:1220;
+      const g=c.getContext('2d');g.scale(c.width/310,c.height/(i?380:610));g.fillStyle='#f1f4ef';g.fillRect(0,0,310,i?380:610);
+      g.fillStyle=color;g.fillRect(0,0,310,112);g.fillStyle='white';g.font='24px sans-serif';g.fillText(i?'会话列表':'移动端验收',24,72);
+      for(let y=143;y<(i?380:610);y+=77){g.fillStyle='#dce5dc';g.fillRect(22,y,265,58);g.fillStyle=color;g.fillRect(35,y+15,140,5);g.fillRect(35,y+30,84,5);}
+      return {mediaType:'image/png',data:c.toDataURL('image/png').split(',')[1]};
+    }));
+    await client.send(id,'看看这两张图的布局。',crypto.randomUUID(),photos);
+    const answer=await until(async()=>{const h=await client.messages(id);return !h.busy && h.messages.find(v=>v.role==='assistant');},'first assistant');
+    await client.rename(id,'手机界面验收');
+    const el=name=>page.locator('#'+name);
+    await el('code').fill(store.invite());await el('connect').click();
+    const group=page.locator('.user-group').filter({hasText:'看看这两张图的布局。'});
+    const buttons=group.getByRole('button',{name:'查看大图'});
+    await buttons.nth(1).waitFor();
+    async function checkGallery() {
+      await until(()=>group.locator('.photo-thumb img').evaluateAll(imgs=>imgs.length===2 && imgs.every(i=>i.complete && i.naturalWidth>0)),'decoded both original images');
+      const thumbs=await group.locator('.photo-thumb').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,natural:n.querySelector('img')?.naturalHeight};}));
+      const caption=await group.locator('.bubble').boundingBox();
+      assert.equal(thumbs.length,2);assert.deepEqual(thumbs.map(v=>v.natural),[1220,760]);
+      assert.ok(thumbs[0].x < thumbs[1].x && thumbs[0].y===thumbs[1].y && thumbs[0].w<=70);
+      assert.ok(thumbs[1].y+thumbs[1].h<=caption.y && Math.abs(thumbs[1].x+thumbs[1].w-caption.x-caption.width)<2);
+      assert.equal(await group.locator('.user-tools button').count(),1); assert.equal(await group.locator('.user-tools button').getAttribute('aria-label'),'复制');
+    }
+    await checkGallery();await page.reload();await buttons.nth(1).waitFor();await checkGallery();
+    const bar=page.locator('.assistant-tools').first();await bar.getByRole('button',{name:'本轮用量'}).waitFor();
+    const capture=async name=>{if(process.env.REPLICA_PREVIEW_DIR)await page.screenshot({path:join(process.env.REPLICA_PREVIEW_DIR,name+'.png'),animations:'disabled'});};
+    await capture('messages');
+    await buttons.first().click();await el('viewer-img').waitFor();
+    await until(()=>el('viewer-img').evaluate(i=>i.complete && i.naturalHeight===1220),'full portrait');
+    const full=await el('viewer-img').boundingBox();
+    assert.ok(full.y>=16 && full.y+full.height<=844-16 && full.width<=390-32);
+    assert.ok(Math.abs(full.width/full.height-620/1220)<0.005);
+    await el('viewer-img').click();assert.ok(await el('viewer').isVisible());
+    assert.ok((await el('viewer-close').boundingBox()).width<=1);
+    await capture('photo');await el('viewer').click({position:{x:4,y:8}});await el('viewer').waitFor({state:'hidden'});
+    await until(()=>buttons.first().evaluate(n=>n===document.activeElement),'thumbnail focus restored');
+    await buttons.nth(1).click();
+    await until(()=>el('viewer-img').evaluate(i=>i.complete && i.naturalWidth===1240),'full landscape');
+    const landscape=await el('viewer-img').boundingBox();
+    assert.ok(Math.abs(landscape.width/landscape.height-1240/760)<0.005);
+    await page.keyboard.press('Escape');await el('viewer').waitFor({state:'hidden'});
+    await bar.getByRole('button',{name:'本轮用量'}).click();await el('response-body').getByText('9 tok').waitFor();await el('response-close').click();
+    await bar.getByRole('button',{name:'在上下文视图中查看此轮'}).click();
+    await el('response-body').getByText('看看这两张图的布局。').waitFor();await el('response-close').click();
+    await bar.getByRole('button',{name:'好的回答',exact:true}).click();
+    await el('response-body').getByRole('button',{name:'任务结果'}).click();await el('response-body').getByRole('textbox').fill('测试反馈，仅用于隔离宿主');
+    await el('response-body').getByRole('button',{name:'提交反馈'}).click();
+    const getTurn=async()=>(await client.call('session/turns',{session:id,seqs:[answer.seq]})).items[0];
+    const rating=await until(async()=>(await getTurn()).feedback,'native rating');
+    assert.equal(rating.rating,'positive');assert.equal(rating.category,'task-result');
+    await assert.rejects(client.call('session/feedback',{session:id,seq:answer.seq,rating:'negative',ifVersion:null}),{status:409});
+    await page.reload();await bar.getByRole('button',{name:'撤回好的回答'}).click();
+    await until(async()=>!(await getTurn()).feedback,'native retraction');
+    const userSeq=Number(await group.getAttribute('data-seq'));
+    await assert.rejects(client.call('session/feedback',{session:id,seq:userSeq,rating:'positive',ifVersion:null}),{status:404});
+    assert.ok(!(await el('effort-name').isVisible()),'vision model declares no reasoning levels');
+    await el('model-chip').click();
+    await until(()=>el('effort-model').isEnabled(),'model available without an effort scale');
+    assert.equal(await el('effort-current').textContent(),'无可调等级');
+    assert.equal(await el('effort-track').isVisible(),false);
+    assert.equal(await el('model-options').isVisible(),false);
+    await el('effort-model').click();
+    assert.equal(await el('model-list').getByRole('button',{name:'Fixture Vision'}).getAttribute('aria-pressed'),'true');
+    assert.equal(await el('effort-card').isVisible(),false);
+    await capture('models');
+    await el('model-search').fill('v4-pro');await el('model-list').getByRole('button',{name:'DeepSeek-V4-Pro'}).click();
+    await el('effort-range').waitFor();
+    await until(()=>el('effort-range').isEnabled(),'scale reads native levels');
+    assert.equal(await el('effort-range').getAttribute('max'),'3');
+    await capture('effort');
+    await page.evaluate(()=>{
+      const nativeFetch=window.fetch;
+      window.fetch=async(...args)=>{
+        if (String(args[0]).endsWith('/session/select-model')) {
+          window.fetch=nativeFetch;
+          await new Promise(resolve=>{window.finishSelection=resolve;});
+        }
+        return nativeFetch(...args);
+      };
+    });
+    await el('effort-range').press('End');
+    await page.waitForFunction(()=>typeof window.finishSelection==='function');
+    await page.keyboard.press('Escape');await el('model-chip').click();
+    assert.equal(await el('effort-model').isDisabled(),true);
+    await page.evaluate(()=>window.finishSelection());
+    await until(async()=>(await client.models(id)).current.reasoningEffort==='max','saved highest native level');
+    assert.equal(await el('model-panel').isVisible(),true);
+    await until(()=>el('effort-reset').isEnabled(),'restore level');
+    await el('effort-model').click();await el('effort-reset').click();
+    await until(async()=>(await client.models(id)).current.reasoningEffort==='high','reset to native default');
+    await page.keyboard.press('Escape');await el('model-panel').waitFor({state:'hidden'});
+    await client.selectModel(id,{provider:'fixture-vision',model:'fixture-vision'});
+    await client.send(id,'',crypto.randomUUID(),photos);
+    await until(async()=>await page.locator('.user-group').count()===2,'new image-only message');
+    const imageOnly=page.locator('.user-group').last();await imageOnly.getByRole('button',{name:'查看大图'}).nth(1).waitFor();
+    assert.equal(await imageOnly.locator('.bubble, .message-action').count(),0);
+    const phone=store.devices().find(d=>d.id!==client.device.id);
+    store.setTier(phone.id,'readonly');await page.reload();
+    await bar.getByRole('button',{name:'在上下文视图中查看此轮'}).waitFor();
+    assert.equal(await bar.getByRole('button',{name:'在新对话中分支'}).count(),0);
+    await el('model-chip').click();
+    await el('effort-model').click();
+    await el('model-list').getByRole('button',{name:'DeepSeek-V4-Pro'}).click();
+    await el('model-panel-note').filter({hasText:'权限'}).waitFor();
+    assert.equal(await el('model-list').getByRole('button',{name:'Fixture Vision'}).getAttribute('aria-pressed'),'true');
+    assert.equal((await client.models(id)).current.model,'fixture-vision');
+    await el('model-back').click();await page.keyboard.press('Escape');
+    assert.deepEqual(errors,[]);
+    console.log('PASS '+engine+' 原生模型与强度、还原默认、用户仅复制、完整回复行、反馈撤回、图文历史与纯图片、大图与权限');
+  } finally {await ctx.close();await browser.close();}
+});

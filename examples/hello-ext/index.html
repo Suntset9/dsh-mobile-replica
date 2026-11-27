@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>桥自检</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 14px; font: 15px/1.5 -apple-system, system-ui, sans-serif; }
+  h1 { font-size: 1.05rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 12px; opacity: .65; font-size: .82rem; }
+  section { margin: 0 0 14px; }
+  h2 { font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; opacity: .55; margin: 0 0 6px; }
+  button { font: inherit; padding: .45rem .7rem; margin: 0 .35rem .35rem 0; border-radius: 10px;
+    border: 1px solid rgba(128,128,128,.45); background: rgba(128,128,128,.1); color: inherit; }
+  button:active { transform: scale(.98); }
+  pre { margin: 0; padding: .55rem .65rem; border-radius: 10px; background: rgba(128,128,128,.12);
+    font-size: .76rem; white-space: pre-wrap; word-break: break-all; max-height: 9rem; overflow: auto; }
+  code { font-size: .76rem; }
+</style>
+</head>
+<body>
+<h1>桥自检</h1>
+<p class="sub">这个页面只用 <code>postMessage</code> 和父页面通话；它拿不到设备密钥。</p>
+
+<section>
+  <h2>上下文</h2>
+  <pre id="ctx">等待父页面注入…</pre>
+</section>
+
+<section>
+  <h2>能力调用</h2>
+  <button id="read">读取当前会话</button>
+  <button id="card">写一张卡片</button>
+  <button id="store">storage 计数</button>
+  <button id="pick">选一个文件</button>
+  <button id="save">存一份文本</button>
+  <button id="denied">试一个未授权能力</button>
+</section>
+
+<section>
+  <h2>最近结果</h2>
+  <pre id="out">（还没有调用）</pre>
+</section>
+
+<script>
+  // 与宿主侧的 public/bridge.js 对应：ready / request / reply / close。
+  const out = document.getElementById('out');
+  const pending = new Map();
+  let seq = 0;
+  const show = (value) => {
+    out.textContent = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+  };
+  const call = (cap, args = {}) => new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    parent.postMessage({ kind: 'request', id, cap, args }, '*');
+  });
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== parent) return;
+    const message = event.data;
+    if (!message || typeof message !== 'object') return;
+    if (message.kind === 'ready') {
+      document.getElementById('ctx').textContent = JSON.stringify(message.context, null, 2);
+      return;
+    }
+    if (message.kind !== 'reply') return;
+    const slot = pending.get(message.id);
+    if (!slot) return;
+    pending.delete(message.id);
+    if (message.ok) slot.resolve(message.data);
+    else slot.reject(Object.assign(new Error(message.error?.message || '调用失败'), { code: message.error?.code }));
+  });
+
+  parent.postMessage({ kind: 'ready' }, '*');
+
+  document.getElementById('read').onclick = () => call('content.read', { limit: 5 })
+    .then(data => show({ session: data.session, busy: data.busy, messages: data.messages.map(m => m.role + ': ' + m.text).slice(-5) }))
+    .catch(error => show('失败：' + error.code + ' ' + error.message));
+
+  document.getElementById('card').onclick = () => call('card.write', {
+    title: '来自扩展页的卡片',
+    text: '这张卡片是扩展通过 card.write 交给父页面渲染的，扩展自己碰不到 DOM。',
+  }).then(card => show({ cardId: card.id })).catch(error => show('失败：' + error.message));
+
+  document.getElementById('store').onclick = async () => {
+    try {
+      const current = await call('storage', { op: 'get', key: 'count' });
+      const next = String(Number(current.value || 0) + 1);
+      await call('storage', { op: 'set', key: 'count', value: next });
+      show({ count: next });
+    } catch (error) { show('失败：' + error.code + ' ' + error.message); }
+  };
+
+  document.getElementById('pick').onclick = () => call('file.pick', { accept: '.txt,.md' })
+    .then(picked => show(picked.canceled ? '已取消' : { name: picked.name, bytes: picked.bytes, head: atob(picked.data.slice(0, 24)) }))
+    .catch(error => show('失败：' + error.message));
+
+  document.getElementById('save').onclick = () => call('file.save', {
+    name: 'ext-note.txt', data: btoa('hello from extension'),
+  }).then(result => show(result)).catch(error => show('失败：' + error.message));
+
+  document.getElementById('denied').onclick = () => call('host.data', { service: 'x' })
+    .then(data => show(data)).catch(error => show('预期失败：' + error.code + ' ' + error.message));
+</script>
+</body>
+</html>

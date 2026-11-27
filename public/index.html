@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f8f9f6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>DSH Mobile</title>
+  <link rel="manifest" href="/m/app.webmanifest">
+  <link rel="apple-touch-icon" href="/m/icon-192.png">
+  <link rel="icon" href="/m/icon-192.png">
+  <link rel="stylesheet" href="/m/style.css?v=0.20.0">
+  <script src="/m/heal.js?v=0.15.2"></script>
+  <script type="module" src="/m/app.js?v=0.20.0"></script>
+</head>
+<body>
+  <main>
+    <!-- 配对页 -->
+    <section id="pair" class="pair-card">
+      <div class="device-art" aria-hidden="true"><div class="mac"><i></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
+      <h1>连接到你的 Mac</h1>
+      <p class="sub">在 Mac 上生成一次性配对码，把这部手机接到你的 DSH 上。</p>
+      <form id="pair-form">
+        <label for="code">配对码</label>
+        <input id="code" type="password" placeholder="粘贴 Mac 上的配对码" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+        <button class="primary wide" id="connect">配对设备 <span aria-hidden="true">↗</span></button>
+      </form>
+      <details><summary>如何获取配对码？</summary><p>在 Mac 项目目录运行 <code>node scripts/device.js pair</code>。配对码五分钟内有效，只能使用一次。</p></details>
+      <button id="pair-theme" data-theme-control class="ghost small" type="button">切换深色 / 浅色</button>
+    </section>
+
+    <!-- 对话页 -->
+    <section id="chat" hidden>
+      <header class="chat-bar">
+        <button id="menu" class="icon-button" type="button" aria-label="对话列表" aria-haspopup="dialog"><span class="symbol menu-icon" aria-hidden="true"></span></button>
+        <div class="chat-heading">
+          <h1><button id="title" type="button" title="重命名当前对话">新对话</button></h1>
+          <div class="chat-status"><span id="chat-project" hidden></span><i id="dot"></i><span id="status" role="status">正在连接</span></div>
+        </div>
+        <button id="open-more" class="icon-button" type="button" aria-label="当前会话操作" aria-haspopup="dialog"><span class="symbol dots-icon" aria-hidden="true"></span></button>
+      </header>
+
+      <div class="conversation">
+        <section id="thread" aria-label="消息记录" tabindex="0">
+          <div id="empty" class="empty"><img src="/m/icon-192.png" alt="" width="52" height="52"><h2>DSH Mobile</h2></div>
+          <p id="history-hint" class="hint" role="status" hidden>手机保存的最近正文</p>
+          <button id="older" class="older" type="button" hidden>读取更早的消息</button>
+          <div class="sr" id="spoken-reply" role="status" aria-atomic="true"></div>
+          <div id="messages" role="log" aria-live="off"></div>
+          <div id="draft" class="bubble assistant md" hidden></div>
+        </section>
+        <button id="latest" class="latest" type="button" hidden><span aria-hidden="true">↓</span> 回到最新</button>
+      </div>
+
+      <div class="composer-wrap">
+        <div class="activity-tray">
+          <div id="approval"></div>
+          <div id="questions" aria-live="polite" hidden></div>
+          <button id="stop-summary" class="quiet small" type="button" hidden>查看停止位置</button>
+          <div id="outbox" class="delivery-list" aria-live="polite" hidden></div>
+          <div id="queue" aria-live="polite" hidden></div>
+        </div>
+        <div class="context-bar">
+          <button id="context-host" class="context-chip" type="button" aria-label="选择连接的 Mac"><span class="symbol mac-icon" aria-hidden="true"></span>Mac</button>
+          <span class="context-divider" aria-hidden="true"></span>
+          <button id="context-workspace" class="context-chip" type="button" aria-label="选择新对话和上传文件使用的工作区"><span class="symbol folder-icon" aria-hidden="true"></span><span id="context-name">默认工作区</span><span class="caret" aria-hidden="true"></span></button>
+          <button id="agent-chip" class="context-chip" type="button" aria-haspopup="dialog" aria-controls="mode-dialog" aria-expanded="false" aria-label="Agent 预设"><span id="agent-label">Agent 预设</span><span class="caret" aria-hidden="true"></span></button>
+          <button id="plan-status" class="context-chip" type="button" hidden>计划模式</button>
+        </div>
+        <div id="references" role="listbox" aria-label="引用候选" hidden></div>
+        <form id="composer">
+          <input id="image" type="file" accept="image/*" multiple hidden>
+          <input id="file" type="file" hidden>
+          <div id="pending" class="pending" hidden></div>
+          <label class="sr" for="text">消息</label>
+          <textarea aria-controls="references" aria-autocomplete="list" id="text" rows="1" placeholder="发消息…" maxlength="12000"></textarea>
+          <div class="composer-actions">
+            <button id="plus" class="icon-button" type="button" aria-label="添加" aria-haspopup="dialog"><span class="symbol plus-icon" aria-hidden="true"></span></button>
+            <button id="access-chip" class="icon-button" type="button" aria-haspopup="dialog" aria-controls="mode-dialog" aria-expanded="false" aria-label="会话访问权限"><svg width="19" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 2.5 20 6v6.2c0 4.1-3.5 7.2-8 9.3-4.5-2.1-8-5.2-8-9.3V6z"/><path d="M12 8v5m0 2.5v.5" stroke-linecap="round"/></svg><span id="access-state" hidden></span></button>
+            <button id="model-chip" class="model-chip" type="button" aria-haspopup="dialog" aria-controls="model-panel" aria-expanded="false"><span id="model-name">跟随会话</span><span id="effort-name" hidden></span><span class="caret" aria-hidden="true"></span></button>
+            <button id="stop" class="icon-button" type="button" aria-label="停止回复" title="停止回复" hidden><span class="stop-icon" aria-hidden="true"></span></button>
+            <button id="steer" class="quiet steer" type="submit" hidden>立即插话</button>
+            <button id="send" class="icon-button" type="submit" title="发送" aria-label="发送"><span class="symbol send-icon" aria-hidden="true"></span><span class="queue-label" hidden>排队</span></button>
+          </div>
+        </form>
+      </div>
+    </section>
+    <p id="notice" role="status" hidden></p>
+  </main>
+
+  <dialog id="drawer" class="list-sheet" aria-labelledby="drawer-title">
+    <header class="list-head">
+      <h2 id="drawer-title"><img src="/m/icon-192.png" alt="" width="30" height="30">对话</h2>
+      <div class="pills">
+        <button id="theme" data-theme-control class="icon-button" type="button" aria-label="主题"></button>
+        <button id="close" class="icon-button" type="button" aria-label="关闭对话列表" autofocus><span class="symbol close-icon" aria-hidden="true"></span></button>
+      </div>
+    </header>
+    <label class="search-field"><span class="symbol search-icon" aria-hidden="true"></span><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    <div class="tabs">
+      <div class="tab-switch" role="group" aria-label="会话范围">
+        <button class="tab on" data-tab="work" type="button" aria-pressed="true">工作区</button>
+        <button class="tab" data-tab="archived" type="button" aria-pressed="false">已归档</button>
+      </div>
+      <button id="sort" class="icon-button" aria-label="会话排序" type="button"><span aria-hidden="true">⇅</span></button>
+    </div>
+
+    <div class="drawer-scroll">
+      <div class="ws-row">
+        <button id="ws-pick" class="ws-name" type="button" title="选择新对话和上传文件使用的工作区">
+          <span class="symbol folder-icon" aria-hidden="true"></span><span id="ws-label">默认工作区</span><span class="caret" aria-hidden="true"></span>
+        </button>
+        <button id="ws-add" type="button"><span aria-hidden="true">＋</span> 添加工作区</button>
+      </div>
+      <button class="section-head" id="focus-toggle" type="button" hidden aria-expanded="true"><span>置顶会话</span><span class="caret" aria-hidden="true"></span></button>
+      <div id="focus-list" class="chat-list focus-list"></div>
+      <div id="chats" class="chat-list"></div>
+    </div>
+    <footer class="drawer-footer">
+      <button id="new" type="button"><span class="symbol plus-icon" aria-hidden="true"></span>新建对话</button>
+      <details class="list-tools">
+        <summary>设置与工具</summary>
+        <div class="list-foot">
+          <button id="hosts" class="ghost" type="button">切换 Mac</button>
+          <button id="selfcheck" class="ghost" type="button">功能自检</button>
+          <button id="operations" class="ghost" type="button">工作区与会话工具</button>
+          <button id="extensions" class="ghost" type="button">扩展</button>
+          <button id="pick-model" class="ghost" type="button">选择模型</button>
+          <button id="notify" class="ghost" type="button">通知设置</button>
+          <button id="forget" class="ghost danger" type="button">清除此设备上的配对</button>
+        </div>
+      </details>
+    </footer>
+  </dialog>
+
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <h2 id="import-title">导入到当前对话</h2>
+    <p id="import-summary"></p><p id="import-status" role="status"></p>
+    <footer><button id="import-cancel" class="quiet" type="button">取消</button>
+    <button id="import-submit" class="pill" type="button">添加到输入框</button></footer>
+  </dialog>
+  <dialog id="market-job" aria-labelledby="market-job-title">
+    <header><h2 id="market-job-title">安装进度</h2></header>
+    <p id="market-job-name"></p><p id="market-job-status" role="status"></p>
+    <footer><button id="market-job-cancel" type="button" class="quiet" hidden>取消安装</button>
+    <button id="market-job-close" type="button" class="pill" autofocus>关闭</button></footer>
+  </dialog>
+
+  <dialog id="workspace-add" aria-labelledby="workspace-add-title">
+    <h2 id="workspace-add-title" tabindex="-1" autofocus>选择工作区目录</h2>
+    <div id="workspace-add-fields" hidden>
+      <div class="directory-toolbar">
+        <nav id="workspace-crumbs" aria-label="当前目录"></nav>
+        <button id="workspace-edit" class="directory-icon" type="button" aria-label="输入文件夹路径" aria-expanded="false" aria-controls="workspace-location">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16-1 5 5-1L20 8a2 2 0 0 0-4-4L4 16Zm10-10 4 4M12 21h9"/></svg>
+        </button>
+        <button id="workspace-hidden" class="directory-icon" type="button" aria-label="显示隐藏文件夹" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.7"/><path class="directory-eye-slash" d="m4 20 16-16"/></svg>
+        </button>
+      </div>
+      <div id="workspace-ancestors" role="group" aria-label="上级目录" hidden></div>
+      <form id="workspace-location" class="directory-form" hidden>
+        <label for="workspace-path" class="sr">Mac 文件夹路径</label>
+        <input id="workspace-path" type="text" placeholder="/Users/… 或 ~/…" autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go">
+        <button class="pill" type="submit">前往</button>
+      </form>
+      <form id="workspace-create" class="directory-form" hidden>
+        <label for="workspace-folder-name" class="sr">新文件夹名称</label>
+        <input id="workspace-folder-name" type="text" placeholder="新文件夹名称" autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="done">
+        <button id="workspace-create-submit" class="pill" type="submit" disabled>创建</button>
+      </form>
+    </div>
+    <p id="workspace-add-status" role="status"></p>
+    <button id="workspace-add-retry" class="quiet" type="button" hidden>重试</button>
+    <div id="workspace-scroll" hidden>
+      <button id="workspace-home" class="directory-row" type="button" hidden><span class="symbol folder-icon" aria-hidden="true"></span><span>主目录</span></button>
+      <div id="workspace-folders"></div>
+      <button id="workspace-more" class="quiet" type="button" hidden>更多文件夹</button>
+      <p id="workspace-empty" hidden>这个目录下没有可显示的子文件夹</p>
+    </div>
+    <footer class="directory-footer">
+      <button id="workspace-new-folder" type="button" hidden>新建文件夹</button>
+      <button id="workspace-add-close" type="button">取消</button>
+      <button id="workspace-use" type="button" hidden disabled>添加工作区</button>
+    </footer>
+  </dialog>
+
+  <dialog id="sheet" aria-labelledby="sheet-title"><div class="grabber" aria-hidden="true"></div><div class="sheet-head">
+    <button id="sheet-back" class="icon-button" type="button" aria-label="返回上一级" hidden><span class="symbol back-icon" aria-hidden="true"></span></button>
+    <h2 id="sheet-title" tabindex="-1">选择</h2><button id="sheet-close" class="icon-button" type="button" aria-label="关闭面板"><span class="symbol close-icon" aria-hidden="true"></span></button></div>
+    <div id="sheet-list" class="sheet-list"></div></dialog>
+  <dialog id="mode-dialog" aria-labelledby="mode-title" tabindex="-1">
+    <div class="sheet-head"><h2 id="mode-title">Agent 预设</h2><button id="mode-close" class="icon-button" type="button" aria-label="关闭选择器"><span class="symbol close-icon" aria-hidden="true"></span></button></div>
+    <p id="mode-note" role="status" hidden></p>
+    <div id="mode-options"></div>
+    <div id="mode-confirm" hidden><p id="mode-confirm-text"></p><label><input id="mode-ack" type="checkbox">我已了解并同意</label><div><button id="mode-cancel" class="quiet" type="button">取消</button><button id="mode-accept" class="pill" type="button" disabled>确认启用</button></div></div>
+    <button id="mode-default" type="button" hidden>更改新会话默认权限</button>
+  </dialog>
+  <dialog id="model-panel" data-view="effort" tabindex="-1" autofocus aria-label="思考等级">
+    <section id="effort-card">
+      <div class="effort-heading">
+        <strong id="effort-current">思考等级</strong>
+        <button id="effort-model" type="button" aria-controls="model-options" aria-expanded="false">
+          <span id="effort-model-name">选择模型</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+        </button>
+      </div>
+      <div class="effort-track" id="effort-track" hidden>
+        <input id="effort-range" type="range" min="0" step="1" aria-label="思考等级" disabled>
+        <div class="effort-rail" aria-hidden="true">
+          <div id="effort-ticks"></div>
+          <div class="effort-progress"><div class="effort-fill"></div></div>
+        </div>
+        <div class="effort-travel" aria-hidden="true"><div class="effort-handle"><i class="effort-thumb"></i></div></div>
+      </div>
+      <button id="effort-close" class="sr" type="button">关闭思考等级</button>
+    </section>
+    <button id="provider-options" class="quiet small" type="button" hidden>速度与输出详略</button>
+    <section id="model-options" hidden>
+      <header class="model-panel-heading"><button id="model-back" type="button" aria-label="返回思考等级"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 4-6 6 6 6"/></svg></button><h2>选择模型</h2><button id="effort-reset" type="button" disabled>恢复默认强度</button></header>
+      <input id="model-search" type="search" placeholder="搜索模型" aria-label="搜索模型" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div id="model-list" role="group" aria-label="可用模型"></div>
+    </section>
+    <p id="model-panel-note" role="status" hidden></p>
+  </dialog>
+  <dialog id="response-detail" aria-labelledby="response-title">
+    <header class="sheet-head"><h2 id="response-title" tabindex="-1">本轮上下文</h2><button id="response-close" class="icon-button" aria-label="关闭面板" type="button"><span class="symbol close-icon"></span></button></header>
+    <div id="response-body"></div>
+  </dialog>
+  <dialog id="viewer" class="viewer" aria-label="图片预览" aria-describedby="viewer-help" tabindex="-1">
+    <span id="viewer-help" class="sr">点图片外的空白处返回。使用键盘可按 Escape。</span>
+    <button id="viewer-close" class="sr" type="button" aria-label="退出图片预览">退出图片预览</button>
+    <img id="viewer-img" alt="图片原图">
+  </dialog>
+  <dialog id="ext"><div class="sheet-head"><h2 id="ext-name">扩展</h2><button id="ext-close" class="pill" type="button">✕</button></div>
+    <p id="ext-hint" class="hint" hidden></p>
+    <div id="ext-list"></div>
+    <input id="ext-file" type="file" hidden>
+    <iframe id="ext-frame" class="ext-frame" sandbox="allow-scripts allow-forms" title="扩展页" hidden></iframe>
+    <div id="ext-cards" class="ext-cards"></div></dialog>
+<dialog id="service-preview"><div class="drawer-head"><strong id="preview-name"></strong><button class="quiet" type="button">关闭</button></div><iframe title="开发页面预览" sandbox referrerpolicy="no-referrer"></iframe></dialog>
+<dialog id="inspection"><div class="drawer-head"><strong id="inspection-title"></strong><button id="inspection-close" class="quiet" type="button">关闭</button></div><pre id="inspection-text"></pre></dialog>
+<dialog id="skill-editor"><form><label>SKILL.md<textarea rows="12"></textarea></label><button value="save">保存技能</button><button value="cancel">取消</button></form></dialog>
+<dialog id="number-pref" aria-labelledby="number-pref-title">
+  <form method="dialog">
+    <label id="number-pref-title" for="number-pref-value"></label>
+    <p class="hint" id="number-pref-range"></p>
+    <input id="number-pref-value" type="number" inputmode="numeric" enterkeyhint="done" aria-describedby="number-pref-range" required autofocus>
+    <div class="number-pref-actions"><button class="quiet" type="button" value="cancel">取消</button><button class="primary" value="save">保存</button></div>
+  </form>
+</dialog>
+<dialog id="secret-input"><form><label><span></span><input type="password" autocomplete="new-password"></label><button value="ok">保存</button><button value="cancel">取消</button></form></dialog>
+</body>
+</html>
