@@ -15,6 +15,7 @@ import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
 import { questionCards, renderQueue } from './interactions.js?v=0.16.0-ui.1';
+import { notificationOpen } from './notification-open.js';
 import { b64 } from './protocol.js';
 
 const $ = id => document.getElementById(id);
@@ -677,6 +678,25 @@ function select(chat) {
   else if (chat.newChat && client.info && navigator.onLine) { status('已连接', true); void loadModels(); }
   else status('已存到手机 · 等待连接');
 }
+const notification = notificationOpen({
+  selectSession(id) {
+    if (!db || !client.device?.id) return false;
+    const target = chats.find(chat => chat.id === id);
+    if (!target) return false;
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    if (current?.id !== id) select(target);
+    return true;
+  },
+  refresh: () => client.info ? refresh() : Promise.resolve(),
+});
+const resumeNotification = () => { void notification.sync().catch(failed); };
+navigator.serviceWorker?.addEventListener('message', event => {
+  if (event.data?.kind === 'push-open') void notification.sync({message:event.data.sessionId}).catch(failed);
+});
+window.addEventListener('pageshow', resumeNotification);
+window.addEventListener('focus', resumeNotification);
+window.addEventListener('hashchange', resumeNotification);
+document.addEventListener('visibilitychange', resumeNotification);
 async function refresh() {
   const owner=ownerOf(client.device),result=await client.call('sessions');
   if(owner!==ownerOf(client.device))return;
@@ -684,11 +704,7 @@ async function refresh() {
   if (owner !== ownerOf(client.device)) return;
   chats = merged;
   await identity('put',result.chats,'list:'+owner);
-  if (pendingOpen && chats.some(item => item.id === pendingOpen)) {
-    const target = chats.find(item => item.id === pendingOpen);
-    pendingOpen = null;
-    if (current?.id !== target.id) select(target);
-  }
+  notification.apply();
 }
 async function gatewayVersion() {
   try {
@@ -718,9 +734,10 @@ async function start() {
   view(true); controls(); await refresh();
   await loadWorkspaces().catch(() => {});
   void foldedProjects.sync();
+  if (notification.pending()) { notice('正在查找通知对应的会话'); }
   const target = chats.find(c => c.id === (current?.id || sessionStorage.getItem('replica-session'))) || (current?.newChat ? current : null) || chats[0] || null;
-  if (!current || current.id!==target?.id) select(target);
-  else if (!target.newChat) { current={...current,...target,newChat:undefined,initialModes:undefined};modePicker.refresh();followCurrent();void pollQuestions();void pollApprovals();void loadModels(); }
+  if ((!current || current.id!==target?.id) && !notification.pending()) select(target);
+  else if (target && current?.id === target.id && !target.newChat) { current={...current,...target,newChat:undefined,initialModes:undefined};modePicker.refresh();followCurrent();void pollQuestions();void pollApprovals();void loadModels(); }
   void delivery.flush();
   void incoming.open().catch(failed);
   if (globalThis.Notification?.permission === 'granted') void restorePush();
@@ -1307,7 +1324,12 @@ async function boot() {
   const [last,savedList,projects,chosen]=await Promise.all(['chat:','list:','projects:','selected-project:'].map(k=>identity('get',null,k+owner)));
   state.workspaces=projects?.items || [];state.defaultId=projects?.defaultId || null;
   state.workspace=state.workspaces.find(w=>w.path===chosen)?.path || state.workspaces.find(w=>w.default)?.path || null;
-  chats=await listedChats((savedList || []).filter(c=>!c.newChat),owner); if(last && (!last.newChat || chats.some(c=>c.id===last.id))){if(!chats.some(c=>c.id===last.id))chats.unshift(last);select(last);}
+  chats=await listedChats((savedList || []).filter(c=>!c.newChat),owner);
+  await notification.sync({reload:false});
+  if (!current && !notification.pending() && last && (!last.newChat || chats.some(c=>c.id===last.id))) {
+    if (!chats.some(c=>c.id===last.id)) chats.unshift(last);
+    select(last);
+  }
   status('正在连接');
   const generation = authGeneration;
   while (generation === authGeneration) {
@@ -1515,26 +1537,6 @@ async function pushSettings() {
   openSheet(enrolled ? '后台推送已登记' : '后台推送未登记', items);
 }
 
-// 点通知回到对应会话（SW 里 postMessage 过来，或从 URL 的 #session= 进）。
-function openFromNotification(sessionId) {
-  if (!sessionId) return;
-  if (!Array.isArray(chats) || !chats.length) { pendingOpen = sessionId; return; }
-  const found = chats.find(item => item.id === sessionId);
-  if (!found) { pendingOpen = sessionId; if (client.info) void refresh().catch(failed); return; }
-  if ($('drawer').open) $('drawer').close();
-  select(found);
-}
-// 深链要等会话列表回来才有得选，先用一个待办位挂着。
-let pendingOpen = null;
-{
-  const wanted = /#session=([^&]+)/.exec(location.hash || '');
-  if (wanted) { history.replaceState(null, '', location.pathname); pendingOpen = decodeURIComponent(wanted[1]); }
-}
-
-navigator.serviceWorker?.addEventListener('message', event => {
-  if (event.data?.kind === 'push-open') openFromNotification(event.data.sessionId);
-});
-
 // ——— 主题：跟随系统 / 手动亮暗（对应 App 头部那颗太阳）
 const THEMES = ['system', 'light', 'dark'];
 const THEME_NAME = { system: '跟随系统', light: '浅色', dark: '深色' };
@@ -1704,7 +1706,8 @@ async function selfCheck() {
     const ok = await hasRoute(action, method);
     rows.push({ icon: ok ? '✓' : '✗', label, hint: ok ? '已生效' : '要重启 DSH Desktop' });
   }
-  openSheet('功能自检 · 网关 ' + version, rows);
+  const pageVersion = new URL(document.querySelector('script[type="module"][src]').src).searchParams.get('v');
+  openSheet('功能自检 · 网关 ' + version + (pageVersion ? ' · 手机页面 ' + pageVersion : ''), rows);
 }
 
 // ——— 输入框跟着行数长高（手机上占位文字会折行，固定一行会被裁掉）

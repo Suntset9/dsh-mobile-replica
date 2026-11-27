@@ -81,19 +81,30 @@ test('installed PWA keeps its cached homepage on 503 and leaves API errors to th
   assert.equal(await (await result).text(), 'cached shell');
 });
 
-test('点通知时优先聚焦现有 PWA，关闭时打开目标会话深链',async () => {
-  const origin='https://phone.example',handlers={},opened=[],delivered=[];
-  let windows=[];
-  runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'),{
-    URL,self:{location:{origin},addEventListener:(name,fn)=>{handlers[name]=fn;},
-      clients:{matchAll:async()=>windows,openWindow:async url=>opened.push(url)}}
-  });
-  async function tap() {
-    let done;
-    handlers.notificationclick({notification:{data:{sessionId:'session-example'},close(){}},waitUntil:p=>{done=p;}});
-    await done;
+test('真实会话通知携带同源导航地址，旧浏览器在唤醒或新开窗口前保存点按目标', async () => {
+  const events = new Map(), calls = [], origin = 'https://phone.example', sessionId = 'session-locked';
+  let displayed, windows = [];
+  const self = {
+    location:{origin}, addEventListener:(name,handler)=>events.set(name,handler),
+    registration:{showNotification:async (title,options)=>{displayed = options;}},
+    clients:{matchAll:async()=>windows, openWindow:async url=>{calls.push(['open',url]);}},
+  };
+  const caches = {open:async()=>({put:async (key,res)=>{calls.push(['saved',await res.text()]);}})};
+  runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'), {self,URL,Response,caches,crypto:globalThis.crypto});
+  async function dispatch(name, fields) {
+    let result; events.get(name)({...fields, waitUntil:work=>{result=work;}});
+    await result;
   }
-  windows=[{url:origin+'/m/',postMessage:m=>delivered.push(m.sessionId),focus:async()=>delivered.push('focus')}];
-  await tap(); assert.deepEqual(delivered,['session-example','focus']);assert.deepEqual(opened,[]);
-  windows=[];await tap();assert.deepEqual(opened,['/m/#session=session-example']);
+  await dispatch('push',{data:{json:()=>({title:'计划等待评审',sessionId})}});
+  assert.equal(displayed.navigate,origin+'/m/?session='+sessionId);
+  assert.deepEqual(calls,[]);
+  const notification = {data:displayed.data, close(){}};
+  await dispatch('notificationclick',{notification});
+  assert.deepEqual(calls,[['saved',sessionId],['open',displayed.navigate]]);
+  calls.length=0;
+  windows=[{url:origin+'/m/',focus:async()=>calls.push(['focused']), postMessage:event=>calls.push(['posted',event.sessionId])}];
+  await dispatch('notificationclick',{notification});
+  assert.deepEqual(calls,[['saved',sessionId],['focused'],['posted',sessionId]]);
+  await dispatch('push',{data:{json:()=>({sessionId:'https://example.net/other'})}});
+  assert.equal(displayed.navigate,origin+'/m/');
 });

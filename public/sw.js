@@ -1,6 +1,6 @@
-const cacheName = 'replica-shell-0.21.1';
+const cacheName = 'replica-shell-0.21.2';
 const files = ['/m/', '/m/app.js', '/m/text-input.js', '/m/child-view.js', '/m/client.js', '/m/markdown.js',
-  '/m/markdown-controls.js', '/m/model-picker.js', '/m/session-modes.js', '/m/effort-slider.js', '/m/message-tools.js', '/m/mobile-ui.js', '/m/workspace-picker.js', '/m/operations.js', '/m/review-tools.js', '/m/references.js', '/m/more-tools.js', '/m/archive.js', '/m/outbox.js', '/m/phone-delivery.js', '/m/history.js', '/m/offline-history.js', '/m/share-import.js', '/m/sidebar-folds.js', '/m/interactions.js', '/m/heal.js', '/m/bridge.js', '/m/protocol.js', '/m/style.css', '/m/app.webmanifest', '/m/icon-192.png', '/m/icon-512.png'];
+  '/m/markdown-controls.js', '/m/model-picker.js', '/m/session-modes.js', '/m/effort-slider.js', '/m/message-tools.js', '/m/mobile-ui.js', '/m/workspace-picker.js', '/m/operations.js', '/m/review-tools.js', '/m/references.js', '/m/more-tools.js', '/m/archive.js', '/m/outbox.js', '/m/phone-delivery.js', '/m/notification-open.js', '/m/history.js', '/m/offline-history.js', '/m/share-import.js', '/m/sidebar-folds.js', '/m/interactions.js', '/m/heal.js', '/m/bridge.js', '/m/protocol.js', '/m/style.css', '/m/app.webmanifest', '/m/icon-192.png', '/m/icon-512.png'];
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
   await cache.addAll(files.map(file => new Request(file,{cache:'reload',signal:AbortSignal.timeout(15000)})));
@@ -58,26 +58,40 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let payload = { title: 'DSH Mobile', body: '', sessionId: '' };
   try { if (event.data) payload = { ...payload, ...event.data.json() }; } catch { payload.body = event.data ? event.data.text() : ''; }
+  const sessionId = /^session-[\w-]{1,100}$/.test(payload.sessionId || '') ? payload.sessionId : '';
+  const target = new URL('/m/', self.location.origin);
+  if (sessionId) target.searchParams.set('session', sessionId);
   event.waitUntil(self.registration.showNotification(payload.title || 'DSH Mobile', {
     body: payload.body || '会话有新动态',
     tag: payload.tag || 'dsh-reply',
     renotify: true,
-    data: { sessionId: payload.sessionId || '' },
+    data: { sessionId },
+    navigate: target.href,
   }));
 });
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   const sessionId = event.notification.data?.sessionId || '';
-  const target = '/m/' + (sessionId ? '#session=' + encodeURIComponent(sessionId) : '');
+  const target = new URL('/m/', self.location.origin);
+  if (/^session-[\w-]{1,100}$/.test(sessionId)) target.searchParams.set('session', sessionId);
   event.waitUntil((async () => {
-    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of all) {
-      const page = new URL(client.url);
-      if (page.origin !== self.location.origin || !['/m/','/m/index.html'].includes(page.pathname)) continue;
-      client.postMessage({ kind: 'push-open', sessionId });
-      return client.focus();
+    // Older engines dispatch notificationclick instead of following the native navigate URL.
+    // Finish the write before foregrounding the app so a suspended window can recover the tap.
+    if (target.search) {
+      try {
+        const key = '/m/notification-open/' + Date.now() + '-' + crypto.randomUUID();
+        await (await caches.open('replica-notification-opens')).put(key, new Response(sessionId));
+      } catch { /* Keep opening the requested conversation if storage is unavailable. */ }
     }
-    return self.clients.openWindow(target);
+    const windows = (await self.clients.matchAll({ type:'window', includeUncontrolled:true })).filter(client => {
+      const url = new URL(client.url);
+      return url.origin === self.location.origin && ['/m/', '/m/index.html'].includes(url.pathname);
+    });
+    const client = windows.find(win=>win.focused) || windows.find(win=>win.visibilityState === 'visible') || windows[0];
+    if (client) {
+      try { await client.focus(); client.postMessage({ kind:'push-open', sessionId }); return; } catch {}
+    }
+    await self.clients.openWindow(target.href);
   })());
 });
