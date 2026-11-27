@@ -1,7 +1,14 @@
-const cacheName = 'replica-shell-0.20.0';
-const files = ['/m/', '/m/app.js', '/m/client.js', '/m/markdown.js',
+const cacheName = 'replica-shell-0.21.0';
+const files = ['/m/', '/m/app.js', '/m/text-input.js', '/m/child-view.js', '/m/client.js', '/m/markdown.js',
   '/m/markdown-controls.js', '/m/model-picker.js', '/m/session-modes.js', '/m/effort-slider.js', '/m/message-tools.js', '/m/mobile-ui.js', '/m/workspace-picker.js', '/m/operations.js', '/m/review-tools.js', '/m/references.js', '/m/more-tools.js', '/m/archive.js', '/m/outbox.js', '/m/phone-delivery.js', '/m/history.js', '/m/offline-history.js', '/m/share-import.js', '/m/sidebar-folds.js', '/m/interactions.js', '/m/heal.js', '/m/bridge.js', '/m/protocol.js', '/m/style.css', '/m/app.webmanifest', '/m/icon-192.png', '/m/icon-512.png'];
-self.addEventListener('install', event => event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(files)).then(() => self.skipWaiting())));
+self.addEventListener('install', event => event.waitUntil((async () => {
+  const cache = await caches.open(cacheName);
+  await cache.addAll(files.map(file => new Request(file,{cache:'reload',signal:AbortSignal.timeout(15000)})));
+  const responses = await cache.matchAll();
+  if (responses.length !== files.length || responses.some(r => 'replica-shell-'+r.headers.get('X-Replica-Shell') !== cacheName))
+    throw new Error('静态资源尚未全部更新');
+  if (!self.registration.active) await self.skipWaiting();
+})()));
 self.addEventListener('activate', event => event.waitUntil((async () => {
   for (const key of await caches.keys()) if (key.startsWith('replica-shell-') && key !== cacheName) await caches.delete(key);
   await self.clients.claim();
@@ -32,15 +39,17 @@ self.addEventListener('fetch', event => {
     event.respondWith(receiveShare(event.request)); return;
   }
   if (event.request.method !== 'GET' || url.origin !== self.location.origin || !files.includes(url.pathname)) return;
-  event.respondWith((async () => {
-    const cache = await caches.open(cacheName);
-    try {
-      const fresh = await fetch(event.request);
-      if (fresh.status >= 500) return (await cache.match(url.pathname)) || fresh;
-      if (fresh.ok) await cache.put(url.pathname, fresh.clone()).catch(() => {});
-      return fresh;
-    } catch { return (await cache.match(url.pathname)) || Response.error(); }
-  })());
+  const cache = caches.open(cacheName);
+  const cached = cache.then(store => store.match(url.pathname,{ignoreVary:true}));
+  const refresh = () => fetch(event.request,{cache:'no-cache',signal:AbortSignal.timeout(6000)});
+  // Navigation can pick up a changed route directory (CSP) only from this exact shell release.
+  if (event.request.mode === 'navigate') event.waitUntil(cached.then(async hit => {
+    if (!hit) return;
+    const response = await refresh();
+    if (response.ok && 'replica-shell-'+response.headers.get('X-Replica-Shell') === cacheName)
+      await (await cache).put(url.pathname,response);
+  }).catch(() => {}));
+  event.respondWith(cached.then(hit => hit || refresh()).catch(() => Response.error()));
 });
 
 // ── 推送 ─────────────────────────────────────────────────────────────

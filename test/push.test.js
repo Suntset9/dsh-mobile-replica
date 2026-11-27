@@ -14,7 +14,7 @@ function browserSubscription() {
   ecdh.generateKeys();
   const auth = randomBytes(16);
   return {
-    endpoint: 'https://push.example.test/send/abc',
+    endpoint: 'https://web.push.apple.com/send/abc',
     keys: { p256dh: ecdh.getPublicKey().toString('base64url'), auth: auth.toString('base64url') },
     private: ecdh.getPrivateKey(),
     auth,
@@ -76,7 +76,7 @@ test('推送载荷能被浏览器那一侧解开（aes128gcm + VAPID）', async 
 
 test('测试推送只发给请求设备', async () => {
   const push=createPush({stateRoot:mkdtempSync(join(tmpdir(),'replica-device-push-'))});
-  const endpoint='https://push.example.test/send/';
+  const endpoint='https://web.push.apple.com/send/';
   for (const device of ['phone','other']) push.subscribe({device,endpoint:endpoint+device,keys:browserSubscription().keys});
   const sent=[], original=globalThis.fetch;
   try {globalThis.fetch=async url=>{sent.push(url);return new Response(null,{status:201});};

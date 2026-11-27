@@ -601,6 +601,7 @@ test('工作区：列表来自宿主登记，新建只认登记过的目录', as
 
 test('设置页：状态、一次性配对码（带二维码）、撤销设备，都只在本机开', async t => {
   const { store, url } = await setup(t);
+  assert.equal((await fetch(url + '/m/panel/pair')).status,405);
   const status = await (await fetch(url + '/m/panel/status')).json();
   assert.equal(status.version, '9.9.9');
   assert.equal(status.hostId, store.hostId);
@@ -629,7 +630,7 @@ test('推送：公钥下发、订阅入库、退订清零', async t => {
   assert.equal(Buffer.from(key.publicKey, 'base64url').length, 65);
   assert.equal(key.count, 0);
 
-  const browser = { endpoint: 'https://push.example.test/send/x', keys: { p256dh: 'BNc', auth: 'YXV0aA' } };
+  const browser = { endpoint: 'https://web.push.apple.com/send/x', keys: { p256dh: 'BNc', auth: 'YXV0aA' } };
   assert.deepEqual(await client.pushSubscribe(browser), { count: 1 });
   assert.deepEqual(await client.pushKey(), { publicKey: key.publicKey, count: 1 });
   assert.deepEqual(await client.pushUnsubscribe(browser.endpoint), { count: 0 });
@@ -658,4 +659,16 @@ test('新建会话必须能把所选工作区带下去（重复定义会把 cwd 
   await client.newSession();
   assert.deepEqual(calls[0], { action: 'session/new', body: { cwd: '/Users/me/project' } });
   assert.deepEqual(calls[1], { action: 'session/new', body: {} });
+});
+
+test('手机切到后台后由网关向同一设备发送延时测试通知',async t => {
+  const {client,store,push} = await setup(t,{pushState:true});
+  const device = await client.pair(store.invite());
+  push.subscribe({device:device.id,endpoint:'https://web.push.apple.com/fixture',keys:{auth:'a',p256dh:'p'}});
+  const sent = Promise.withResolvers();
+  push.notify = async (message,id) => { sent.resolve({message,id}); return {sent:1}; };
+  const scheduled = await client.call('push/test',{delaySeconds:10,session:'session-fixture'});
+  assert.equal(scheduled.scheduled,true);
+  const result = await sent.promise;
+  assert.equal(result.id,device.id); assert.equal(result.message.sessionId,'session-fixture');
 });

@@ -1,4 +1,3 @@
-import { MobileClient } from './client.js?v=0.15.2';
 import { outbox, ownerOf, deliverQueued } from './outbox.js';
 
 // Each drain holds its own paired transport. A host switch cannot redirect a queued send.
@@ -52,9 +51,7 @@ export function phoneDelivery({ client, database, current, box, onSent, onAuth, 
     const device = client.device,
       owner = ownerOf(device);
     if (active || !client.info || !owner || !database() || !navigator.onLine || document.hidden) return;
-    const sender = new MobileClient();
-    sender.device = device;
-    sender.info = client.info;
+    const sender = client.forCurrentDevice();
     const store = outbox(database());
     active = true;
     try {
@@ -96,6 +93,7 @@ export function phoneDelivery({ client, database, current, box, onSent, onAuth, 
         }
       }
     } finally {
+      if (sender.needsProbe && client.device === device && client.base === sender.base) client.needsProbe = true;
       active = false;
       await paint();
     }

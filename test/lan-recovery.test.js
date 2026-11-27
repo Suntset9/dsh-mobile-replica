@@ -80,3 +80,20 @@ test('installed PWA keeps its cached homepage on 503 and leaves API errors to th
   request('/m/');
   assert.equal(await (await result).text(), 'cached shell');
 });
+
+test('点通知时优先聚焦现有 PWA，关闭时打开目标会话深链',async () => {
+  const origin='https://phone.example',handlers={},opened=[],delivered=[];
+  let windows=[];
+  runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'),{
+    URL,self:{location:{origin},addEventListener:(name,fn)=>{handlers[name]=fn;},
+      clients:{matchAll:async()=>windows,openWindow:async url=>opened.push(url)}}
+  });
+  async function tap() {
+    let done;
+    handlers.notificationclick({notification:{data:{sessionId:'session-example'},close(){}},waitUntil:p=>{done=p;}});
+    await done;
+  }
+  windows=[{url:origin+'/m/',postMessage:m=>delivered.push(m.sessionId),focus:async()=>delivered.push('focus')}];
+  await tap(); assert.deepEqual(delivered,['session-example','focus']);assert.deepEqual(opened,[]);
+  windows=[];await tap();assert.deepEqual(opened,['/m/#session=session-example']);
+});

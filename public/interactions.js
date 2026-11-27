@@ -1,3 +1,4 @@
+import { ask } from './text-input.js';
 import { renderMarkdown } from './markdown.js?v=0.16.0-ui.1';
 
 function element(tag, text, className) {
@@ -108,8 +109,8 @@ export function renderQueue(container, items, change) {
       row.append(button);
     };
     if (item.target === 'next-turn') action('现在插话', () => change(item.id, { kind: 'steer' }));
-    if (!item.hasAttachments) action('编辑', () => {
-      const text = window.prompt('编辑排队消息', item.text)?.trim();
+    if (!item.hasAttachments) action('编辑', async () => {
+      const text = await ask('编辑排队消息', item.text,true);
       if (text) return change(item.id, { kind: 'edit', content: [{ type: 'text', text }] });
     });
     action('撤回', () => change(item.id, { kind: 'remove' }));

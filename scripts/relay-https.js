@@ -1,9 +1,10 @@
 import https from 'node:https';
+import { mobileOrigin, forwardHeaders, desktopOnly } from '../lib/routes.js';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export function publicRelay({ origin, upstreamPort, tls }) {
+export function publicRelay({ origin, upstreamPort, tls, allowedOrigins }) {
   const expected = new URL(origin);
   if (
     expected.protocol !== 'https:' ||
@@ -25,26 +26,22 @@ export function publicRelay({ origin, upstreamPort, tls }) {
     if (
       req.headers.host !== expected.host ||
       url.origin !== expected.origin ||
-      (req.headers.origin && req.headers.origin !== expected.origin) ||
       /(?:^|\/)\.\.(?:\/|$)|\\|%[0-9a-f]{2}/i.test(path) ||
-      path === '/m/panel' ||
-      path.startsWith('/m/panel/') ||
+      desktopOnly(path) ||
       !(
         (read && (path === '/m' || path.startsWith('/m/') || path.startsWith('/ext/'))) ||
-        ((read || req.method === 'POST') && path.startsWith('/api/m/v1/'))
+        ((read || req.method === 'POST' || req.method === 'OPTIONS') && path.startsWith('/api/m/v1/'))
       )
     )
       return res.writeHead(403).end();
+    if (!mobileOrigin(req,res,path,expected.origin,allowedOrigins)) return;
     const upstream = http.request(
       {
         host: '127.0.0.1',
         port: upstreamPort,
         method: req.method,
         path: url.pathname + url.search,
-        headers: {
-          'content-type': req.headers['content-type'] || 'application/json',
-          ...(req.headers.origin ? { origin: req.headers.origin } : {}),
-        },
+        headers: forwardHeaders(req.headers),
       },
       (source) => {
         res.writeHead(source.statusCode, source.headers);

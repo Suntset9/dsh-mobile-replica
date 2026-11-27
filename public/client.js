@@ -33,12 +33,88 @@ const methods = new Map([
     ['push/unsubscribe', 'POST'], ['approval/respond', 'POST'], ['workspace/list', 'GET'],
 ]);
 export class MobileClient {
-  constructor(origin = '') { this.base = origin + api; }
-  async connect(expected) {
-    const res = await check(await fetch(this.base + 'info', { cache: 'no-store', signal: AbortSignal.timeout(10_000) }));
-    const info = await res.json();
-    if (info.protocol !== protocol || await fingerprint(info.publicKey) !== expected) throw new Error('此网关与配对的 Mac 身份不符');
-    this.info = info;
+  constructor(origin = globalThis.location?.origin || '') {
+    this.origin = origin;
+    this.base = origin + api;
+    this.routeHost = '';
+    this.entries = [];
+    this.preferred = '';
+    this.clockOffset = 0;
+    this.generation = 0;
+  }
+  forCurrentDevice() {
+    const sender = new MobileClient(this.origin);
+    // Freeze the verified transport and owner for a single outbox drain across account switches.
+    for (const key of ['device','info','base','activeOrigin','routeHost','preferred','clockOffset','needsProbe'])
+      sender[key] = this[key];
+    sender.entries = [...this.entries];
+    return sender;
+  }
+  loadRoutes(host) {
+    if (this.routeHost === host) return;
+    this.routeHost = host;
+    this.generation++;
+    this.entries = [];
+    this.preferred = '';
+    this.info = null;
+    try {
+      const saved = JSON.parse(globalThis.window?.localStorage.getItem('replica-routes:'+host) || '{}');
+      this.entries = this.validRoutes(saved.items);
+      if (this.allowedRoute(saved.preferred)) this.preferred = saved.preferred;
+    } catch {}
+  }
+  validRoutes(items) {
+    return (Array.isArray(items) ? items : []).filter(e => {
+      try { const u = new URL(e.origin); return u.protocol === 'https:' && u.origin === e.origin && typeof e.name === 'string'; }
+      catch { return false; }
+    }).slice(0,12).map(({name,origin}) => ({name,origin}));
+  }
+  allowedRoute(origin) { return origin === this.origin || this.entries.some(e => e.origin === origin); }
+  saveRoutes() {
+    try { globalThis.window?.localStorage.setItem('replica-routes:'+this.routeHost, JSON.stringify({items:this.entries,preferred:this.preferred})); } catch {}
+  }
+  async refreshRoutes() {
+    const host = this.routeHost;
+    const {items} = await this.call('routes/list');
+    if (host !== this.routeHost || this.device?.host !== host) return;
+    this.entries = this.validRoutes(items);
+    if (!this.allowedRoute(this.preferred)) this.preferred = '';
+    this.saveRoutes();
+  }
+  async selectRoute(preferred) {
+    if (preferred && !this.allowedRoute(preferred)) throw new Error('线路未登记');
+    await this.connect(this.device.host, preferred);
+    this.preferred = preferred;
+    this.saveRoutes();
+  }
+  async connect(expected, choice) {
+    this.loadRoutes(expected);
+    const preferred = choice ?? this.preferred;
+    const candidates = preferred ? [preferred] : [...new Set([this.origin,...this.entries.map(e => e.origin)])];
+    if (this.probe?.host === expected && this.probe.choice === preferred) return this.probe.promise;
+    const generation = ++this.generation;
+    const stop = new AbortController();
+    const signal = stop.signal;
+    const timer = setTimeout(() => stop.abort(),6500);
+    const validate = async origin => {
+      const start = Date.now();
+      const res = await check(await fetch(origin + api + 'info',{cache:'no-store',credentials:'omit',redirect:'error',signal}));
+      const info = await res.json();
+      if (info.protocol !== protocol || await fingerprint(info.publicKey) !== expected)
+        throw new Error('此网关与配对的 Mac 身份不符');
+      return {info,origin,offset:Number.isSafeInteger(info.serverTime) ? Math.round(info.serverTime-(start+Date.now())/2) : 0};
+    };
+    const promise = Promise.any(candidates.map(validate)).then(result => {
+      if (generation !== this.generation) throw new DOMException('连接已变化','AbortError');
+      this.info = result.info;
+      this.base = result.origin + api;
+      this.activeOrigin = result.origin;
+      this.clockOffset = result.offset;
+      this.needsProbe = false;
+    }, error => { throw error.errors?.find(e => !e.message?.includes('身份不符')) || error.errors?.[0] || error; })
+      .finally(() => { clearTimeout(timer); stop.abort(); if (this.probe?.promise === promise) this.probe = null; });
+    this.probe = {host:expected,choice:preferred,promise};
+    return promise;
   }
   // 设备名：手机上看到的「移动浏览器」对 Mac 侧没用，改成能分辨机型的名字。
   static deviceName(userAgent = globalThis.navigator?.userAgent || '') {
@@ -76,28 +152,35 @@ export class MobileClient {
   async request(action, data, options = {}) {
     const method = options.method || methods.get(action) || 'POST';
     const id = crypto.randomUUID();
-    const epoch = this.info.epoch;
     const device = this.device;
-    const box = await seal(device.keys.up, associated(epoch, method, action, id, 'request'), { ...data, time: Date.now() });
+    if (this.needsProbe && device?.host) await this.connect(device.host);
+    if (device !== this.device && (!ownerOf(device) || ownerOf(device) !== ownerOf(this.device))) throw new Error('配对设备已变化');
+    const epoch = this.info.epoch;
+    const base = this.base;
+    const box = await seal(device.keys.up, associated(epoch, method, action, id, 'request'), { ...data, time: Date.now() + this.clockOffset });
     if (device !== this.device && (!ownerOf(device) || ownerOf(device) !== ownerOf(this.device)))
       throw new Error('配对设备已变化，请重新操作');
-    let url = this.base + action;
+    let url = base + action;
     if (method === 'GET') {
       const query = new URLSearchParams({ id, epoch, device: device.id, box: packBox(box) });
       if (options.publicKey) query.set('publicKey', options.publicKey);
       url += '?' + query;
     }
     const response = await fetch(url, {
-      method, cache: 'no-store',
+      method, cache: 'no-store', credentials:'omit', redirect:'error',
       headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
       signal: options.signal || AbortSignal.timeout(30_000),
       body: method === 'GET' ? undefined : JSON.stringify({ id, epoch, device: device.id, publicKey: options.publicKey, box }),
+    }).catch(error => {
+      if (!options.signal?.aborted && device === this.device && base === this.base) this.needsProbe = true;
+      throw error;
     });
-    if (response.status === 409 && !options.reconnected && action !== 'pair' &&
-        (await response.clone().json().catch(() => ({}))).code === 'epoch-changed') {
-      if (ownerOf(device) !== ownerOf(this.device)) throw new Error('配对设备已变化，请重新操作');
+    if (response.status >= 502 && device === this.device && base === this.base) this.needsProbe = true;
+    if (response.status === 409 && !options.reconnected &&
+        ['epoch-changed','clock-changed'].includes((await response.clone().json().catch(() => ({}))).code)) {
+      if (device !== this.device && (!ownerOf(device) || ownerOf(device) !== ownerOf(this.device))) throw new Error('配对设备已变化，请重新操作');
       await this.connect(device.host);
-      if (ownerOf(device) !== ownerOf(this.device)) throw new Error('配对设备已变化，请重新操作');
+      if (device !== this.device && (!ownerOf(device) || ownerOf(device) !== ownerOf(this.device))) throw new Error('配对设备已变化，请重新操作');
       return this.request(action, data, { ...options, reconnected: true });
     }
     await check(response);
@@ -173,27 +256,46 @@ export class MobileClient {
   statFile(path, options = {}) {
     return this.call('file/stat', { path, workspace: options.workspace, ...(options.session ? { session: options.session } : {}) });
   }
-  async *events(session, signal) {
-    const { response, decode } = await this.request('events/stream', { session }, { signal });
-    const reader = response.body.getReader();
-    const utf8 = new TextDecoder();
-    let buffer = '', index = 0;
+  async *events(session, signal, parent) {
+    const connection = new AbortController(), device = this.device;
+    const cancel = () => connection.abort();
+    if (signal?.aborted) return;
+    signal?.addEventListener('abort',cancel,{once:true});
+    let timer, reader, base;
+    const arm = ms => {
+      clearTimeout(timer);
+      timer = setTimeout(() => connection.abort(),ms);
+    };
     try {
+      arm(12000);
+      const {response,decode} = await this.request('events/stream',{session,...(parent ? {parent} : {})},{signal:connection.signal});
+      base = this.base;
+      reader = response.body.getReader();
+      const utf8 = new TextDecoder();
+      let buffer = '', index = 0;
       while (true) {
-        const { done, value } = await reader.read();
+        // The Mac emits a heartbeat every 15 seconds, including on an idle session.
+        arm(45000);
+        const {done,value} = await reader.read();
         if (done) break;
-        buffer += utf8.decode(value, { stream: true });
+        buffer += utf8.decode(value,{stream:true});
         let end;
         while ((end = buffer.indexOf('\n\n')) >= 0) {
-          const message = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          if (message.startsWith('data: ')) yield await decode(JSON.parse(message.slice(6)), index++);
+          const message = buffer.slice(0,end);
+          buffer = buffer.slice(end+2);
+          if (message.startsWith('data: ')) yield await decode(JSON.parse(message.slice(6)),index++);
         }
       }
-    } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+    } catch (error) {
+      if (!signal?.aborted && device === this.device && (!base || base === this.base)) this.needsProbe = true;
+      throw error;
+    } finally {
+      clearTimeout(timer); signal?.removeEventListener('abort',cancel);
+      if (reader) { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+    }
   }
-  async messages(session, { limit = 40, beforeSeq, throughSeq, signal } = {}) {
-    return this.call('session/messages', { session, limit, beforeSeq, throughSeq }, { signal });
+  async messages(session, { limit = 40, beforeSeq, throughSeq, signal, parent } = {}) {
+    return this.call('session/messages', { session, limit, beforeSeq, throughSeq, ...(parent ? {parent} : {}) }, { signal });
   }
   async send(session, text, messageId, images = [], modelSelection, mode = 'queue') {
     // images: [{ mediaType, data(base64) }] —— 宿主把图片当 content 块收，不是附件接口。

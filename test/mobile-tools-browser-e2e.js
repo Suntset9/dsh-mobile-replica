@@ -66,8 +66,9 @@ await withPhoneHost(async ({ client, store, base, a, root }) => {
     );
     await el('close').click();
     const save = page.locator('.assistant-group').first().getByRole('button', { name: '保存回复到项目文件' });
-    page.once('dialog', (d) => d.accept('手机留存.md'));
     await save.click();
+    await el('text-entry').locator('input:visible,textarea:visible').fill('手机留存.md');
+    await el('text-entry').getByRole('button',{name:'确定'}).click();
     await until(async () => readFile(join(a, '手机留存.md'), 'utf8').catch(() => null), '真实项目文件');
     await el('open-more').click();
     const downloading = page.waitForEvent('download');
@@ -90,8 +91,9 @@ await withPhoneHost(async ({ client, store, base, a, root }) => {
     await button('模型渠道').click();
     await button('宿主凭据').click();
     await button('按引用名查找').waitFor();
-    page.once('dialog', d => d.accept('REPLICA_PHONE_FIXTURE'));
     await button('按引用名查找').click();
+    await el('text-entry').locator('input:visible,textarea:visible').fill('REPLICA_PHONE_FIXTURE');
+    await el('text-entry').getByRole('button',{name:'确定'}).click();
     await button('设置密钥').click();
     await el('secret-input').locator('input').fill('local-fixture');
     await el('secret-input').getByRole('button',{name:'保存'}).click();
@@ -104,8 +106,9 @@ await withPhoneHost(async ({ client, store, base, a, root }) => {
     await el('sheet-close').click();
     await openTools();
     await button('通过 Mac 单独询问模型').click();
-    page.once('dialog', d => d.accept('当前会话的独立问题'));
     await el('sheet-list').getByRole('button',{name:/带当前会话最近正文/}).click();
+    await el('text-entry').locator('input:visible,textarea:visible').fill('当前会话的独立问题');
+    await el('text-entry').getByRole('button',{name:'确定'}).click();
     await el('inspection-text').getByText('本地模型已完成',{exact:true}).waitFor();
     await el('inspection-close').click();
     await openTools();
@@ -129,6 +132,22 @@ await withPhoneHost(async ({ client, store, base, a, root }) => {
     await numeric.fill(newSize);
     await el('number-pref').getByRole('button', { name: '保存' }).click();
     await size.filter({ hasText: newSize }).waitFor();
+    await el('sheet-close').click();
+    await client.send(id,'fixture-start-child',crypto.randomUUID());
+    const child = await until(async () => (await client.call('subagent/list',{session:id})).items.find(c => c.mode === 'continuable'),'真正的子代理');
+    await openTools(); await button('子代理').tap(); await el('sheet-list').getByRole('button').first().tap();
+    await button('查看实时对话').tap();
+    await el('child-log').locator('article').filter({hasText:'本地模型已完成'}).first().waitFor();
+    store.setTier(client.device.id,'full');
+    await client.call('subagent/prompt',{session:id,child:child.id,text:'手机可见的补充要求',requestId:crypto.randomUUID()});
+    await el('child-log').locator('article').filter({hasText:'手机可见的补充要求'}).first().waitFor();
+    await el('child-view').getByRole('button',{name:'关闭'}).tap();
+    const localPanel=await browser.newPage();
+    await localPanel.goto(base+'/m/settings.html');
+    await localPanel.waitForFunction(()=>Number(document.querySelector('#dev-count').textContent)>0);
+    await localPanel.locator('#gen').click();
+    await localPanel.waitForFunction(()=>document.querySelector('#code').textContent.trim().length===87);
+    await localPanel.close();
     assert.deepEqual(errors, []);
     console.log(
       'PASS',

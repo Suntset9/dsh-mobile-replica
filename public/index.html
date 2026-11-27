@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" href="/m/icon-192.png">
   <link rel="icon" href="/m/icon-192.png">
-  <link rel="stylesheet" href="/m/style.css?v=0.20.0">
+  <link rel="stylesheet" href="/m/style.css?v=0.21.0">
   <script src="/m/heal.js?v=0.15.2"></script>
-  <script type="module" src="/m/app.js?v=0.20.0"></script>
+  <script type="module" src="/m/app.js?v=0.21.0"></script>
 </head>
 <body>
   <main>
@@ -126,7 +126,6 @@
           <button id="selfcheck" class="ghost" type="button">功能自检</button>
           <button id="operations" class="ghost" type="button">工作区与会话工具</button>
           <button id="extensions" class="ghost" type="button">扩展</button>
-          <button id="pick-model" class="ghost" type="button">选择模型</button>
           <button id="notify" class="ghost" type="button">通知设置</button>
           <button id="forget" class="ghost danger" type="button">清除此设备上的配对</button>
         </div>
@@ -134,6 +133,15 @@
     </footer>
   </dialog>
 
+  <dialog id="text-entry" aria-labelledby="text-entry-label">
+    <form method="dialog">
+      <label id="text-entry-label" for="text-entry-line"></label>
+      <input id="text-entry-line" type="text" autocomplete="off" autocapitalize="none" enterkeyhint="done">
+      <textarea id="text-entry-body" rows="4" hidden></textarea>
+      <footer><button type="button" value="cancel" class="quiet">取消</button>
+        <button type="submit" value="save" class="pill">确定</button></footer>
+    </form>
+  </dialog>
   <dialog id="import-dialog" aria-labelledby="import-title">
     <h2 id="import-title">导入到当前对话</h2>
     <p id="import-summary"></p><p id="import-status" role="status"></p>

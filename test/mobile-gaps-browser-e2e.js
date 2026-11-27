@@ -11,9 +11,14 @@ await withPhoneHost(async ({client, store, base, a})=>{
   const {id} = await client.newSession(a), marker='离线保存的第一条正文';
   await client.send(id,marker,crypto.randomUUID());
   await until(async()=>(await client.messages(id)).messages.some(m=>m.role==='assistant'),'本地模型回复');
+  let holdStatic = false;
   function relay() {
     return http.createServer((req,res)=>{
-      const upstream = http.request(new URL(req.url,base),{method:req.method,headers:{...req.headers,host:new URL(base).host}},r=>{
+      if (holdStatic && req.url.startsWith('/m/')) {
+        const timer = setTimeout(() => res.writeHead(503).end(),8000);
+        res.once('close',() => clearTimeout(timer)); return;
+      }
+      const upstream = http.request(new URL(req.url,base),{method:req.method,headers:{...req.headers}},r=>{
         res.writeHead(r.statusCode,r.headers);r.pipe(res);
       });
       upstream.on('error',()=>res.destroy());res.on('close',()=>upstream.destroy());req.pipe(upstream);
@@ -30,6 +35,10 @@ await withPhoneHost(async ({client, store, base, a})=>{
     await page.locator('#code').fill(store.invite());await page.locator('#connect').click();
     const line=page.locator('#messages').getByText(marker,{exact:true});
     await line.waitFor();await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+    holdStatic = true;
+    await page.reload({waitUntil:'domcontentloaded',timeout:4000});
+    await line.waitFor({timeout:3500});
+    holdStatic = false;
     await page.locator('#menu').tap();
     const group=page.locator('#drawer .group-toggle').first();await group.tap();
     assert.equal(await group.getAttribute('aria-expanded'),'false');

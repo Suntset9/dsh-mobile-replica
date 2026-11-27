@@ -9,18 +9,18 @@ export function reviewTools({sheet, show, ask, notice}) {
       notice(label+'已完成'); await discussions(g,pr,detail);
     };
     const addLine = path => sheet(path,['RIGHT','LEFT'].map(side=>row(side==='RIGHT'?'改动后的行':'改动前的行',async()=>{
-      const input=ask('差异中的行号');
+      const input=await ask('差异中的行号');
       if (!input) return;
       const line=Number(input);
       if (!Number.isSafeInteger(line) || line < 1) throw new Error('请输入有效行号');
-      const text=ask('行级评审意见');
+      const text=await ask('行级评审意见');
       if(text) await apply('line-draft','保存行评审草稿',{path,side,line,text});
     })));
     async function thread(item, cursor) {
       const comments=await g('pr-comments',{number:pr.number,thread:item.id,after:cursor});
       const result=comments.items.map(c=>row(c.author?.login || 'GitHub',()=>show(c.author?.login || 'GitHub',c.bodyText),c.bodyText));
       if (comments.next) result.push(row('下一页回复',()=>thread(item,comments.next)));
-      result.push(row('回复讨论',async()=>{ const text=ask('回复内容'); if(text)await apply('reply','回复讨论',{thread:item.id,text}); }));
+      result.push(row('回复讨论',async()=>{ const text=await ask('回复内容','',true); if(text)await apply('reply','回复讨论',{thread:item.id,text}); }));
       result.push(row(item.isResolved?'重新打开讨论':'标记为已解决',()=>apply(item.isResolved?'unresolve':'resolve',item.isResolved?'重新打开讨论':'解决讨论',{thread:item.id})));
       sheet(item.path+' · '+(item.line || item.originalLine || '文件'),result);
     }
@@ -32,7 +32,7 @@ export function reviewTools({sheet, show, ask, notice}) {
     ];
     if(list.pending) entries.unshift(row('提交我的评审草稿',()=>sheet('提交评审',[
       ['COMMENT','发表评论'],['APPROVE','批准'],['REQUEST_CHANGES','要求修改']
-    ].map(([event,label])=>row(label,async()=>{ const text=ask('评审总结');if(text)await apply('submit-draft',label,{review:list.pending,event,text}); })))));
+    ].map(([event,label])=>row(label,async()=>{ const text=await ask('评审总结','',true);if(text)await apply('submit-draft',label,{review:list.pending,event,text}); })))));
     if(list.next) entries.push(row('下一页讨论',()=>discussions(g,pr,detail,list.next)));
     sheet('评审讨论 #'+pr.number,entries);
   };

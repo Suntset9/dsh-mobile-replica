@@ -1,3 +1,10 @@
 .local/
 node_modules/
 .DS_Store
+
+.env
+.env.*
+!.env.example
+*.key
+*.p12
+*.pfx

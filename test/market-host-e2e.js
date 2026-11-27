@@ -147,7 +147,7 @@ try {
         await client.call('market/remove', { name });
         assert.ok(!(await client.call('market/status')).bundles.some((b) => b.name === name));
       },
-      { market: base, hotReload, marketService: hotReload }
+      { market: base, privateMarketIndex:ownIndex, hotReload, marketService: hotReload }
     );
   console.log('通过：真实 DSH 市场从临时来源列出两个版本，固定安装、更新及卸载，使用隔离配置及本地包。');
 } finally {

@@ -1,6 +1,6 @@
+import { ask } from './text-input.js';
 import { zipFiles } from './archive.js';
 const row = (label, run, hint) => ({ label, run, hint });
-const ask = (label, value = '') => window.prompt(label, value)?.trim();
 const bytes = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
 const when = (value) => new Date(value).toLocaleString();
 const optionLabels = {
@@ -92,7 +92,7 @@ export function moreTools({
     }
   }
   async function saveReply(c, m) {
-    const path = ask('保存到此会话的工作区，可输入已有子目录', '回复-' + m.seq + '.md');
+    const path = await ask('保存到此会话的工作区，可输入已有子目录', '回复-' + m.seq + '.md');
     if (!path) return;
     const r = await client.call('session/save-reply', {
       session: c.id,
@@ -271,7 +271,7 @@ export function moreTools({
     const current = chat();
     const route = await modelRoute();
     async function askModel(session) {
-      const text = ask('单独提问 · ' + route.model);
+      const text = await ask('单独提问 · ' + route.model,'',true);
       if (!text) return;
       const result = await client.call('model/request', { ...route, text, session },
         { signal: AbortSignal.timeout(100000) });
@@ -311,7 +311,7 @@ export function moreTools({
       ...(r.native || !tree
         ? [
             row('创建会话工作树', async () => {
-              const branch = ask(
+              const branch = await ask(
                 r.native ? '基准分支' : '新工作树分支',
                 r.native ? 'HEAD' : 'mobile-' + c.id.slice(-8)
               );
@@ -324,8 +324,10 @@ export function moreTools({
       ...(r.native || tree?.status === 'ready'
         ? [
             row('清理工作树', async () => {
-              if (confirm('清理工作树目录并保留分支？'))
-                await run('clean', r.native ? { revision: Number(ask('宿主工作树修订号')) } : {});
+              if (!confirm('清理工作树目录并保留分支？')) return;
+              const revision = r.native ? await ask('宿主工作树修订号') : '';
+              if (r.native && !revision) return;
+              await run('clean', r.native ? {revision:Number(revision)} : {});
             }),
           ]
         : []),
@@ -476,8 +478,24 @@ export function moreTools({
         : [{ label: '自有发布源暂无候选版本' }]),
     ]);
   }
-  async function services() {
-    const r = await call('services/list');
+  function services() {
+    const change = async origin => {
+      await client.selectRoute(origin);
+      window.dispatchEvent(new Event('replica-route-changed'));
+      notice('已连接到 '+client.activeOrigin);
+      services();
+    };
+    const entries = [{origin:client.origin,name:'当前主屏幕地址'},...client.entries.filter(e => e.origin !== client.origin)];
+    sheet('电脑与线路',[
+      {label:'自动选择线路',selected:!client.preferred,hint:client.activeOrigin,run:() => change('')},
+      ...entries.map(e => ({label:e.name,hint:e.origin,selected:client.preferred === e.origin,run:() => change(e.origin)})),
+      row('刷新已登记线路',async () => { await client.refreshRoutes(); services(); }),
+      row('已登记的电脑与服务',otherServices),
+    ]);
+  }
+  async function otherServices() {
+    const data = await call('services/list');
+    const r = {items:data.items.filter(s => s.kind !== 'route')};
     sheet(
       '电脑与线路',
       r.items.length
@@ -486,7 +504,7 @@ export function moreTools({
               s.name,
               async () => {
                 if (s.url) {
-                  if (['computer', 'route'].includes(s.kind)) location.assign(s.url);
+                  if (s.kind === 'computer') location.assign(s.url);
                   else window.open(s.url, '_blank', 'noopener,noreferrer');
                   return;
                 }
@@ -529,7 +547,7 @@ export function moreTools({
                 dialog.addEventListener('close', () => frame.removeAttribute('srcdoc'), { once: true });
                 dialog.showModal();
               },
-              { computer: '前往配对', route: '切换入口', desktop: '桌面网页', preview: '开发预览' }[s.kind]
+              { computer: '前往配对', desktop: '桌面网页', preview: '开发预览' }[s.kind]
             )
           )
         : [{ label: 'Mac 还没有登记远程电脑或服务' }]

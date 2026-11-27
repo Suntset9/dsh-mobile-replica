@@ -642,6 +642,7 @@ window.addEventListener('pagehide',()=>{
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
 });
 function select(chat) {
+  document.getElementById('child-view')?.close();
   modePicker.close(); refPicker.close(); markdown.clear();
   modelPopup.close(); toolbars.close(); toolbars.clear(); resetPhotos();
   timeline.reset(); $('spoken-reply').textContent = '';
@@ -691,7 +692,7 @@ async function refresh() {
 }
 async function gatewayVersion() {
   try {
-    const response = await fetch('/api/m/v1/health', { cache: 'no-store' });
+    const response = await fetch(client.base+'health', {cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(5000)});
     const data = await response.json();
     return data.version || '0';
   } catch { return '0'; }
@@ -700,8 +701,8 @@ async function gatewayVersion() {
 // 直接问一条新路由在不在：缺路由才回 404「接口不存在」，缺信封只回 400。
 async function hasRoute(action, method = 'POST') {
   try {
-    const response = await fetch('/api/m/v1/' + action, {
-      method, headers: { 'content-type': 'application/json' },
+    const response = await fetch(client.base + action, {
+      method, credentials:'omit', redirect:'error', signal:AbortSignal.timeout(5000), headers: { 'content-type': 'application/json' },
       ...(method === 'POST' ? { body: '{}' } : {}), cache: 'no-store',
     });
     if (response.status !== 404) return true;
@@ -710,6 +711,7 @@ async function hasRoute(action, method = 'POST') {
   } catch { return true; }
 }
 async function start() {
+  void client.refreshRoutes().catch(() => {});
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。
   if (!await hasRoute('file/list')) notice('Mac 上的网关还在跑旧代码，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
@@ -1117,7 +1119,10 @@ async function openExtension(slug) {
     ? `已授权：${meta.granted.join(', ') || '（无）'}；需要同意但未授予：${meta.consent.filter(c => !meta.granted.includes(c)).join(', ') || '（无）'}`
     : '';
   const frame = $('ext-frame'); frame.hidden = false;
-  frame.src = meta.url + '?t=' + Date.now();
+  const url = new URL(meta.url, client.activeOrigin || location.origin);
+  if (url.origin !== (client.activeOrigin || location.origin) || !url.pathname.startsWith('/ext/')) throw new Error('扩展地址无效');
+  url.searchParams.set('t',Date.now());
+  frame.src = url.href;
   frame.onload = () => frame.contentWindow?.postMessage({ kind: 'ready', context: extBridge.context() }, '*');
   notice('扩展已加载：' + meta.name);
 }
@@ -1275,7 +1280,8 @@ function resumeConnection() {
   if (current && !current.newChat && client.info) { followCurrent(); void pollQuestions(); void pollApprovals(); void loadModels(); }
   else if (client.info && !$('chat').hidden) void refreshList().catch(failed);
 }
-window.addEventListener('online', resumeConnection);
+window.addEventListener('online', () => { client.needsProbe = true; resumeConnection(); });
+window.addEventListener('replica-route-changed', resumeConnection);
 window.addEventListener('pageshow', event => { if (event.persisted) resumeConnection(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeConnection(); });
 async function boot() {
@@ -1350,11 +1356,6 @@ async function browse(path = '.') {
   }
   openSheet('引用文件 · ' + path, items);
 }
-
-$('pick-model').onclick = () => {
-  if ($('drawer').open) $('drawer').close();
-  void modelPopup.open();
-};
 
 // ——— 斜杠命令：输入框里单独一个 / 时给出常用命令提示（命令本身交给 Mac 上的宿主执行）
 $('text').addEventListener('input', () => {
@@ -1452,9 +1453,9 @@ async function pushSettings() {
   else if (!result.available) items.push({label:'Mac 尚未配置后台推送'});
   else {
     items.push({label:enrolled ? '重新登记本机订阅' : '开启这台设备的后台推送', leave:true, run:askNotify});
-    if (enrolled) items.push({label:'发送测试通知到这台设备', leave:true, run:async () => {
-      const result = await client.call('push/test',{session:current?.newChat ? undefined : current?.id});
-      notice(result.sent ? '推送服务已接收，请查看本机通知' : '推送未送达，请重新登记订阅');
+    if (enrolled) items.push({label:'发送测试通知到这台设备', hint:'10 秒后发送，留出锁屏时间', leave:true, run:async () => {
+      const result = await client.call('push/test',{delaySeconds:10,session:current?.newChat ? undefined : current?.id});
+      notice(result.scheduled ? '已安排，立即锁屏，10 秒后查看通知' : result.sent ? '推送服务已接收，请查看本机通知' : '推送未送达，请重新登记订阅');
     }});
   }
   openSheet(enrolled ? '后台推送已登记' : '后台推送未登记', items);

@@ -2,45 +2,43 @@
 
 ## 美国 VPS 线路
 
-手机使用自己的 HTTPS 域名。VPS 终止 TLS，反向 SSH 隧道将流量送到 Mac 上只提供手机页面和加密 API 的回环端口。模型调用、桌面会话、配对身份和文件都在 Mac。VPS 可以提供手机页面，属于受信任的发布环境。部署前核对 VPS 上的脚本与自己验收过的版本。
+手机打开自有域名，VPS 上的 Caddy 提供 HTTPS。Mac 主动建立 SSH 反向隧道，VPS 只连接自己的回环端口。会话、模型凭据、配对密钥和工作区文件在 Mac。VPS 提供可执行的 PWA 页面，应由自己的账号管理。
 
-1. 为自己的域名设置指向 VPS 的 DNS 记录，准备该域名的 TLS 证书链及私钥。下面以 `mobile.example.com` 表示自己的域名。
-2. Mac 启动手机回环入口。它从本项目私有存储读取宿主公钥，桌面换端口时会重新发现身份相同的监听器。
-
-   ```sh
-   REPLICA_PUBLIC_ORIGIN=https://mobile.example.com node scripts/relay-origin.js
-   ```
-
-3. 用自己的 SSH 主机别名、专用账号或密钥把 VPS 的回环端口转到 Mac。把 SSH 服务器设置为仅允许该账号监听所需的回环端口。隧道中断后可由自己的服务管理器重启这条命令。
+1. 将域名的 A 记录指向 VPS。如果配置 AAAA，IPv6 也应能访问。为 Caddy 开放 TCP 80/443 及 UDP 443。SSH 保留自己的登录端口。在 Mac 配好 SSH 主机别名和公钥登录，按 VPS 控制台的指纹核验服务器主机密钥。专用 SSH 账号可在 sshd 的 Match User 段设置 `AllowTcpForwarding remote`、`GatewayPorts no`、`PermitListen 127.0.0.1:14344`。
+2. 在实际运行的项目目录生成部署文件。下面的域名和 SSH 别名是示例。
 
    ```sh
-   ssh -NT -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 \
-     -R 127.0.0.1:14344:127.0.0.1:4344 my-us-vps
+   node scripts/prepare-vps.js --domain mobile.example.com --ssh-host my-us-vps
    ```
 
-4. 在 VPS 安装自己的 Node.js 24 运行环境，把本版 `scripts/relay-https.js` 放到受控目录，在可绑定 443 的服务账号下启动。证书续签完成后给该进程发 `SIGHUP` 即可重新加载证书。
+3. 将生成的 `.local/deployment/Caddyfile` 作为站点片段装到 VPS，使用该机已有 Caddy 配置的 `import` 加载。执行 `caddy validate --config /etc/caddy/Caddyfile` 后重载 Caddy 服务。Caddy 自动办理及续期证书，向支持的客户端提供 HTTP/3，静态页面可用 zstd 或 gzip 压缩。手机管理面板仅在 Mac 回环地址提供。[Caddy HTTPS](https://caddyserver.com/docs/automatic-https) · [Caddy 压缩](https://caddyserver.com/docs/caddyfile/directives/encode)
+4. 在 Mac 登录用户的 GUI 会话安装两个独立守护任务，分别维持本机手机入口和反向隧道。仅第一次安装需要 bootstrap。更新时先对相应服务执行 `launchctl bootout gui/$(id -u)/服务名`，再安装新版。
 
    ```sh
-   REPLICA_PUBLIC_ORIGIN=https://mobile.example.com \
-     REPLICA_TLS_CERT=/etc/mobile/tls/fullchain.pem REPLICA_TLS_KEY=/etc/mobile/tls/privkey.pem \
-     node scripts/relay-https.js
+   mkdir -p ~/Library/LaunchAgents
+   for job in local.dsh-mobile-replica.relay local.dsh-mobile-replica.tunnel; do
+     install -m 600 ".local/deployment/$job.plist" "$HOME/Library/LaunchAgents/$job.plist"
+     launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$job.plist"
+   done
    ```
 
-5. 用蜂窝网络访问 `https://mobile.example.com/m/`，从 Mac 获取一次性码，为这个来源配对。用一条带唯一标记的消息验证双向收发，切回 Wi-Fi 再查看同一条记录。在公网确认 `/m/panel/status` 返回 403。使用现有局域网 IP 和新域名分别进入时，iOS 分别保存配对。
+5. Mac 唤醒或网络切换后，SSH 连续三次未收到保活响应会退出，launchd 会重新拉起进程。日志在 `.local/local.dsh-mobile-replica.*.err.log`。可用 `launchctl print gui/$(id -u)/local.dsh-mobile-replica.tunnel` 检查状态。Mac 睡眠、关机或退出登录期间，手机可查看已经缓存的对话。[OpenSSH 保活设置](https://man.openbsd.org/ssh_config#ServerAliveInterval)
+6. 用蜂窝网络打开域名下的 `/api/m/v1/health`，核对版本。正式长期使用建议将自有域名的 `/m/` 添加到主屏幕，首次在这个新来源配对。随后用同一图标在 Wi-Fi 和蜂窝网络各发一条不同的消息，确认都进入同一会话且各只有一条。在「通知设置」启用后，给当前会话发送测试通知，立即锁屏，约十秒后查收，再点通知回到该会话。
 
-希望同一个主屏图标随网络切线，可始终使用同一个 HTTPS 域名。内网 DNS 指向 Mac，公网 DNS 指向 VPS。Mac 用对同一域名有效的证书启动 `relay-https.js`，设置 `REPLICA_TUNNEL_PORT=4344` 和 `REPLICA_BIND=<Mac 局域网地址>`。iOS 在两个网络上使用同一来源、同一宿主公钥和同一份发件箱。实际 DNS、证书、美国 VPS 及蜂窝往返需要在用户提供的基础设施上验收。
+## 同一台 Mac 的线路和其他服务
 
-## 管理电脑、网页及开发服务
-
-Mac 管理员可在项目 `.local/mobile-services.json` 登记来源，使用 `REPLICA_DATA` 时放在该数据目录。手机打开「工作区与会话工具 → 电脑与线路」。`computer` 和 `route` 进入目标 PWA，初次使用该来源时用对应 Mac 的码配对。`desktop` 指向管理员已经配置独立认证的 HTTPS 桌面入口。`preview` 的 HTTPS 地址可交互，本地回环 HTTP 地址展示该页快照。完整管理设备才能查看这个目录。
+在 Mac 的 `.local/mobile-services.json` 登记所有允许互通的 HTTPS 入口，包括保存配对的主屏幕来源和备用线路。每条 `route` 都应指向同一台 Mac。手机收到更新的登记后，在「切换 Mac → 远程电脑与自有线路」可设为自动或固定线路。自动模式并发校验公钥指纹，采用最先通过验证的入口。页面地址、密钥、离线历史与发件箱都属于当前主屏幕来源。新登记的来源需要主屏幕在联网时重新打开，使缓存页面获得更新后的连接策略。
 
 ```json
 [
-  {"id":"home","kind":"route","name":"自有公网入口","url":"https://mobile.example.com/m/"},
+  {"id":"home","kind":"route","name":"家中 Wi-Fi","url":"https://192.168.50.26:3443/m/"},
+  {"id":"us","kind":"route","name":"美国 VPS","url":"https://mobile.example.com/m/"},
   {"id":"second","kind":"computer","name":"第二台 Mac","url":"https://second.example.com/m/"},
   {"id":"dev","kind":"preview","name":"本地开发页面","url":"http://127.0.0.1:5173/"}
 ]
 ```
+
+完整管理设备还可以打开其他电脑、桌面网页和预览服务。不同 Mac 各自配对。`scripts/relay-https.js` 也可用于自己管理证书的入口，支持 SIGHUP 重载证书。
 
 ## 上游功能与候选发布
 

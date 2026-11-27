@@ -1,3 +1,5 @@
+import { textInput, ask } from './text-input.js';
+import { showChild } from './child-view.js';
 import { moreTools } from './more-tools.js';
 import { zipFiles } from './archive.js';
 
@@ -5,7 +7,6 @@ const row = (label, run, hint) => ({ label, run, hint });
 const localized = (v) => (typeof v === 'string' ? v : v?.zh || v?.['zh-CN'] || v?.en || '');
 const showTime = (v) => (v ? new Date(v).toLocaleString() : '');
 const leaf = (p) => p?.split('/').filter(Boolean).at(-1) || '文件';
-const ask = (label, initial = '') => window.prompt(label, initial)?.trim();
 const requiredSession = (c) => {
   if (!c?.id || c.newChat) throw new Error('请先打开一个已连接的会话');
   return c.id;
@@ -132,7 +133,7 @@ export function operations({
       ),
       row('引用到对话', () => compose('@' + path + ' ')),
       row('重命名', async () => {
-        const name = ask('新文件名', leaf(path));
+        const name = await ask('新文件名', leaf(path));
         if (name) {
           await call('file/rename', { workspace: cwd, path, name });
           await back();
@@ -155,10 +156,10 @@ export function operations({
     });
     entries.unshift(
       row('新建文件或目录', async () => {
-        const name = ask('名称，目录请以 / 结尾');
+        const name = await ask('名称，目录请以 / 结尾');
         if (!name) return;
         const directory = name.endsWith('/'),
-          text = directory ? '' : window.prompt('文件内容', '');
+          text = directory ? '' : await textInput('文件内容', '', true);
         if (text === null) return;
         await call('file/create', {
           workspace: cwd,
@@ -210,7 +211,7 @@ export function operations({
           () =>
             sheet(w.name, [
               row('改名', async () => {
-                const title = ask('工作区名', w.name);
+                const title = await ask('工作区名', w.name);
                 if (title) await mutate('rename', { workspaceId: w.id, title });
               }),
               row('调整工作区顺序', () =>
@@ -505,7 +506,7 @@ export function operations({
         if(confirm('恢复 '+i.name+'？')){await request('restore',{id:i.id});await projectSkillMenu();}
       },'恢复')));}),
       row('新建技能', async () => {
-        const name = ask('技能名（小写字母、数字、连字符）');
+        const name = await ask('技能名（小写字母、数字、连字符）');
         if (name) await edit(name, null, '---\nname: ' + name + '\ndescription: 用一句话概括用途\n---\n');
       }),
       ...items.map((name) =>
@@ -547,7 +548,7 @@ export function operations({
               ...(r.authorable
                 ? [
                     row('复制预设', async () => {
-                      const name = ask('副本名称');
+                      const name = await ask('副本名称');
                       if (name) {
                         await call('preset/copy', { id: v.id, name });
                         await presets();
@@ -574,7 +575,7 @@ export function operations({
       await goals();
     };
     const objective = async (action) => {
-      const v = ask('目标', g?.objective || '');
+      const v = await ask('目标', g?.objective || '');
       if (v) await mutate(action, { objective: v });
     };
     if (!g) {
@@ -602,12 +603,13 @@ export function operations({
           c.label || c.name || c.title || id,
           () =>
             sheet('子代理操作', [
+              row('查看实时对话', () => showChild(client, requiredSession(chat()), id, c.label || c.name || c.title || '子代理')),
               row('查看状态', () => show('子代理', c)),
               ...(c.mode !== 'continuable'
                 ? []
                 : [
                     row('发送补充要求', async () => {
-                      const text = ask('补充要求');
+                      const text = await ask('补充要求');
                       if (text) {
                         await forChat('subagent/prompt', { child: id, text, requestId: crypto.randomUUID() });
                         notice('已发送');
@@ -629,13 +631,13 @@ export function operations({
   async function tasks() {
     const r = await forChat('task/list');
     const create = async () => {
-      const title = ask('任务名');
+      const title = await ask('任务名');
       if (!title) return;
-      const prompt = ask('到时发送给会话的指令');
+      const prompt = await ask('到时发送给会话的指令','',true);
       if (!prompt) return;
       sheet('运行时间', [
         row('只执行一次', async () => {
-          const at = ask('执行时间，如 2026-12-01 09:00');
+          const at = await ask('执行时间，如 2026-12-01 09:00');
           if (!at) return;
           const date = new Date(at.replace(' ', 'T'));
           if (!Number.isFinite(+date)) throw new Error('时间格式无效');
@@ -643,7 +645,7 @@ export function operations({
           await tasks();
         }),
         row('按间隔重复', async () => {
-          const mins = ask('间隔分钟数');
+          const mins = await ask('间隔分钟数');
           if (!mins) return;
           await forChat('task/create', { title, prompt, timing: { every_seconds: Number(mins) * 60 } });
           await tasks();
@@ -664,9 +666,9 @@ export function operations({
             sheet(t.title, [
               row('查看指令', () => show(t.title, t.prompt + '\n' + showTime(t.scheduledAt))),
               row('修改指令和名称', async () => {
-                const title = ask('任务名', t.title);
+                const title = await ask('任务名', t.title);
                 if (!title) return;
-                const prompt = ask('任务指令', t.prompt);
+                const prompt = await ask('任务指令', t.prompt,true);
                 if (prompt) await mutate('update', { expected, change: { title, prompt } });
               }),
               ...(paused || status === 'active'
@@ -757,7 +759,7 @@ export function operations({
             )
           ),
           row('新建分支', async () => {
-            const branch = ask('新分支名称');
+            const branch = await ask('新分支名称');
             if (branch) await refreshGit('branch', { branch });
           }),
         ])
@@ -766,7 +768,7 @@ export function operations({
         sheet('工作树', [
           row('查看工作树', () => show('Git 工作树', s.worktrees)),
           row('新建工作树', async () => {
-            const branch = ask('工作树的新分支名称');
+            const branch = await ask('工作树的新分支名称');
             if (branch) {
               const r = await g('worktree', { branch });
               show('新工作树', r.path);
@@ -778,12 +780,12 @@ export function operations({
         const route=await extra.modelRoute();
         if(!confirm('将已暂存的差异发给 '+route.model+' 拟写提交说明？'))return;
         const r=await client.call('git/commit-draft',{workspace:cwd,repo,...route},{signal:AbortSignal.timeout(100000)});
-        const message=ask('确认或编辑提交说明',r.text);
+        const message=await ask('确认或编辑提交说明',r.text);
         if(message && confirm('提交已暂存的更改？'))await refreshGit('commit',{message});
       }),
       row('会话工作树',extra.worktree),
       row('提交已暂存的更改', async () => {
-        const message = ask('提交说明');
+        const message = await ask('提交说明','',true);
         if (message) await refreshGit('commit', { message });
       }),
       row('推送当前分支', async () => {
@@ -793,11 +795,11 @@ export function operations({
         const result = await g('prs');
         sheet('拉取请求', [
           row('创建拉取请求', async () => {
-            const base = ask('目标分支', 'main');
+            const base = await ask('目标分支', 'main');
             if (!base) return;
-            const title = ask('标题');
+            const title = await ask('标题');
             if (!title) return;
-            const body = window.prompt('正文', '');
+            const body = await textInput('正文', '', true);
             if (body !== null && confirm('创建拉取请求？'))
               await refreshGit('pr-create', { base, head: s.branch, title, body });
           }),
@@ -811,7 +813,7 @@ export function operations({
                     row('行评审与讨论',()=>discussions(g,p,detail)),
                     row('用目标分支更新此分支',()=>act('update-branch','更新 PR 分支')),
                     row('合并拉取请求',()=>act('merge','合并')), ...(detail.isDraft?[row('标记为待评审',()=>act('ready','标记待评审'))]:[]),
-                    row('指定评审人',()=>{const login=ask('GitHub 用户名');if(login)return act('reviewers','指定评审人',{login});}),
+                    row('指定评审人',async()=>{const login=await ask('GitHub 用户名');if(login)return act('reviewers','指定评审人',{login});}),
                     ...detail.runs.map(run=>row('重跑失败检查 '+run,()=>act('rerun','重跑失败检查',{run}))),
                     ...detail.files.map(path=>row(path,()=>act('viewed','标为已读',{path}),'标记文件已读'))]);
                 }),
@@ -836,7 +838,7 @@ export function operations({
                   ['request-changes', '要求修改'],
                 ].map(([verdict, label]) =>
                   row(label, async () => {
-                    const text = ask('评审意见');
+                    const text = await ask('评审意见','',true);
                     if (text && confirm('提交评审？')) {
                       await g('review', { number: p.number, verdict, text });
                       notice('评审已提交');
@@ -991,7 +993,7 @@ export function operations({
         );
       entries.unshift(
         row('搜索此市场', async () => {
-          const term = window.prompt('插件名或关键词', query);
+          const term = await textInput('插件名或关键词', query);
           if (term !== null) await browse(index, term);
         })
       );
@@ -1003,7 +1005,7 @@ export function operations({
     sheet('插件市场与版本', [
       row('本机安装的插件包', installed),
       ...(r.canSetSource ? [row(r.ownIndex?'更改自有市场来源':'添加自有市场', async()=>{
-        const url=window.prompt('自有 DSH 市场的 HTTPS 索引地址，留空移除',r.ownIndex);
+        const url=await textInput('自有 DSH 市场的 HTTPS 索引地址，留空移除',r.ownIndex);
         if(url===null || url.trim()===r.ownIndex)return;
         if(!confirm(url.trim()?'信任此索引作为这台 Mac 的插件来源？':'移除自有市场来源？'))return;
         await call('market/source',{url:url.trim(),confirm:true});await market();
@@ -1053,7 +1055,7 @@ export function operations({
     sheet('宿主凭据', [
       ...result.items.map(item => row(item.ref, () => view(item), describe(item))),
       row('按引用名查找', async () => {
-        const ref = ask('凭据引用名，例如 DEEPSEEK_API_KEY');
+        const ref = await ask('凭据引用名，例如 DEEPSEEK_API_KEY');
         if (ref) view((await call('credentials/describe', {refs:[ref]})).items[0]);
       }),
     ]);
@@ -1061,13 +1063,13 @@ export function operations({
   async function channelSettings() {
     const result = await call('channels/config');
     async function save(c) {
-      const name = ask('渠道名称', c?.name || '');
+      const name = await ask('渠道名称', c?.name || '');
       if (!name) return;
-      const baseUrl = ask('服务 HTTPS 地址', c?.baseUrl || '');
+      const baseUrl = await ask('服务 HTTPS 地址', c?.baseUrl || '');
       if (!baseUrl) return;
-      const protocol = ask('协议', c?.protocol || 'openai-completions');
+      const protocol = await ask('协议', c?.protocol || 'openai-completions');
       if (!protocol) return;
-      const models = ask('模型 ID，多个用逗号隔开', c?.models?.join(',') || '');
+      const models = await ask('模型 ID，多个用逗号隔开', c?.models?.join(',') || '');
       if (!models) return;
       const key = await secretInput(c ? '新 API Key（可留空沿用）' : '新渠道的 API Key');
       if (key === null) return;
@@ -1103,10 +1105,10 @@ export function operations({
                 },c.models.includes(m.id)?'已接入':m.id)));
               }),
               row('模型能力参数',()=>sheet('模型能力参数',c.capabilities.map(m=>row(m.id,async()=>{
-                const context=ask('上下文窗口（token）',m.contextWindow || '');if(!context)return;
-                const max=ask('最大输出（token）',m.maxTokens || '');if(!max)return;
-                const v=ask('允许图片输入？输入 是 或 否',m.vision?'是':'否');if(!['是','否'].includes(v))return;
-                const efforts=ask('推理档位，用逗号分隔，可留空',m.efforts.join(','));if(efforts===undefined)return;
+                const context=await ask('上下文窗口（token）',m.contextWindow || '');if(!context)return;
+                const max=await ask('最大输出（token）',m.maxTokens || '');if(!max)return;
+                const v=await ask('允许图片输入？输入 是 或 否',m.vision?'是':'否');if(!['是','否'].includes(v))return;
+                const efforts=await ask('推理档位，用逗号分隔，可留空',m.efforts.join(','));if(efforts===undefined)return;
                 await call('channels/caps',{id:c.id,revision:result.revision,model:m.id,contextWindow:Number(context),maxTokens:Number(max),vision:v==='是',efforts:efforts.split(',').map(v=>v.trim()).filter(Boolean)});await channelSettings();
               })))),
               row('删除渠道', async () => {

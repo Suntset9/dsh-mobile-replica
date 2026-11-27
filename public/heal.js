@@ -1,4 +1,13 @@
-// Reuse this scope's registration so a shell update preserves its push subscription.
+// Preserve the scope, active document and push subscription while a complete shell is staged.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/m/sw.js', { scope: '/m/', updateViaCache: 'none' }).catch(() => {});
+  navigator.serviceWorker.register('/m/sw.js',{scope:'/m/',updateViaCache:'none'}).then(registration => {
+    let checked = Date.now();
+    const check = () => {
+      if (document.hidden || Date.now()-checked < 3600000) return;
+      checked = Date.now();
+      registration.update().catch(() => {});
+    };
+    document.addEventListener('visibilitychange',check);
+    window.addEventListener('pageshow',check);
+  }).catch(() => {});
 }

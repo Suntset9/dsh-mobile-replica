@@ -52,6 +52,9 @@ await withPhoneHost(async ({ client, store, a, b, registry, model, root }) => {
     (await client.messages(A.id)).messages.filter((m) => m.role === 'user' && m.text === text).length,
     1
   );
+  client.clockOffset += 180000;
+  assert.ok((await client.messages(A.id)).messages.length);
+  assert.ok(Math.abs(client.clockOffset)<3000);
   const k2 = crypto.randomUUID();
   store.reserveSend(A.id, k2, 'pending-before-dispatch', { mode: 'queue', images: [] });
   assert.equal((await client.delivery(A.id, k2)).state, 'unconfirmed');
@@ -221,6 +224,14 @@ await withPhoneHost(async ({ client, store, a, b, registry, model, root }) => {
     () => model.prompts.some((messages) => JSON.stringify(messages).includes('fixture-child-followup')),
     'native child followup'
   );
+  const childId = child.childSessionId || child.sessionId || child.id;
+  const stopChild = new AbortController();
+  const childStream = client.events(childId,stopChild.signal,A.id);
+  try {
+    const first = (await childStream.next()).value;
+    assert.equal(first.type,'snapshot');
+    assert.ok(first.messages.some(m => m.text?.includes('fixture-child-followup')));
+  } finally { stopChild.abort(); await childStream.return(); }
   await call('subagent/interrupt', { child: child.id });
   await call('device/restrict', { tier: 'readonly' });
   await assert.rejects(call('git/stage', { workspace: a, path: 'code.txt' }), { status: 403 });

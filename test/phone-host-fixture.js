@@ -21,7 +21,7 @@ export async function until(check, description, ms = 12000) {
   throw new Error('等待逾时：' + description);
 }
 
-export async function withPhoneHost(run, { market, hotReload = true, marketService = true, respond } = {}) {
+export async function withPhoneHost(run, { market, privateMarketIndex, hotReload = true, marketService = true, respond } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'replica-phone-host-')));
   const home = join(root, 'home'), a = join(root, 'Alpha'), b = join(root, 'Beta');
   for (const dir of [a, b, join(home, 'storages')]) await mkdir(dir, { recursive: true });
@@ -64,7 +64,7 @@ export async function withPhoneHost(run, { market, hotReload = true, marketServi
   const base = 'http://127.0.0.1:' + port;
   const child = spawn(process.execPath, ['scripts/start.js'], {
     stdio: ['ignore', 'pipe', 'pipe'], cwd: new URL('../', import.meta.url),
-    env: { ...process.env, ...(market ? {npm_config_registry:market,npm_config_store_dir:join(root,'pnpm-store'),XDG_CACHE_HOME:join(root,'cache'),XDG_DATA_HOME:join(root,'data'),CI:'true'} : {}), DSH_HOME: home, REPLICA_PORT: String(port), REPLICA_DATA: root,
+    env: { ...process.env, REPLICA_PRIVATE_MARKET_INDEX:privateMarketIndex || '', ...(market ? {npm_config_registry:market,npm_config_store_dir:join(root,'pnpm-store'),XDG_CACHE_HOME:join(root,'cache'),XDG_DATA_HOME:join(root,'data'),CI:'true'} : {}), DSH_HOME: home, REPLICA_PORT: String(port), REPLICA_DATA: root,
       DEEPSEEK_BASE_URL: model.url, DEEPSEEK_API_KEY: 'loopback-fixture', REPLICA_VERBOSE: '1' },
   });
   let log = '';
