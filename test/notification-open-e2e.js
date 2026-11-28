@@ -1,10 +1,12 @@
 // Real isolated host and paired browser. Simulate the OS launch URL and the older worker's click receipt.
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import {once} from 'node:events';
 import {withPhoneHost, until} from './phone-host-fixture.js';
 
 const pw = await import(process.env.REPLICA_PLAYWRIGHT_PATH || 'playwright');
 const engine = process.env.REPLICA_BROWSER_ENGINE || 'chromium';
-await withPhoneHost(async ({client,store,base,a}) => {
+await withPhoneHost(async ({client,store,base:upstream,a}) => {
   async function chat(label) {
     const {id} = await client.newSession(a);
     await client.send(id, label, crypto.randomUUID());
@@ -14,6 +16,16 @@ await withPhoneHost(async ({client,store,base,a}) => {
   }
   const old = await chat('之前打开的会话');
   const browser = await pw[engine].launch({headless:true,...(engine==='chromium'?{executablePath:process.env.REPLICA_BROWSER_PATH}:{})});
+  let offline=false;
+  const relay=http.createServer((req,res)=>{
+    if (offline) { res.writeHead(503).end(); return; }
+    const out=http.request(new URL(req.url,upstream),{method:req.method,headers:req.headers},source=>{
+      res.writeHead(source.statusCode,source.headers); source.pipe(res);
+    });
+    out.on('error',()=>res.destroy()); res.on('close',()=>out.destroy()); req.pipe(out);
+  });
+  relay.listen(0,'127.0.0.1'); await once(relay,'listening');
+  const base='http://127.0.0.1:'+relay.address().port;
   try {
     const context = await browser.newContext({...pw.devices['iPhone 13'], defaultBrowserType:undefined});
     let page = await context.newPage();
@@ -56,8 +68,64 @@ await withPhoneHost(async ({client,store,base,a}) => {
     await page.locator('.list-tools summary').click();
     await page.locator('#selfcheck').click();
     await page.locator('#sheet[open]').waitFor();
-    assert.match(await page.locator('#sheet-title').textContent(), /手机页面 0\.21\.2/);
+    assert.match(await page.locator('#sheet-title').textContent(), /手机页面 0\.21\.3/);
+    assert.match(await page.locator('#sheet-list').innerText(),/后台通知版本\s*0\.21\.3/);
+    await page.goto(base+'/m/');
+    await selected('之前打开的会话');
+    // If iOS restores its start URL with neither link nor click, an explicit recovery action
+    // can select the shown notification. Ordinary launches keep their last conversation.
+    await page.evaluate(async id=>{
+      const cache=await caches.open('replica-notification-shown');
+      await cache.put('/m/notification-shown/fixture',Response.json({sessionId:id,review:true,at:Date.now()}));
+    },target);
+    await page.reload(); await selected('之前打开的会话');
+    await page.getByRole('button',{name:/打开计划评审/}).tap();
+    await selected('通知要打开的会话');
+    const connected = () => page.waitForFunction(()=>document.getElementById('dot').classList.contains('live'));
+    await connected();
+    offline=true;
+    await page.goto(base+'/m/open/'+old); await selected('之前打开的会话');
+    assert.equal(new URL(page.url()).pathname,'/m/');
+    offline=false;
+    await connected();
+    await client.call('command/run',{session:target,line:'/plan'});
+    await client.questions(target);
+    await client.send(target,'fixture-long-review',crypto.randomUUID());
+    await until(async()=>(await client.questions(target)).items.length,'真实宿主评审卡');
+    await page.goto(base+'/m/open/'+target+'#session='+target);
+    const sheet=page.locator('#plan-review[open]'), body=sheet.locator('.review-body');
+    await sheet.waitFor();
+    const submit=sheet.getByRole('button',{name:'提交评审'});
+    const hittable=()=>submit.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.height >= 44 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    });
+    for (const [width,height] of [[390,844],[320,568],[667,375]]) {
+      await page.setViewportSize({width,height});
+      await until(hittable,'提交评审可直接点按 '+width+'x'+height);
+    }
+    await page.setViewportSize({width:390,height:844});
+    await body.evaluate(el=>{el.scrollTop=180;});
+    const polled=r=>new URL(r.url()).pathname.endsWith('/question/list')&&r.ok();
+    await page.waitForResponse(polled);
+    await page.waitForResponse(polled);
+    assert.equal(await body.evaluate(el=>el.scrollTop),180);
+    await submit.tap(); await sheet.getByText('请选择批准计划或继续修改').waitFor();
+    await sheet.getByText('批准计划',{exact:true}).tap();
+    await sheet.getByRole('button',{name:'稍后处理'}).tap();
+    await page.getByRole('button',{name:'查看待评审计划'}).tap();
+    assert.equal(await sheet.getByRole('radio',{name:'批准计划'}).isChecked(),true);
+    assert.ok(await hittable()); await submit.tap();
+    await sheet.waitFor({state:'hidden'});
+    await until(async()=>(await client.messages(target)).messages.some(m=>m.role==='tool'&&/approved/i.test(m.brief||'')),'原生 DSH 收到批准');
     assert.deepEqual(errors,[]);
-    console.log(engine+' cold notification link, missing cached chat, restored window, warm hand-off and ordinary reopen OK');
-  } finally { await browser.close(); }
-});
+    console.log(engine+' 冷启动会话、旧窗口接力、离线通知地址、手动恢复、跨轮询保留滚动与选择、三种屏幕尺寸提交原生评审通过');
+  } finally { await browser.close(); const closed=once(relay,'close'); relay.close(); relay.closeAllConnections(); await closed; }
+},{respond(request) {
+  const last=request.messages.at(-1);
+  if (last?.role==='user' && JSON.stringify(last.content).includes('fixture-long-review') &&
+      !JSON.stringify(last.content).includes('tool_result')) {
+    return {tool:'exit_plan_mode',args:{plan:'# 锁屏评审\n\n'+Array.from({length:36},(_,i)=>'第 '+(i+1)+' 项需要阅读的计划。').join('\n\n')}};
+  }
+  return {text:'本地模型已完成'};
+}});

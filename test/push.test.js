@@ -98,6 +98,28 @@ test('测试推送只发给请求设备', async () => {
   } finally {globalThis.fetch=original;}
 });
 
+test('Apple can open a session from the encrypted payload without running JavaScript', async () => {
+  const push = createPush({stateRoot:mkdtempSync(join(tmpdir(),'replica-native-push-'))});
+  const browser = browserSubscription();
+  push.subscribe({...browser, device:'iphone', appOrigin:'https://phone.example:3443'});
+  const original = globalThis.fetch;
+  let message;
+  try {
+    globalThis.fetch = async (url, request) => {
+      message = JSON.parse(decrypt(browser,request.body));
+      return new Response(null,{status:201});
+    };
+    await push.notify({title:'计划等待评审',sessionId:'session-review',tag:'question-1'},'iphone');
+    assert.equal(message.web_push,8030); assert.equal(message.mutable,true);
+    assert.equal(message.notification.navigate,'https://phone.example:3443/m/open/session-review#session=session-review');
+    assert.deepEqual(message.notification.data,{sessionId:'session-review'});
+    assert.equal(message.notification.tag,'dsh:session-review:question-1');
+    push.subscribe({...browser,device:'iphone',appOrigin:'https://phone.example/path'});
+    await push.notify({sessionId:'session-review'},'iphone');
+    assert.equal(message.web_push,undefined);
+  } finally { globalThis.fetch = original; }
+});
+
 test('VAPID 公钥是 65 字节的未压缩点，重复创建不会换密钥', () => {
   const stateRoot = mkdtempSync(join(tmpdir(), 'push-'));
   const first = createPush({ stateRoot });

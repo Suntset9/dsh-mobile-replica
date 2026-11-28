@@ -41,7 +41,7 @@ test('LAN serves the home screen without DSH and the first request follows a cha
   t.after(() => close(proxy));
   proxy.on('request', createLanHandler({ origin: base, fixed: null, candidates: () => candidates,
     expectedKey: () => 'paired-host', log() {} }));
-  for (const path of ['/m', '/m/', '/m/sw.js', '/m/app.js?v=old']) {
+  for (const path of ['/m', '/m/', '/m/sw.js', '/m/app.js?v=old', '/m/open/session-from-lockscreen']) {
     const res = await fetch(base + path);
     assert.equal(res.status, 200);
     assert.ok(res.headers.get('content-security-policy'));
@@ -81,30 +81,49 @@ test('installed PWA keeps its cached homepage on 503 and leaves API errors to th
   assert.equal(await (await result).text(), 'cached shell');
 });
 
-test('真实会话通知携带同源导航地址，旧浏览器在唤醒或新开窗口前保存点按目标', async () => {
+test('a tap navigates a suspended window, reopens an inert one and can read the session from the tag', async () => {
   const events = new Map(), calls = [], origin = 'https://phone.example', sessionId = 'session-locked';
+  const target = origin+'/m/open/'+sessionId+'#session='+sessionId;
   let displayed, windows = [];
   const self = {
     location:{origin}, addEventListener:(name,handler)=>events.set(name,handler),
     registration:{showNotification:async (title,options)=>{displayed = options;}},
     clients:{matchAll:async()=>windows, openWindow:async url=>{calls.push(['open',url]);}},
   };
-  const caches = {open:async()=>({put:async (key,res)=>{calls.push(['saved',await res.text()]);}})};
-  runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'), {self,URL,Response,caches,crypto:globalThis.crypto});
+  const caches = {open:async name=>({
+    keys:async()=>[], put:async (key,res)=>{calls.push([name,await res.text()]);},
+  })};
+  runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'), {
+    self,URL,Response,caches,crypto:globalThis.crypto,MessageChannel,setTimeout,clearTimeout,
+  });
   async function dispatch(name, fields) {
     let result; events.get(name)({...fields, waitUntil:work=>{result=work;}});
     await result;
   }
   await dispatch('push',{data:{json:()=>({title:'计划等待评审',sessionId})}});
-  assert.equal(displayed.navigate,origin+'/m/?session='+sessionId);
-  assert.deepEqual(calls,[]);
-  const notification = {data:displayed.data, close(){}};
-  await dispatch('notificationclick',{notification});
-  assert.deepEqual(calls,[['saved',sessionId],['open',displayed.navigate]]);
+  assert.equal(displayed.data.sessionId,sessionId);
+  assert.ok(JSON.parse(calls[0][1]).review);
+  const notification = {tag:displayed.tag,close(){}};
   calls.length=0;
-  windows=[{url:origin+'/m/',focus:async()=>calls.push(['focused']), postMessage:event=>calls.push(['posted',event.sessionId])}];
   await dispatch('notificationclick',{notification});
-  assert.deepEqual(calls,[['saved',sessionId],['focused'],['posted',sessionId]]);
-  await dispatch('push',{data:{json:()=>({sessionId:'https://example.net/other'})}});
-  assert.equal(displayed.navigate,origin+'/m/');
+  assert.deepEqual(calls,[['replica-notification-opens',sessionId],['open',target]]);
+  const window={url:origin+'/m/',visibilityState:'hidden',navigate:async url=>{
+    calls.push(['navigate',url]); return {focus:async()=>calls.push(['focus'])};
+  }};
+  windows=[window]; calls.length=0;
+  await dispatch('notificationclick',{notification});
+  assert.deepEqual(calls,[['replica-notification-opens',sessionId],['navigate',target],['focus']]);
+  window.navigate=async()=>{throw Error('provisional window');}; calls.length=0;
+  await dispatch('notificationclick',{notification});
+  assert.deepEqual(calls,[['replica-notification-opens',sessionId],['open',target]]);
+  window.visibilityState='visible'; window.postMessage=(data,ports)=>ports[0].postMessage(data.sessionId);
+  window.focus=async()=>calls.push(['focus']); calls.length=0;
+  await dispatch('notificationclick',{notification});
+  assert.deepEqual(calls,[['replica-notification-opens',sessionId],['focus']]);
+  displayed=null; calls.length=0;
+  await dispatch('push',{notification:{title:'计划等待评审',tag:notification.tag,data:{sessionId}}});
+  assert.equal(displayed,null); assert.ok(JSON.parse(calls[0][1]).review);
+  windows=[]; calls.length=0;
+  await dispatch('notificationclick',{notification:{data:{sessionId:'https://example.net/other'},close(){}}});
+  assert.deepEqual(calls,[['open',origin+'/m/']]);
 });

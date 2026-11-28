@@ -9,12 +9,25 @@ function element(tag, text, className) {
 }
 
 // Leave an open form mounted between polls, including focus, multi-selects and feedback.
-export function questionCards(container, submit) {
+export function questionCards(container, submit, dialog) {
   const forms = new Map();
+  const content = dialog.querySelector('#plan-content');
+  let active = '';
+  function openPlan(id) {
+    const entry = id ? forms.get(id) : [...forms.values()].find(row => row.plan);
+    if (!entry?.plan || (dialog.open && active === entry.id)) return;
+    active = entry.id;
+    if (content.firstElementChild !== entry.form) content.replaceChildren(entry.form);
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector('h2').focus({preventScroll:true});
+  }
+  dialog.querySelector('#plan-later').onclick = () => dialog.close();
   function formFor(item) {
     const form = element('form', '', 'interaction-card');
     const plan = item.questions.some(q => q.intent?.kind === 'plan-review');
-    form.append(element('h3', plan ? '评审计划' : 'DSH 有问题想问你'));
+    const body = plan ? element('div', '', 'review-body') : form;
+    if (plan) form.append(body);
+    else form.append(element('h3', 'DSH 有问题想问你'));
     const read = item.questions.map(q => {
       const field = element('fieldset');
       field.append(element('legend', q.question));
@@ -62,7 +75,7 @@ export function questionCards(container, submit) {
           for (const choice of choices) choice.disabled = skip.checked;
         };
       }
-      form.append(field);
+      body.append(field);
       return () => {
         if (skip.checked) return { id: q.id, selected: [] };
         const selected = choices.filter(input => input.checked).map(input => input.value);
@@ -74,23 +87,40 @@ export function questionCards(container, submit) {
     });
     const button = element('button', plan ? '提交评审' : '提交回答', 'quiet');
     const status = element('p', '', 'hint');
-    status.setAttribute('role', 'status'); form.append(button, status);
+    status.setAttribute('role', 'status');
+    if (plan) {
+      const footer = element('footer', '', 'review-footer');
+      footer.append(status, button); form.append(footer);
+    } else form.append(button, status);
     form.onsubmit = async event => {
       event.preventDefault(); button.disabled = true;
       try { await submit(item.id, read.map(fn => fn())); }
       catch (error) { status.textContent = error.message; }
       finally { button.disabled = false; }
     };
-    return form;
+    const trigger = plan ? element('button', '查看待评审计划', 'review-entry') : form;
+    if (plan) {
+      trigger.type = 'button'; trigger.setAttribute('aria-haspopup','dialog');
+      trigger.onclick = () => openPlan(item.id);
+    }
+    return {id:item.id, form, trigger, plan};
   }
   return {
+    openPlan,
     show(items) {
       const ids = new Set(items.map(item => item.id));
-      for (const [id, form] of forms) if (!ids.has(id)) { form.remove(); forms.delete(id); }
+      for (const [id, entry] of forms) if (!ids.has(id)) {
+        entry.trigger.remove(); entry.form.remove(); forms.delete(id);
+        if (active === id) { active = ''; if (dialog.open) dialog.close(); }
+      }
+      let first;
       for (const item of items) if (!forms.has(item.id)) {
-        const form = formFor(item); forms.set(item.id, form); container.append(form);
+        const entry = formFor(item); forms.set(item.id, entry); container.append(entry.trigger);
+        if (entry.plan && !first) first = entry;
       }
       container.hidden = !forms.size;
+      if (first && !document.hidden && !document.querySelector('dialog[open]') &&
+          !document.activeElement?.matches('textarea, input:not([type=button])')) openPlan(first.id);
     },
   };
 }

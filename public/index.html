@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" href="/m/icon-192.png">
   <link rel="icon" href="/m/icon-192.png">
-  <link rel="stylesheet" href="/m/style.css?v=0.21.2">
-  <script src="/m/heal.js?v=0.15.2"></script>
-  <script type="module" src="/m/app.js?v=0.21.2"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.21.3">
+  <script src="/m/heal.js?v=0.21.3"></script>
+  <script type="module" src="/m/app.js?v=0.21.3"></script>
 </head>
 <body>
   <main>
@@ -40,6 +40,7 @@
         </div>
         <button id="open-more" class="icon-button" type="button" aria-label="当前会话操作" aria-haspopup="dialog"><span class="symbol dots-icon" aria-hidden="true"></span></button>
       </header>
+      <div id="notification-return" hidden><button type="button"></button><button type="button" aria-label="忽略这条通知">×</button></div>
 
       <div class="conversation">
         <section id="thread" aria-label="消息记录" tabindex="0">
@@ -133,6 +134,10 @@
     </footer>
   </dialog>
 
+  <dialog id="plan-review" aria-labelledby="plan-review-title">
+    <header class="sheet-head"><h2 id="plan-review-title" tabindex="-1" autofocus>评审计划</h2><button type="button" class="quiet" id="plan-later">稍后处理</button></header>
+    <div id="plan-content"></div>
+  </dialog>
   <dialog id="text-entry" aria-labelledby="text-entry-label">
     <form method="dialog">
       <label id="text-entry-label" for="text-entry-line"></label>

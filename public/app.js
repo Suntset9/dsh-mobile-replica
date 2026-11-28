@@ -14,8 +14,8 @@ import { saveHistory, historyKey, clearHistory } from './offline-history.js';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
-import { questionCards, renderQueue } from './interactions.js?v=0.16.0-ui.1';
-import { notificationOpen } from './notification-open.js';
+import { questionCards, renderQueue } from './interactions.js?v=0.21.3';
+import { notificationOpen } from './notification-open.js?v=0.21.3';
 import { b64 } from './protocol.js';
 
 const $ = id => document.getElementById(id);
@@ -683,15 +683,33 @@ const notification = notificationOpen({
     if (!db || !client.device?.id) return false;
     const target = chats.find(chat => chat.id === id);
     if (!target) return false;
-    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    for (const dialog of document.querySelectorAll('dialog[open]')) {
+      if (dialog.id !== 'plan-review' || current?.id !== id) dialog.close();
+    }
     if (current?.id !== id) select(target);
+    else questionView.openPlan();
     return true;
   },
   refresh: () => client.info ? refresh() : Promise.resolve(),
+  showRecovery(row) {
+    const bar = $('notification-return');
+    bar.hidden = !row || !client.device?.id || current?.id === row.sessionId;
+    if (bar.hidden) return;
+    const button = bar.firstElementChild;
+    const title = chats.find(chat => chat.id === row.sessionId)?.title;
+    button.textContent = (row.review ? '打开计划评审' : '打开通知会话') + (title ? ' · ' + title : '');
+    button.onclick = () => { void notification.sync({message:row.sessionId}).catch(failed); };
+    bar.lastElementChild.onclick = notification.dismiss;
+  },
 });
 const resumeNotification = () => { void notification.sync().catch(failed); };
 navigator.serviceWorker?.addEventListener('message', event => {
-  if (event.data?.kind === 'push-open') void notification.sync({message:event.data.sessionId}).catch(failed);
+  if (event.data?.kind === 'push-open') {
+    const id = event.data.sessionId;
+    void notification.sync({message:id}).then(() => {
+      if (current?.id === id) event.ports[0]?.postMessage(id);
+    }).catch(failed);
+  }
 });
 window.addEventListener('pageshow', resumeNotification);
 window.addEventListener('focus', resumeNotification);
@@ -1406,7 +1424,7 @@ const questionView = questionCards($('questions'), async (id, answers) => {
   const chat = current;
   try { await client.answer(chat.id, id, answers); if (chat === current) notice('已提交给 DSH'); }
   finally { if (chat === current) await pollQuestions(); }
-});
+}, $('plan-review'));
 let questionPoll = 0;
 async function pollQuestions() {
   const chat = current;
@@ -1471,10 +1489,23 @@ function samePushKey(subscription, key) {
   return !saved || b64(saved) === key;
 }
 
-async function registerPush(subscription, generation) {
+async function pushWorkerVersion(registration) {
+  const reg = registration || await navigator.serviceWorker?.getRegistration('/m/');
+  if (!reg?.active) return '';
+  const channel = new MessageChannel();
+  return new Promise(resolve => {
+    const finish = version => { clearTimeout(timer); channel.port1.close(); resolve(version); };
+    const timer = setTimeout(() => finish(''),700);
+    channel.port1.onmessage = e => finish(typeof e.data === 'string' ? e.data : '');
+    try { reg.active.postMessage({kind:'push-worker-version'},[channel.port2]); } catch { finish(''); }
+  });
+}
+async function registerPush(subscription, generation, workerVersion) {
+  const supportsNavigation = workerVersion ?? await pushWorkerVersion();
   if (generation !== authGeneration) return;
   const {endpoint, keys} = subscription.toJSON();
-  await client.pushSubscribe({ endpoint, keys, agent: navigator.userAgent.slice(0,120) });
+  await client.pushSubscribe({ endpoint, keys, agent: navigator.userAgent.slice(0,120),
+    ...(supportsNavigation ? {appOrigin:location.origin} : {}) });
   if (generation === authGeneration) webPushActive = true;
 }
 
@@ -1486,11 +1517,18 @@ async function restorePush() {
     if (!local || generation !== authGeneration) return;
     const status = await client.call('push/status', {endpoint:local.endpoint});
     if (generation !== authGeneration || status.lastTest?.state === 'expired') return;
-    if (status.subscriptions) { webPushActive = true; return; }
+    if (status.subscriptions) {
+      webPushActive = true;
+      if (!Object.hasOwn(status,'navigationOrigin') || location.protocol !== 'https:' || status.navigationOrigin === location.origin) return;
+    }
     const {publicKey} = await client.pushKey();
-    if (publicKey && samePushKey(local, publicKey)) await registerPush(local, generation);
+    const workerVersion = await pushWorkerVersion(reg);
+    if (publicKey && samePushKey(local, publicKey) && (workerVersion || !status.subscriptions)) await registerPush(local, generation, workerVersion);
   } catch { /* Opening notification settings offers an explicit retry. */ }
 }
+navigator.serviceWorker?.addEventListener('controllerchange', () => {
+  if (client.info && globalThis.Notification?.permission === 'granted') void restorePush();
+});
 
 async function pushSettings() {
   const generation = authGeneration;
@@ -1702,6 +1740,15 @@ const FEATURES = [
 async function selfCheck() {
   const version = await gatewayVersion();
   const rows = [];
+  const registration = await navigator.serviceWorker?.getRegistration('/m/');
+  if (registration) {
+    const worker = await pushWorkerVersion(registration);
+    rows.push({ label:'后台通知版本', hint:worker || '当前后台版本未提供版本号' });
+    if (registration.waiting) rows.push({ label:'加载已下载的手机更新', run:() => {
+      navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), {once:true});
+      registration.waiting?.postMessage({kind:'apply-shell-update'});
+    } });
+  }
   for (const [label, action, method] of FEATURES) {
     const ok = await hasRoute(action, method);
     rows.push({ icon: ok ? '✓' : '✗', label, hint: ok ? '已生效' : '要重启 DSH Desktop' });

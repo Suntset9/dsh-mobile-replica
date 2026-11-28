@@ -41,7 +41,7 @@ export function publicRelay({ origin, upstreamPort, tls, allowedOrigins }) {
         port: upstreamPort,
         method: req.method,
         path: url.pathname + url.search,
-        headers: forwardHeaders(req.headers),
+        headers: forwardHeaders(req.headers, path === '/api/m/v1/push/subscribe' && (req.headers.origin || expected.origin)),
       },
       (source) => {
         res.writeHead(source.statusCode, source.headers);
