@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。登录有权访问私有仓库的 GitHub 账号，在发行页下载附件 `dsh-mobile-replica-0.23.7.zip`，解压到长期保留的目录。[下载 v0.23.7](https://github.com/Suntset9/dsh-mobile-replica/releases/tag/v0.23.7)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.23.7 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.23.7/dsh-mobile-replica-0.23.7.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -21,11 +21,10 @@
 
 ## 在 Mac 从源码安装桌面插件
 
-私有仓库的每台 Mac 分别登录有访问权的 GitHub 账号。先安装 Git、GitHub CLI、Node 24 和 pnpm，打开一次 DeepSeek Harness 生成桌面配置，然后退出桌面端。在用于长期存放插件的目录执行以下命令。
+先安装 Git、Node 24 和 pnpm，打开一次 DeepSeek Harness 生成桌面配置，然后退出桌面端。在用于长期存放插件的目录执行以下命令。
 
 ```sh
-gh auth login
-gh repo clone Suntset9/dsh-mobile-replica
+git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
 git switch --detach v0.23.7
 pnpm install --frozen-lockfile
@@ -34,11 +33,11 @@ node scripts/desktop-install.js
 
 重新打开 DeepSeek Harness，在侧栏「手机网关」核对版本并配对。要从这台 Mac 提供手机页面，在此目录运行 `node scripts/lan.js`，按下方「同一 Wi-Fi 的 iPhone」配置 HTTPS。每台 Mac 有自己的工作区、模型配置和配对身份。
 
-在私有仓库的 **Watch → Custom → Releases** 可以订阅版本通知。需要升级时退出桌面端。若还运行着局域网入口，先停下它，再到同一插件目录获取标签，查看要安装的版本。以下命令会展示最新版，再让你输入选中的发行标签。
+可随时查看[最新发行版](https://github.com/Suntset9/dsh-mobile-replica/releases/latest)。要订阅发布通知，登录 GitHub 后在仓库选择 **Watch → Custom → Releases**。升级前退出桌面端，并停下正在运行的局域网入口。在原插件目录获取版本标签，然后输入你要安装的发行标签。
 
 ```sh
 git fetch origin --tags
-gh release view --repo Suntset9/dsh-mobile-replica --json tagName,name,url
+git tag --list 'v*' --sort=-version:refname | head -n 8
 printf '要安装的发行标签：'
 read -r tag
 git switch --detach "refs/tags/$tag" && pnpm install --frozen-lockfile
