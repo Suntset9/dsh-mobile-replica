@@ -57,6 +57,7 @@ export class MobileClient {
     this.entries = [];
     this.preferred = '';
     this.info = null;
+    this.handshakeMs = null;
     try {
       const saved = JSON.parse(globalThis.window?.localStorage.getItem('replica-routes:'+host) || '{}');
       this.entries = this.validRoutes(saved.items);
@@ -97,18 +98,20 @@ export class MobileClient {
     const signal = stop.signal;
     const timer = setTimeout(() => stop.abort(),6500);
     const validate = async origin => {
-      const start = Date.now();
+      const start = Date.now(), sent = performance.now();
       const res = await check(await fetch(origin + api + 'info',{cache:'no-store',credentials:'omit',redirect:'error',signal}));
       const info = await res.json();
+      const handshakeMs = Math.round(performance.now() - sent);
       if (info.protocol !== protocol || await fingerprint(info.publicKey) !== expected)
         throw new Error('此网关与配对的 Mac 身份不符');
-      return {info,origin,offset:Number.isSafeInteger(info.serverTime) ? Math.round(info.serverTime-(start+Date.now())/2) : 0};
+      return {info,origin,handshakeMs,offset:Number.isSafeInteger(info.serverTime) ? Math.round(info.serverTime-(start+Date.now())/2) : 0};
     };
     const promise = Promise.any(candidates.map(validate)).then(result => {
       if (generation !== this.generation) throw new DOMException('连接已变化','AbortError');
       this.info = result.info;
       this.base = result.origin + api;
       this.activeOrigin = result.origin;
+      this.handshakeMs = result.handshakeMs;
       this.clockOffset = result.offset;
       this.needsProbe = false;
     }, error => { throw error.errors?.find(e => !e.message?.includes('身份不符')) || error.errors?.[0] || error; })

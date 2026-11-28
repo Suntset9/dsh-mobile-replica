@@ -3,18 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#f8f9f6">
+  <meta name="theme-color" content="#ffffff">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>DSH Mobile</title>
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" href="/m/icon-192.png">
   <link rel="icon" href="/m/icon-192.png">
-  <link rel="stylesheet" href="/m/style.css?v=0.21.5">
-  <script src="/m/heal.js?v=0.21.5"></script>
-  <script type="module" src="/m/app.js?v=0.21.5"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.22.0">
+  <script src="/m/heal.js?v=0.22.0"></script>
+  <script type="module" src="/m/app.js?v=0.22.0"></script>
 </head>
 <body>
+  <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.4 13.7A8.6 8.6 0 0 1 10.3 3.6a8.7 8.7 0 1 0 10.1 10.1Z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="m9 4 .7-1.7h4.6L15 4l1.4.9 1.9-.3 2.3 4-1.2 1.5v1.8l1.2 1.6-2.3 4-1.9-.3-1.4.8-.7 2h-4.6l-.7-2-1.5-.8-1.9.3-2.3-4 1.3-1.6v-1.8L3.3 8.6l2.3-4 1.9.3z" transform="translate(0 1)"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.4" cy="10.4" r="6.8"/><path d="m15.6 15.6 5 5"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M3 6h7m4 0h7M3 17h11m4 0h3"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="17" r="2"/></symbol>
+    <symbol id="i-display" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2.5"/><path d="M12 17v3m-4 1h8"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 8V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3 16V6a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2"/><path d="M5 9h15a1.5 1.5 0 0 1 1.4 2l-2.3 7a1.5 1.5 0 0 1-1.4 1H5a2 2 0 0 1-2-2l1-7a1 1 0 0 1 1-1Z"/></symbol>
+    <symbol id="i-folder-add" viewBox="0 0 24 24"><path d="M20 15v2.2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2.1 2H14m4.5-3v8m-4-4h8"/></symbol>
+    <symbol id="i-compose" viewBox="0 0 24 24"><path d="M19 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h7m5-1 4 4-10 10-5 1 1-5z"/></symbol>
+    <symbol id="i-chat-add" viewBox="0 0 24 24"><path d="M20.6 10.9a8.8 8.8 0 0 1-9 8.8H7.7l-4.8 1.5 1.4-4.5a8.9 8.9 0 1 1 16.3-5.8Z"/><path d="M8.5 10.8h6.4m-3.2-3.2V14"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9m-10 4h6"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="m15 3 6 6-3.5 1.2-3.1 3.1-.4 3.7-7-7 3.7-.4 3.1-3.1zM10.5 13.5 4 20"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </defs></svg>
   <main>
     <!-- 配对页 -->
     <section id="pair" class="pair-card">
@@ -92,45 +111,51 @@
 
   <dialog id="drawer" class="list-sheet" aria-labelledby="drawer-title">
     <header class="list-head">
-      <h2 id="drawer-title"><img src="/m/icon-192.png" alt="" width="30" height="30">对话</h2>
-      <div class="pills">
-        <button id="theme" data-theme-control class="icon-button" type="button" aria-label="主题"></button>
-        <button id="close" class="icon-button" type="button" aria-label="关闭对话列表" autofocus><span class="symbol close-icon" aria-hidden="true"></span></button>
+      <h2 id="drawer-title"><img src="/m/icon-192.png" alt="" width="25" height="25">DSH Mobile<span class="sr"> 对话列表</span></h2>
+      <div class="drawer-actions">
+        <button id="close" class="icon-button round-tool" type="button" aria-label="关闭对话列表" title="收起侧栏" autofocus><svg class="line-icon" aria-hidden="true"><use href="#i-panel"></use></svg></button>
+        <button id="theme" data-theme-control class="icon-button round-tool" type="button" aria-label="主题"><svg class="line-icon" aria-hidden="true"><use href="#i-sun"></use></svg></button>
+        <details class="list-tools">
+          <summary class="icon-button round-tool" aria-label="设置与工具" title="设置与工具"><svg class="line-icon" aria-hidden="true"><use href="#i-settings"></use></svg></summary>
+          <div class="list-foot">
+            <button id="hosts" class="ghost" type="button">切换 Mac</button>
+            <button id="selfcheck" class="ghost" type="button">功能自检</button>
+            <button id="operations" class="ghost" type="button">工作区与会话工具</button>
+            <button id="extensions" class="ghost" type="button">扩展</button>
+            <button id="notify" class="ghost" type="button">通知设置</button>
+            <button id="forget" class="ghost danger" type="button">清除此设备上的配对</button>
+          </div>
+        </details>
       </div>
     </header>
-    <label class="search-field"><span class="symbol search-icon" aria-hidden="true"></span><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    <div id="drawer-update" hidden>
+      <button id="update-details" type="button">手机端更新已就绪<span aria-hidden="true"> ›</span></button>
+      <button id="update-dismiss" class="icon-button" type="button" aria-label="忽略本次更新提示"><svg class="line-icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+    </div>
     <div class="tabs">
       <div class="tab-switch" role="group" aria-label="会话范围">
         <button class="tab on" data-tab="work" type="button" aria-pressed="true">工作区</button>
         <button class="tab" data-tab="archived" type="button" aria-pressed="false">已归档</button>
       </div>
-      <button id="sort" class="icon-button" aria-label="会话排序" type="button"><span aria-hidden="true">⇅</span></button>
-    </div>
-
-    <div class="drawer-scroll">
-      <div class="ws-row">
-        <button id="ws-pick" class="ws-name" type="button" title="选择新对话和上传文件使用的工作区">
-          <span class="symbol folder-icon" aria-hidden="true"></span><span id="ws-label">默认工作区</span><span class="caret" aria-hidden="true"></span>
-        </button>
-        <button id="ws-add" type="button"><span aria-hidden="true">＋</span> 添加工作区</button>
+      <div class="drawer-actions">
+        <button id="find-toggle" class="icon-button" type="button" aria-label="搜索对话" title="搜索对话" aria-expanded="false" aria-controls="drawer-search"><svg class="line-icon" aria-hidden="true"><use href="#i-search"></use></svg></button>
+        <button id="sort" class="icon-button" aria-label="会话排序" title="会话排序" type="button"><svg class="line-icon" aria-hidden="true"><use href="#i-sort"></use></svg></button>
       </div>
-      <button class="section-head" id="focus-toggle" type="button" hidden aria-expanded="true"><span>置顶会话</span><span class="caret" aria-hidden="true"></span></button>
+    </div>
+    <label class="search-field" id="drawer-search" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    <div class="device-row">
+      <button id="device-toggle" type="button" aria-controls="device-groups" aria-expanded="true"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的 Mac</span><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
+      <button id="drawer-route" type="button" title="查看当前连接线路"><span id="route-name">正在连接</span><small id="route-time" hidden></small><i aria-hidden="true"></i></button>
+      <button id="ws-add" class="icon-button" type="button" aria-label="添加工作区" title="添加工作区"><svg class="line-icon" aria-hidden="true"><use href="#i-folder-add"></use></svg></button>
+    </div>
+    <div class="drawer-scroll" id="device-groups">
+      <button class="section-head" id="focus-toggle" type="button" hidden aria-expanded="true"><svg class="line-icon" aria-hidden="true"><use href="#i-pin"></use></svg><span>置顶会话</span><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
       <div id="focus-list" class="chat-list focus-list"></div>
       <div id="chats" class="chat-list"></div>
     </div>
     <footer class="drawer-footer">
-      <button id="new" type="button"><span class="symbol plus-icon" aria-hidden="true"></span>新建对话</button>
-      <details class="list-tools">
-        <summary>设置与工具</summary>
-        <div class="list-foot">
-          <button id="hosts" class="ghost" type="button">切换 Mac</button>
-          <button id="selfcheck" class="ghost" type="button">功能自检</button>
-          <button id="operations" class="ghost" type="button">工作区与会话工具</button>
-          <button id="extensions" class="ghost" type="button">扩展</button>
-          <button id="notify" class="ghost" type="button">通知设置</button>
-          <button id="forget" class="ghost danger" type="button">清除此设备上的配对</button>
-        </div>
-      </details>
+      <button id="ws-pick" class="ws-name" type="button" title="选择新对话和上传文件使用的工作区"><svg class="line-icon" aria-hidden="true"><use href="#i-folder"></use></svg><span id="ws-label">默认工作区</span><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
+      <button id="new" type="button" aria-label="新建对话"><svg class="line-icon" aria-hidden="true"><use href="#i-compose"></use></svg>新对话</button>
     </footer>
   </dialog>
 

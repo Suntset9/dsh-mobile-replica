@@ -1,13 +1,13 @@
 import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.21.5';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
-import { messageTools } from './message-tools.js?v=0.16.0-ui.1';
+import { messageTools } from './message-tools.js?v=0.22.0';
 import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
 import { openMobileDb, outbox, ownerOf } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
-import { MobileClient } from './client.js?v=0.15.2';
+import { MobileClient } from './client.js?v=0.22.0';
 import { markdownView } from './markdown-controls.js?v=0.16.0-ui.1';
 import { createBridge } from './bridge.js?v=0.15.2';
 import { saveHistory, historyKey, clearHistory } from './offline-history.js';
@@ -71,6 +71,7 @@ document.addEventListener('close', placeNotice, true);
 function status(text, live = false) {
   if ($('status').textContent !== text) $('status').textContent = text;
   $('dot').classList.toggle('live', live);
+  if ($('drawer').open) paintDevice();
 }
 function view(paired) {
   if (!paired) { modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
@@ -884,7 +885,7 @@ $('menu').onclick = async () => {
     if(client.info && navigator.onLine) await refreshList();
   } catch (error) { await failed(error); }
 };
-// 列表：照手机 App 的样子（圆圈图标 + 标题 + 副标题 + 相对时间 + ⋯）
+// 侧栏按设备、工作区和会话组织。
 const state = { sort: 'updated', tab: 'work', model: null, effort: '', workspaces: [], workspace: null, defaultId: null };
 const byUpdated = (a, b) => (b.updatedAt || b.created || 0) - (a.updatedAt || a.created || 0);
 const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN');
@@ -900,39 +901,117 @@ function relTime(at) {
   return Math.floor(ms / 86_400_000) + '天';
 }
 
+const expandedPreviews = new Set();
+const previewSize = 5;
+const pendingRowActions = new Set();
+const lineIcon = name => {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
+  svg.setAttribute('class', 'line-icon'); svg.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#i-' + name); svg.append(use); return svg;
+};
+function drawerButton(icon, label, action, className) {
+  const button = document.createElement('button');
+  button.type = 'button'; button.className = className;
+  button.setAttribute('aria-label', label); button.title = label;
+  button.append(lineIcon(icon)); button.onclick = action;
+  return button;
+}
+function paintDevice() {
+  const device = client.device;
+  const name = device?.label || (hostOf(device) ? 'Mac · ' + hostOf(device).slice(0, 6) : '我的 Mac');
+  $('device-label').textContent = name;
+  $('device-toggle').title = name;
+  const live = !!client.info && !client.needsProbe && navigator.onLine && $('dot').classList.contains('live');
+  const route = client.entries.find(entry => entry.origin === client.activeOrigin);
+  const host = client.activeOrigin && new URL(client.activeOrigin).hostname;
+  let network = route?.name;
+  if (!network && host) {
+    if (host === 'localhost' || host === '[::1]' || /^127(?:\.\d+){3}$/.test(host)) network = '本机';
+    else if (/^(?:(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d+){2}$|\[(?:f[cd]|fe[89ab]))/i.test(host) || host.endsWith('.local')) network = '局域网';
+  }
+  const routeName = live ? network || '已连接' : navigator.onLine ? '连接中' : '离线';
+  const timing = live && Number.isFinite(client.handshakeMs) ? client.handshakeMs + ' ms' : '';
+  $('route-name').textContent = routeName;
+  $('route-time').textContent = timing; $('route-time').hidden = !timing;
+  $('drawer-route').classList.toggle('live', live);
+  $('drawer-route').title = routeName + (timing ? ' · 上次网关握手 ' + timing : '') + '，查看连接线路';
+  $('drawer-route').setAttribute('aria-label', $('drawer-route').title);
+}
+function deviceFoldKey() { return 'replica-sidebar-device:' + ownerOf(client.device); }
+function paintDeviceGroups() {
+  const visible = !$('drawer-search').hidden || localStorage.getItem(deviceFoldKey()) !== 'closed';
+  $('device-groups').hidden = !visible;
+  $('device-toggle').setAttribute('aria-expanded', String(visible));
+}
+$('device-toggle').onclick = () => {
+  const wasOpen = !$('device-groups').hidden;
+  resetSearch(); localStorage.setItem(deviceFoldKey(), wasOpen ? 'closed' : 'open'); paintLists();
+};
+$('drawer-route').onclick = () => ops.services();
+
+async function changeChatFlag(chat, flag) {
+  const owner = ownerOf(client.device), key = JSON.stringify([owner, chat.id, flag]);
+  if (pendingRowActions.has(key)) return;
+  const next = !chat[flag]; pendingRowActions.add(key);
+  try {
+    if (flag === 'pinned') await client.pin(chat.id, next);
+    else await client.archive(chat.id, next);
+    if (owner !== ownerOf(client.device)) return;
+    await refresh();
+    if (owner !== ownerOf(client.device)) return;
+    paintLists();
+    notice((next ? '已' : '已取消') + (flag === 'pinned' ? '置顶' : '归档'));
+  } finally { pendingRowActions.delete(key); }
+}
 function chatRow(chat, showProject = false) {
   const active = current?.id === chat.id;
   const unread = !active && chat.readAt && chat.updatedAt > chat.readAt;
   const row = document.createElement('div');
-  row.className = 'chat-row';
+  row.className = 'chat-row'; row.dataset.chat = chat.id;
   row.classList.toggle('on', active); row.classList.toggle('unread', Boolean(unread)); row.classList.toggle('running', !!chat.running);
-  const ring = document.createElement('span'); ring.className = 'ring'; ring.setAttribute('aria-hidden', 'true');
   const main = document.createElement('button'); main.className = 'chat-main';
+  main.dataset.drawerKey = 'select:' + chat.id;
   if (active) main.setAttribute('aria-current', 'true');
-  const title = document.createElement('b'); title.textContent = chat.title || '新对话'; main.append(title);
+  const title = document.createElement('b'); title.textContent = chat.title || '新对话'; main.title = title.textContent; main.append(title);
   const meta = [chat.running ? '正在回复…' : unread ? '未读' : '', showProject ? workspaceLabelOf(chat.cwd) : ''].filter(Boolean);
   if (meta.length) { const sub = document.createElement('i'); sub.textContent = meta.join(' · '); main.append(sub); }
   main.onclick = () => { $('drawer').close(); if (!active) select(chat); };
+  row.append(main);
   const when = document.createElement('span'); when.className = 'chat-when'; when.textContent = relTime(chat.updatedAt || chat.created);
-  const more = document.createElement('button'); more.className = 'icon-button more';
-  more.innerHTML = '<span class="symbol dots-icon" aria-hidden="true"></span>';
-  more.setAttribute('aria-label', '更多操作：' + title.textContent); more.onclick = () => sessionMenu(chat);
-  row.append(ring, main, when); if (!chat.newChat) row.append(more); return row;
+  if (chat.newChat) { row.append(when); return row; }
+  const more = drawerButton('more', '更多操作：' + title.textContent, () => sessionMenu(chat), 'icon-button more');
+  more.dataset.drawerKey = 'more:' + chat.id;
+  if (!active && when.textContent) { more.classList.add('with-time'); more.append(when); }
+  row.append(more);
+  if (active) {
+    for (const [flag, icon, label] of [['archived', 'archive', '归档'], ['pinned', 'pin', '置顶']]) {
+      const quick = drawerButton(icon, (chat[flag] ? '取消' : '') + label, () => changeChatFlag(chat, flag).catch(failed), 'icon-button row-' + icon);
+      quick.dataset.drawerKey = flag + ':' + chat.id;
+      quick.setAttribute('aria-pressed', String(!!chat[flag]));
+      row.append(quick);
+    }
+  }
+  return row;
 }
 
 function basename(path) {
   return String(path || '').split('/').filter(Boolean).pop() || '';
 }
+function workspaceTitle(item) {
+  return item.id === state.defaultId && item.name === 'default-workspace' ? '默认工作区' : item.name;
+}
 function workspaceLabelOf(cwd) {
   const match = state.workspaces.find(item => item.path === cwd);
-  if (match) return match.name;
+  if (match) return workspaceTitle(match);
   const name = basename(cwd);
   if (name) return name;
-  return state.workspaces.find(item => item.id === state.defaultId)?.name || '默认工作区';
+  const fallback = state.workspaces.find(item => item.id === state.defaultId);
+  return fallback ? workspaceTitle(fallback) : '默认工作区';
 }
 function currentWorkspaceName() {
   const match = state.workspaces.find(item => item.path === state.workspace);
-  return match ? match.name : (state.workspace ? basename(state.workspace) : '默认工作区');
+  return match ? workspaceTitle(match) : (state.workspace ? basename(state.workspace) : '默认工作区');
 }
 function paintWorkspace() {
   const name = currentWorkspaceName();
@@ -980,9 +1059,16 @@ const addWorkspace = workspacePicker({ client, failed,
     notice((created ? '已添加并选用 ' : '已选用 ') + item.name);
   },
 });
+function workspaceShortcuts(project) {
+  openSheet(workspaceTitle(project), [
+    { label: '用于新对话和上传', hint: project.path, selected: project.path === state.workspace, run: () => useWorkspace(project) },
+    { label: '浏览工作区文件', run: () => ops.files('.', project.path) },
+    { label: '管理工作区', run: () => ops.workspaceMenu() },
+  ]);
+}
 async function pickWorkspace() {
   const items = state.workspaces.map(item => ({
-    label: item.name, hint: item.path, selected: item.path === state.workspace,
+    label: workspaceTitle(item), hint: item.path, selected: item.path === state.workspace,
     run: async () => { await useWorkspace(item); notice('新对话和上传文件将使用 ' + item.name); },
   }));
   items.push({ label: '添加工作区', run: addWorkspace });
@@ -999,7 +1085,12 @@ function renderInto(box, list, emptyText) {
 
 // 关注（置顶）+ 工作区 / 已归档 两个分区，和 App 的层级一致。
 function paintLists() {
-  paintWorkspace();
+  const key = document.activeElement?.dataset.drawerKey;
+  paintWorkspace(); paintDevice(); paintDeviceGroups(); drawChats();
+  if (key && (document.activeElement === document.body || document.activeElement === $('drawer')))
+    $('drawer').querySelector('[data-drawer-key="' + CSS.escape(key) + '"]')?.focus({ preventScroll: true });
+}
+function drawChats() {
   const archived = state.tab === 'archived', searching = !!$('find').value.trim();
   for (const tab of document.querySelectorAll('.tab')) {
     const on = tab.dataset.tab === state.tab; tab.classList.toggle('on', on); tab.setAttribute('aria-pressed', String(on));
@@ -1014,41 +1105,52 @@ function paintLists() {
   for (const chat of ordered(base)) {
     (projects.find(w => w.sessionIds?.includes(chat.id)) || projects.find(w => w.path === chat.cwd) || other).rows.push(chat);
   }
-  let groupCount = 0;
   for (const project of [...projects, other]) {
-    if (!project.rows.length) continue;
+    if (!project.rows.length && (archived || !project.path)) continue;
+    const name = project.path ? workspaceTitle(project) : project.name;
     const key = JSON.stringify([state.tab, project.id || project.path || null]);
+    const previewKey = JSON.stringify([ownerOf(client.device), key]);
     const folded = foldedProjects.has(key);
     const head = document.createElement('div'); head.className = 'workspace-group';
-    const toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'group-toggle';
-    toggle.innerHTML = '<span class="caret" aria-hidden="true"></span>'; toggle.append(document.createTextNode(project.name));
-    toggle.setAttribute('aria-expanded', String(!folded));
-    toggle.onclick = () => {
-      foldedProjects.set(key, !folded);
-      paintLists(); list.querySelectorAll('.group-toggle')[groupIndex]?.focus({ preventScroll: true });
-    };
-    const groupIndex = groupCount++;
+    const toggle = drawerButton(folded ? 'folder' : 'folder-open', name, () => {
+      foldedProjects.set(key, !folded); paintLists();
+    }, 'group-toggle');
+    const heading = document.createElement('span'); heading.textContent = name; toggle.append(heading);
+    toggle.dataset.drawerKey = 'folder:' + key; toggle.setAttribute('aria-expanded', String(!folded));
     head.append(toggle);
     if (project.path && !archived) {
-      const add = document.createElement('button'); add.type = 'button'; add.className = 'icon-button group-new';
-      add.innerHTML = '<span class="symbol plus-icon" aria-hidden="true"></span>'; add.setAttribute('aria-label', '在' + project.name + '新建对话');
-      add.onclick = () => newChat(project); head.append(add);
+      const options = drawerButton('more', name + '的工作区操作', () => workspaceShortcuts(project), 'icon-button group-menu');
+      options.dataset.drawerKey = 'options:' + key; head.append(options);
+      const add = drawerButton('chat-add', '在' + name + '新建对话', () => newChat(project), 'group-new');
+      add.append(document.createTextNode('对话')); add.dataset.drawerKey = 'create:' + key; head.append(add);
     }
     list.append(head);
     if (folded) continue;
     if (state.sort === 'workspace') project.rows.sort((a,b) => (project.sessionIds?.indexOf(a.id) ?? 0) - (project.sessionIds?.indexOf(b.id) ?? 0));
-    for (const chat of project.rows) list.append(chatRow(chat));
+    const expanded = expandedPreviews.has(previewKey);
+    // Keep the open conversation visible even if it is older than the five most recent.
+    const rows = expanded ? project.rows : project.rows.filter((chat, index) => index < previewSize || chat.id === current?.id);
+    for (const chat of rows) list.append(chatRow(chat));
+    const extra = project.rows.slice(previewSize).filter(chat => chat.id !== current?.id).length;
+    if (extra) {
+      const more = drawerButton('down', expanded ? '收起会话列表' : '显示其余 ' + extra + ' 个会话', () => {
+        if (expanded) expandedPreviews.delete(previewKey); else expandedPreviews.add(previewKey);
+        paintLists();
+      }, 'group-preview');
+      more.dataset.drawerKey = 'preview:' + key; more.setAttribute('aria-expanded', String(expanded)); list.append(more);
+    }
   }
-  if (!base.length && !pins.length) renderInto(list, [], archived ? '还没有归档的会话' : '还没有对话');
+  if (!base.length && !pins.length) {
+    const tip = document.createElement('p'); tip.className = 'hint';
+    tip.textContent = archived ? '还没有归档的会话' : '还没有对话'; list.append(tip);
+  }
 }
 
 function sessionMenu(chat) {
   const isCurrent = current?.id === chat.id;
   openSheet(chat.title || '当前会话', [
     ...(isCurrent ? [{ label: '重命名对话', leave: true, run: () => { if ($('drawer').open) $('drawer').close(); editTitle(); } }] : []),
-    { label: chat.pinned ? '取消置顶' : '置顶', run: async () => {
-      await client.pin(chat.id, !chat.pinned); await refresh(); paintLists(); notice(chat.pinned ? '已取消置顶' : '已置顶');
-    } },
+    { label: chat.pinned ? '取消置顶' : '置顶', run: () => changeChatFlag(chat, 'pinned') },
     { label: '导出完整会话日志', run: () => ops.exportChat(chat) },
     { label: '复制出分支', hint: '从当前进度开始', run: () => openBranch(chat) },
     { label: '调整工作区内顺序', run: () => ops.placeChat(chat) },
@@ -1056,14 +1158,23 @@ function sessionMenu(chat) {
       { group: '工具', label: '会话统计与待办', hint: statsSummary(), run: () => ops.stats() },
       { group: '工具', label: '工作区与会话工具', run: () => ops.menu() },
     ] : []),
-    { label: chat.archived ? '取消归档' : '归档', run: async () => {
-      await client.archive(chat.id, !chat.archived); await refresh(); paintLists();
-      notice(chat.archived ? '已取消归档' : '已归档');
-    } },
+    { label: chat.archived ? '取消归档' : '归档', run: () => changeChatFlag(chat, 'archived') },
   ]);
 }
 let searchNumber=0;
-function resetSearch() { ++searchNumber; clearTimeout($('find').timer); $('find').value = ''; }
+function resetSearch() {
+  ++searchNumber; clearTimeout($('find').timer); $('find').value = '';
+  $('drawer-search').hidden = true; $('find-toggle').setAttribute('aria-expanded', 'false');
+}
+$('find-toggle').onclick = () => {
+  if (!$('drawer-search').hidden) { resetSearch(); paintLists(); return; }
+  $('drawer-search').hidden = false; $('find-toggle').setAttribute('aria-expanded', 'true');
+  paintDeviceGroups(); $('find').focus();
+};
+$('find').onkeydown = event => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault(); event.stopPropagation(); resetSearch(); paintLists(); $('find-toggle').focus();
+};
 function searchChats() {
   const query=$('find').value.trim(), number=++searchNumber;
   clearTimeout($('find').timer);
@@ -1090,6 +1201,22 @@ function searchChats() {
 $('find').oninput = paintLists;
 $('drawer').addEventListener('close', () => { resetSearch(); document.querySelector('.list-tools').open = false; });
 $('close').onclick = () => $('drawer').close();
+const drawerTools = document.querySelector('.list-tools');
+$('drawer').addEventListener('click', event => {
+  if (drawerTools.open && !drawerTools.querySelector('summary').contains(event.target)) drawerTools.open = false;
+});
+let dismissedWorker;
+navigator.serviceWorker?.ready.then(reg => {
+  const updateHint = () => {
+    $('drawer-update').hidden = !reg.waiting || reg.waiting === dismissedWorker || !reg.active;
+  };
+  $('update-dismiss').onclick = () => { dismissedWorker = reg.waiting; updateHint(); };
+  $('update-details').onclick = () => selfCheck().catch(failed);
+  const watch = () => reg.installing?.addEventListener('statechange', updateHint);
+  reg.addEventListener('updatefound', watch);
+  navigator.serviceWorker.addEventListener('controllerchange', updateHint);
+  watch(); updateHint();
+}).catch(() => {});
 $('forget').onclick = async () => {
   if (confirm('要清除此浏览器保存的配对身份吗？')) await forget();
 };
@@ -1582,9 +1709,11 @@ function applyTheme(value) {
     || (mode === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   document.documentElement.dataset.themeMode = mode;
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#151816' : '#f8f9f6';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#151619' : '#ffffff';
   for (const button of document.querySelectorAll('[data-theme-control]')) {
-    button.textContent = button.id === 'theme' ? (dark ? '☾' : '☼') : '主题 · ' + THEME_NAME[mode];
+    if (button.id === 'theme') button.replaceChildren(lineIcon(dark ? 'moon' : 'sun'));
+    else button.textContent = '主题 · ' + THEME_NAME[mode];
+    button.title = '主题 · ' + THEME_NAME[mode];
     button.setAttribute('aria-label', '主题：' + THEME_NAME[mode]);
   }
 }

@@ -147,6 +147,8 @@ await withPhoneHost(async ({ base, client, store, a, b }) => {
       assert.equal(await el('model-chip').getAttribute('aria-expanded'),'false');
     }
     await el('menu').click();
+    assert.equal(await el('find').isVisible(), false);
+    await el('find-toggle').click();
     await el('find').fill('在手机上改名'); await el('chats').getByRole('button', { name: /在手机上改名/ }).first().waitFor();
     await page.locator('[data-tab=archived]').click();
     await el('chats').getByText('还没有归档的会话').waitFor();

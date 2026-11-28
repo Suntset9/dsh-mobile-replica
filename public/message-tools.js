@@ -106,13 +106,17 @@ export function messageTools({ client, chat, fork, save, failed, notice }) {
       }
       action(box,'context','在上下文视图中查看此轮',()=>contextPanel(owner,turn));
       if(record.write && Number.isSafeInteger(turn.branchSeq)) action(box,'branch','在新对话中分支',()=>fork(owner,turn.branchSeq));
-      if(turn.usage) {
-        const b=action(box,'usage','本轮用量',()=>usagePanel(turn)); b.classList.add('usage-action');
-        b.append(document.createTextNode(compact(turn.usage.totalTokens)+' tok'));
-      }
     }
-    const stamp=timeLabel(turn?.time ?? message.at);
-    if(stamp){ const t=document.createElement('time');t.textContent=stamp;t.dateTime=new Date(turn?.time ?? message.at).toISOString();box.append(t); }
+    const meta = document.createElement('span'); meta.className = 'turn-meta';
+    if (turn?.usage) {
+      const usage = action(meta,'usage','本轮用量',()=>usagePanel(turn)); usage.classList.add('usage-action');
+      usage.append(document.createTextNode(compact(turn.usage.totalTokens)+' tok'));
+    }
+    const at = turn?.time ?? message.at, stamp = timeLabel(at);
+    if (stamp) {
+      const t = document.createElement('time'); t.textContent = stamp; t.dateTime = new Date(at).toISOString(); meta.append(t);
+    }
+    if (meta.childElementCount) box.append(meta);
   }
   function attach(group,message) {
     const box=document.createElement('div');box.className='message-tools '+message.role+'-tools';group.append(box);
