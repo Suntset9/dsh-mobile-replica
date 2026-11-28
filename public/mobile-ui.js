@@ -133,7 +133,7 @@ export function actionSheet(dialog, title, list, back, close, failed) {
     if (frames.at(-1)?.title === heading) frames.pop();
     frames.push(frame); draw(frame);
   }
-  return { show, whileCurrent };
+  return { show, whileCurrent, dismiss };
 }
 
 // Reserve the outermost edge for iOS and let tables, code and controls handle their own touches.

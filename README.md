@@ -4,12 +4,14 @@
 
 ## 将另一台 Windows 或 Mac 加到原图标
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。登录有权访问私有仓库的 GitHub 账号，在发行页下载附件 `dsh-mobile-replica-0.23.5.zip`，解压到长期保留的目录。[下载 v0.23.5](https://github.com/Suntset9/dsh-mobile-replica/releases/tag/v0.23.5)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。登录有权访问私有仓库的 GitHub 账号，在发行页下载附件 `dsh-mobile-replica-0.23.6.zip`，解压到长期保留的目录。[下载 v0.23.6](https://github.com/Suntset9/dsh-mobile-replica/releases/tag/v0.23.6)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
 
 要换电脑，打开侧栏，点另一台电脑旁的「切换」。如果侧栏和「切换电脑」都只列出一台，在缺少的那台电脑上生成二维码，再用当前图标里的「扫码配对」扫一次。回到侧栏可以分别打开两台电脑原有的会话。
+
+要移除电脑，点侧栏的电脑名 →「移除电脑」，核对名称和六位编号后确认。对方离线也可以移除。手机会清除所选电脑在这个主屏幕图标里的配对、离线缓存、草稿和待发消息。移除当前电脑时会打开最近使用的另一台，移除最后一台会回到配对页。以后可重新扫码添加。
 
 手机网页和加密地址目录在自己的 Cloudflare Worker 上。家里 Mac 沿用已有命名隧道，新电脑由插件自动下载并校验 Cloudflare 官方的 cloudflared，启动独立的 Quick Tunnel。聊天加密数据经所选电脑的线路传送，Quick Tunnel 用 WebSocket 传流。Cloudflare 将 Quick Tunnel 定位为测试服务，不承诺可用性。[Cloudflare Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
 
@@ -23,7 +25,7 @@
 gh auth login
 gh repo clone Suntset9/dsh-mobile-replica
 cd dsh-mobile-replica
-git switch --detach v0.23.5
+git switch --detach v0.23.6
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```

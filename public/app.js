@@ -1,4 +1,4 @@
-import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.21.5';
+import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.23.6';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.22.0';
@@ -19,7 +19,7 @@ import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 import { directoryOrigin, directoryPath, validAdmission, validReader } from './computer-routes.js';
 import { bindPairCamera } from './pair-camera.js';
-import { hostOf, listComputers, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
+import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
 
 const $ = id => document.getElementById(id);
 const client = new MobileClient();
@@ -58,7 +58,7 @@ const modePicker = composerModes({client,chat:()=>current,createDraft:()=>create
   hasTurn:()=>busy || historyWindow.rows.some(row=>row.role==='user' || row.role==='assistant'),
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
 const timeline = messageScroll($('thread'), $('latest'));
-const { show: openSheet, whileCurrent: onSheet } = actionSheet($('sheet'), $('sheet-title'), $('sheet-list'), $('sheet-back'), $('sheet-close'), failed);
+const { show: openSheet, whileCurrent: onSheet, dismiss: closeSheet } = actionSheet($('sheet'), $('sheet-title'), $('sheet-list'), $('sheet-back'), $('sheet-close'), failed);
 function notice(message, sticky) {
   clearTimeout(noticeTimer);
   const toast = $('notice');
@@ -105,6 +105,9 @@ async function switchHost(entry, verified) {
   const connection=verified || new MobileClient(client.origin);
   let sessions;
   if (!verified) {
+    const saved = (await hosts()).find(device => hostOf(device) === hostOf(entry));
+    if (!saved || saved.id !== entry.id) throw new Error('这份配对已变更，请重新选择电脑。');
+    entry = saved;
     await connection.resume(entry);
     try { sessions = await connection.call('sessions'); }
     catch (error) {
@@ -112,7 +115,7 @@ async function switchHost(entry, verified) {
       throw error;
     }
   }
-  await saveComputer(db, entry, { select: true });
+  await saveComputer(db, entry, { select: true, paired: !!verified });
   if ($('workspace-add').open) $('workspace-add').close();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; chats = [];
   client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
@@ -139,8 +142,60 @@ async function hostSheet() {
     stream?.abort(); view(false); $('cancel-pair').hidden=false; $('code').value = ''; $('scan-pair').focus({preventScroll:true});
   } });
   if (!list.length) rows.unshift({ label: '还没有已保存的电脑' });
+  else rows.push({label: '移除电脑', hint: '可移除离线电脑', run: removeHostSheet});
   rows.push({label:'远程电脑与自有线路',run:()=>ops.services()});
   openSheet('选择连接的电脑', rows);
+}
+
+const pairingChanges = globalThis.BroadcastChannel && new BroadcastChannel('replica-pairings');
+async function leaveRemovedComputer(host, id, savedSelection) {
+  const selected = client.device || savedSelection;
+  if (hostOf(selected) !== host || selected?.id !== id) return false;
+  resetCurrentComputer();
+  const saved = await currentComputer(db);
+  $('saved-computers').hidden = !(await hosts()).length;
+  if (saved && !client.device) void restoreComputer(saved).catch(failed);
+  return true;
+}
+if (pairingChanges) pairingChanges.onmessage = async ({data}) => {
+  if (!db || data?.kind !== 'removed' || await leaveRemovedComputer(data.host, data.id)) return;
+  if ($('drawer').open) await showOtherComputers().catch(failed);
+  if ($('sheet').open && $('sheet-title').textContent === '选择连接的电脑') await hostSheet().catch(failed);
+  if ($('sheet').open && $('sheet-title').textContent === '移除哪台电脑？') await removeHostSheet().catch(failed);
+};
+
+async function removeHostSheet() {
+  const list = await onSheet(hosts());
+  const selected = client.device || await onSheet(currentComputer(db));
+  const active = hostOf(selected);
+  const choices = list.sort((a,b) => Number(hostOf(a) === active) - Number(hostOf(b) === active));
+  openSheet('移除哪台电脑？', choices.map(device => {
+    const host = hostOf(device), short = host.slice(0, 6);
+    const name = device.label || '电脑';
+    return {
+      label: name, hint: (host === active ? '当前电脑 · ' : '') + '编号 ' + short,
+      run: async () => {
+        if (!confirm('从此主屏幕移除「' + name + '」（编号 ' + short + '）？\n\n将清除它在本机的配对、离线缓存、草稿和待发消息。电脑上的会话会保留。'))
+          return removeHostSheet();
+        const remaining = await removeComputer(db, device, {forgetLocally: true});
+        try {
+          localStorage.removeItem('replica-routes:' + host);
+          sessionStorage.removeItem('replica-workspace:' + host);
+          for (const key of Object.keys(localStorage)) {
+            if (key.startsWith('sidebar-folds:' + host + '/') || key.startsWith('replica-sidebar-device:' + host + '/'))
+              localStorage.removeItem(key);
+          }
+        } catch { /* Pairings and offline data are already committed in IndexedDB. */ }
+        pairingChanges?.postMessage({kind:'removed', host, id:device.id});
+        if (await leaveRemovedComputer(host, device.id, selected)) return;
+        closeSheet();
+        $('saved-computers').hidden = !remaining.length;
+        if ($('drawer').open) await showOtherComputers();
+        if (remaining.length) await hostSheet();
+        notice('已移除 ' + name + ' · ' + short);
+      },
+    };
+  }));
 }
 async function syncComputer() {
   const device=client.device;
@@ -172,7 +227,7 @@ async function findAdmission(excludeHost) {
   const saved = await identity('get', null, 'directory-admission');
   if (validAdmission(saved)) return saved;
   const entries = new Map();
-  for (const device of [client.device, await identity('get'), ...await hosts()]) {
+  for (const device of [client.device, await currentComputer(db), ...await hosts()]) {
     if (device?.host && device.host !== excludeHost) entries.set(device.host, device);
   }
   if (!entries.size) return;
@@ -189,20 +244,27 @@ async function findAdmission(excludeHost) {
 
 async function forget(expected) {
   const active = client.device;
-  const previous = expected || active || (db && await identity('get'));
+  const previous = expected || active || (db && await currentComputer(db));
   if (previous && db) {
     clearHistory(db, ownerOf(previous));
     await removeComputer(db, previous);
   }
   if (active !== client.device) return;
+  resetCurrentComputer();
+  $('saved-computers').hidden = !(await hosts()).length;
+}
+function resetCurrentComputer() {
   photoBatch = null;
   pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0; renderPending();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; client.device = null; chats = []; clearLocalDrafts();
+  client.info = null; client.probe = null; client.generation++;
+  state.workspace = null; state.workspaces = []; state.defaultId = null;
+  renderApprovals([]); ops.clearImages();
   sessionStorage.removeItem('replica-pending'); sessionStorage.removeItem('replica-session');
   $('messages').replaceChildren(); $('draft').textContent = ''; $('draft').hidden = true; $('text').value = '';
+  $('cancel-pair').hidden = true;
   if ($('drawer').open) $('drawer').close();
-  view(false);
-  $('saved-computers').hidden = !(await hosts()).length;
+  view(false); status('');
 }
 // 网关版本比手机壳旧时，新路由一律 404「接口不存在」。这句人话比原始报错有用得多。
 function explain(error) {
@@ -1330,9 +1392,7 @@ navigator.serviceWorker?.ready.then(reg => {
   navigator.serviceWorker.addEventListener('controllerchange', updateHint);
   watch(); updateHint();
 }).catch(() => {});
-$('forget').onclick = async () => {
-  if (confirm('要清除此浏览器保存的配对身份吗？')) await forget();
-};
+$('forget').onclick = () => removeHostSheet().catch(failed);
 // ── P3：扩展页 ────────────────────────────────────────────────
 // 扩展页跑在 sandbox iframe 里（allow-scripts 不给 allow-same-origin），它拿不到本页的
 // 设备密钥与 localStorage；所有能力调用都回到这里，用已鉴权的 client 兑现。
@@ -1579,25 +1639,34 @@ async function boot() {
     await forget(); view(false); status(''); notice('已清除本机配对状态，请用新的配对码重新配对', true);
     return;
   }
-  const saved = await identity('get');
-  if (!saved) return;
+  const saved = await currentComputer(db);
+  if (saved) await restoreComputer(saved);
+}
+async function restoreComputer(saved) {
+  const generation = authGeneration;
   await saveComputer(db, saved);
+  if (generation !== authGeneration) return;
+  client.loadRoutes(hostOf(saved));
   client.device = saved; view(true); controls();
   const owner=ownerOf(saved);
   const [last,savedList,projects,chosen]=await Promise.all(['chat:','list:','projects:','selected-project:'].map(k=>identity('get',null,k+owner)));
+  if (generation !== authGeneration) return;
   state.workspaces=projects?.items || [];state.defaultId=projects?.defaultId || null;
   state.workspace=state.workspaces.find(w=>w.path===chosen)?.path || state.workspaces.find(w=>w.default)?.path || null;
-  chats=await listedChats((savedList || []).filter(c=>!c.newChat),owner);
+  const cachedChats = await listedChats((savedList || []).filter(c=>!c.newChat),owner);
+  if (generation !== authGeneration) return;
+  chats = cachedChats;
   await notification.sync({reload:false});
+  if (generation !== authGeneration) return;
   if (!current && !notification.pending() && last && (!last.newChat || chats.some(c=>c.id===last.id))) {
     if (!chats.some(c=>c.id===last.id)) chats.unshift(last);
     select(last);
   }
   status('正在连接');
-  const generation = authGeneration;
   while (generation === authGeneration) {
-    try { await client.resume(saved); await start(); return; }
+    try { await client.resume(saved); if (generation === authGeneration) await start(); return; }
     catch (error) {
+      if (generation !== authGeneration) return;
       if (error.status === 401) {
         await failed(error);
         if (generation !== authGeneration || client.device !== saved) return;
@@ -1607,7 +1676,6 @@ async function boot() {
         notice('当前地址的网关身份不同。原配对已保留，可以重新打开重试，或输入这台电脑的配对码。', true);
         return;
       }
-      if (ticket) { view(false); return; }
       status('网关暂不可达 · 正在重连');
       await new Promise(resolve => setTimeout(resolve, 2500));
     }
