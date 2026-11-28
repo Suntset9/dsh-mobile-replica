@@ -27,8 +27,12 @@
           <div class="label"><b>配对码</b><span>5 分钟内有效，一次一用；只在本机显示</span></div>
           <code id="code">—</code>
         </div>
-        <div class="row">
-          <div class="label"><b>局域网地址</b><span>同一 Wi-Fi 下可使用已配置的 HTTPS 入口</span></div>
+        <div class="row" id="entry-row" hidden>
+          <div class="label"><b>手机主屏幕入口</b><span>首次用 iPhone Safari 打开并添加到主屏幕</span></div>
+          <code id="entry"></code>
+        </div>
+        <div class="row" id="lan-row" hidden>
+          <div class="label"><b>这台电脑的局域网入口</b><span>在同一 Wi-Fi 下使用</span></div>
           <div id="lan">—</div>
         </div>
         <p class="hint">在 iPhone 原主屏幕图标里选择「电脑 → 再连一台电脑 → 扫码配对」，对准上面的二维码。也可以选择二维码图片或粘贴配对码。</p>

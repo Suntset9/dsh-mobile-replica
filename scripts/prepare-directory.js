@@ -4,7 +4,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computerKeys } from '../lib/computer-discovery.js';
 import { dataRoot, dshHome, stateRoot } from '../lib/paths.js';
-import { digestToken, directoryOrigin } from '../public/computer-routes.js';
+import { routeList } from '../lib/routes.js';
+import { digestToken, directoryOrigin, lanShellOrigins } from '../public/computer-routes.js';
 
 const root = dataRoot(),
   state = stateRoot(dshHome(root)),
@@ -36,7 +37,11 @@ const config = {
   })),
   durable_objects: { bindings: [{ name: 'COMPUTERS', class_name: 'ComputerDirectory' }] },
   migrations: [{ tag: 'v1', new_sqlite_classes: ['ComputerDirectory'] }],
-  vars: { SHELL_VERSION: version, OWNER_SLOT: await digestToken(keys.writer) },
+  vars: {
+    SHELL_VERSION: version,
+    OWNER_SLOT: await digestToken(keys.writer),
+    LAN_SHELL_ORIGINS: lanShellOrigins(routeList(root).map(route => route.origin)).join(' '),
+  },
 };
 writeFileSync(join(stage, 'wrangler.json'), JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
 console.log(join(stage, 'wrangler.json'));

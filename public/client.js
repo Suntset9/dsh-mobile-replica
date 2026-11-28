@@ -1,5 +1,5 @@
 import { ownerOf } from './outbox.js';
-import { allowedShell, decodeRecord, directoryOrigin, directoryPath, parseInvitation, quickSlug, validReader } from './computer-routes.js';
+import { decodeRecord, directoryOrigin, directoryPath, isLanOrigin, readInvitation, quickSlug, trustedLanShell, validReader } from './computer-routes.js';
 import { socketResponse } from './socket-stream.js';
 import { associated, api, fingerprint, newIdentity, openBox, packBox, protocol, publicText, seal, trafficKeys } from './protocol.js';
 
@@ -8,10 +8,6 @@ function base64Of(bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
-}
-function privateOrigin(origin) {
-  try { return /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(new URL(origin).hostname); }
-  catch { return false; }
 }
 async function check(response, requestOwner) {
   if (response.ok) return response;
@@ -120,7 +116,7 @@ export class MobileClient {
     };
     const reader=this.device?.host===expected && this.device.discovery;
     const probeRoute = async origin => {
-      if (!preferred && this.entries.some(e=>privateOrigin(e.origin)) && !privateOrigin(origin))
+      if (!preferred && this.entries.some(e=>isLanOrigin(e.origin)) && !isLanOrigin(origin))
         await new Promise(resolve=>setTimeout(resolve,300));
       return validate(origin);
     };
@@ -167,10 +163,10 @@ export class MobileClient {
   }
 
   async pair(code) {
-    const {host,secret,origin}=parseInvitation(code);
+    const {host,secret,origin}=await readInvitation(code);
     this.loadRoutes(host);
     if (origin) this.entries=[{name:'公网 · 自动隧道',origin},...this.entries.filter(e=>e.origin!==origin)];
-    else if (allowedShell(this.origin) && this.origin!==directoryOrigin && !this.entries.some(e=>e.origin===directoryOrigin))
+    else if (!this.allowedRoute(directoryOrigin) && await trustedLanShell(this.origin))
       this.entries.push({name:'公网 · Cloudflare',origin:directoryOrigin});
     await this.connect(host,origin || '');
     const identity = await newIdentity();

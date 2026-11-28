@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
-import { ComputerDirectory } from '../cloud/worker.js';
+import worker, { ComputerDirectory } from '../cloud/worker.js';
 import {
   digestToken,
   encodeRecord,
@@ -15,8 +15,12 @@ import {
   directoryPath,
   invitation,
   parseInvitation,
+  phoneEntry,
+  readInvitation,
+  shellOriginsPath,
 } from '../public/computer-routes.js';
 import { createGateway } from '../lib/gateway.js';
+import { createPanel } from '../lib/panel.js';
 import { createStore } from '../lib/store.js';
 import { openTunnelOrigin } from '../lib/tunnel-origin.js';
 import { MobileClient } from '../public/client.js';
@@ -86,6 +90,54 @@ test('pairing accepts pinned host plus a strictly bounded Cloudflare address, ke
   assert.throws(() => parseInvitation('https://foreign.example/m/#pair=' + code));
   assert.match(cloudPackage('win32', 'x64')[0], /windows-amd64.exe$/);
 });
+test('each desktop advertises one shared phone entry and only its own configured LAN route', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-panel-routes-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = await createStore(root);
+  const panelFor = address => createPanel({ root, store, network: { address: () => address, status: () => ({}) } });
+  const office = panelFor('https://office-a.trycloudflare.com');
+  assert.equal((await office.status()).phoneEntry, phoneEntry);
+  assert.deepEqual((await office.status()).lan, []);
+  const officeCode = await office.pair();
+  assert.equal(officeCode.target, phoneEntry + '#pair=' + officeCode.code);
+  assert.equal(parseInvitation(officeCode.target).origin, 'https://office-a.trycloudflare.com');
+  const lan = 'https://192.168.7.42:3443';
+  await writeFile(join(root, 'mobile-services.json'), JSON.stringify([
+    { id: 'lan', name: '家里', kind: 'route', url: lan + '/m/' },
+    { id: 'public', name: '公网', kind: 'route', url: directoryOrigin },
+  ]));
+  const home = panelFor(directoryOrigin);
+  assert.deepEqual((await home.status()).lan, [lan + '/m/']);
+  const homeCode = await home.pair();
+  assert.equal(homeCode.target, phoneEntry + '#pair=' + homeCode.code);
+  assert.equal(parseInvitation(homeCode.target).origin, '');
+});
+test('the deployment supplies exact legacy origins for its PWA, directory and old QR links', async t => {
+  const lan = 'https://192.168.7.42:3443';
+  const env = { LAN_SHELL_ORIGINS: [lan, lan, 'https://*.local', 'https://other.example', lan + '/m/'].join(' '),
+    SHELL_VERSION: 'test', ASSETS: { fetch: () => new Response('shell') } };
+  const load = (path, options) => worker.fetch(new Request(directoryOrigin + path, options), env);
+  const response = await load(shellOriginsPath, { headers: { Origin: lan } });
+  assert.deepEqual(await response.json(), { origins: [lan] });
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), lan);
+  assert.equal((await load(directoryPath + random(), { method: 'OPTIONS', headers: { Origin: lan } })).status, 204);
+  const other = 'https://192.168.7.42:4443';
+  assert.equal((await load(shellOriginsPath, { headers: { Origin: other } })).status, 403);
+  const csp = (await load('/m/')).headers.get('Content-Security-Policy');
+  assert.ok(csp.includes(lan) && csp.includes(directoryOrigin) && !csp.includes('other.example') && !csp.includes(other));
+  const ticket = random() + '.' + random(), requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push(url);
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    return load(shellOriginsPath);
+  });
+  assert.equal((await readInvitation(phoneEntry + '#pair=' + ticket)).origin, '');
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await readInvitation(lan + '/m/#pair=' + ticket), parseInvitation(ticket));
+  await assert.rejects(readInvitation(other + '/m/#pair=' + ticket));
+  assert.deepEqual(requests, [directoryOrigin + shellOriginsPath]);
+});
 test('a rotated preferred route still verifies the original host key before reconnecting', async (t) => {
   const pub = await publicText((await newIdentity()).publicKey),
     host = await fingerprint(pub);
@@ -132,9 +184,17 @@ test('mobile-only tunnel carries separate authenticated event frames over WebSoc
   });
   const base = 'http://127.0.0.1:' + edge.port,
     client = new MobileClient(base);
+  const legacy = 'https://192.168.7.42:3443';
+  const nativeFetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, options) => url === directoryOrigin + shellOriginsPath
+    ? Promise.resolve(Response.json({origins: [legacy]})) : nativeFetch(url, options));
   assert.equal((await fetch(base + '/m/panel/pair', { method: 'POST' })).status, 404);
   const allowed = await fetch(base + '/api/m/v1/info', { headers: { Origin: directoryOrigin } });
   assert.equal(allowed.headers.get('Access-Control-Allow-Origin'), directoryOrigin);
+  const oldIcon = await fetch(base + '/api/m/v1/info', { method: 'OPTIONS', headers: { Origin: legacy } });
+  assert.equal(oldIcon.status, 204);
+  assert.equal(oldIcon.headers.get('Access-Control-Allow-Origin'), legacy);
+  assert.equal((await fetch(base + '/api/m/v1/info', { headers: {Origin: 'https://192.168.7.43:3443'} })).status, 403);
   assert.equal(
     (await fetch(base + '/api/m/v1/info', { headers: { Origin: 'https://foreign.invalid' } })).status,
     403
@@ -147,7 +207,7 @@ test('mobile-only tunnel carries separate authenticated event frames over WebSoc
   const signed = await seal(device.keys.up, aad('request'), { session, time: Date.now() });
   const query = new URLSearchParams({ id, device: device.id, epoch, box: packBox(signed) });
   const ws = new WebSocket(base.replace('http:', 'ws:') + '/api/m/v1/' + action + '?' + query, {
-    origin: directoryOrigin,
+    origin: legacy,
   });
   const frames = await new Promise((resolve, reject) => {
     let buffer = '';

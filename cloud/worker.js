@@ -1,4 +1,4 @@
-import { allowedShell, cloudConnections, digestToken, tokenPattern } from '../public/computer-routes.js';
+import { allowedShell, cloudConnections, digestToken, lanShellOrigins, shellOriginsPath, tokenPattern } from '../public/computer-routes.js';
 
 const prefix = '/directory/v1/';
 const reply = (status, data) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -89,9 +89,10 @@ export class ComputerDirectory {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const lanOrigins = lanShellOrigins((env.LAN_SHELL_ORIGINS || '').split(' '));
     if (url.pathname.startsWith(prefix)) {
       const origin = request.headers.get('Origin');
-      if (origin && !allowedShell(origin)) return reply(403, {});
+      if (origin && !allowedShell(origin, lanOrigins)) return reply(403, {});
       const headers = { 'Cache-Control': 'no-store', Vary: 'Origin' };
       if (origin) headers['Access-Control-Allow-Origin'] = origin;
       if (request.method === 'OPTIONS')
@@ -103,6 +104,11 @@ export default {
             'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Directory-Parent',
           },
         });
+      if (url.pathname === shellOriginsPath) {
+        return request.method === 'GET'
+          ? Response.json({ origins: lanOrigins }, { headers })
+          : reply(405, {});
+      }
       const result = await env.COMPUTERS.get(env.COMPUTERS.idFromName('directory-v1')).fetch(request);
       return new Response(result.body, {
         status: result.status,
@@ -124,12 +130,13 @@ export default {
     headers.set('Cache-Control', 'no-cache');
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('Referrer-Policy', 'no-referrer');
+    const connections = cloudConnections(lanOrigins);
     headers.set(
       'Content-Security-Policy',
       "default-src 'self'; connect-src 'self' " +
-        cloudConnections().join(' ') +
+        connections.join(' ') +
         "; frame-src 'self' " +
-        cloudConnections()
+        connections
           .filter((x) => x.startsWith('https://'))
           .join(' ') +
         "; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"

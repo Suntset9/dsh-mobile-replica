@@ -9,14 +9,17 @@ function fmtTime(ms) {
 
 async function load() {
   const response = await fetch('/m/panel/status', { cache: 'no-store' });
-  if (!response.ok) { $('qr').textContent = '设置页只能在 Mac 本机打开（' + response.status + '）'; return; }
+  if (!response.ok) { $('qr').textContent = '设置页只能在安装插件的电脑上打开（' + response.status + '）'; return; }
   const data = await response.json();
   $('version').textContent = 'v' + data.version;
   $('service').textContent = data.service;
   $('host').textContent = String(data.hostId || '').slice(0, 12) + '…';
   $('workspace').textContent = data.workspace || '—';
   $('protocol').textContent = data.protocol || '—';
-  $('lan').innerHTML = (data.lan || []).map(url => '<code>' + url + '</code>').join('<br>') || '—';
+  $('entry-row').hidden = !data.phoneEntry;
+  $('entry').textContent = data.phoneEntry || '';
+  $('lan-row').hidden = !data.lan?.length;
+  $('lan').textContent = (data.lan || []).join('  ');
   $('dev-count').textContent = (data.devices || []).length;
   const box = $('devices');
   box.replaceChildren();

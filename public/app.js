@@ -1,4 +1,4 @@
-import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.23.6';
+import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.23.7';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.22.0';
@@ -17,7 +17,7 @@ import { HistoryWindow } from './history.js?v=0.15.2';
 import { questionCards, renderQueue } from './interactions.js?v=0.21.4';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
-import { directoryOrigin, directoryPath, validAdmission, validReader } from './computer-routes.js';
+import { directoryOrigin, directoryPath, phoneEntry, validAdmission, validReader } from './computer-routes.js';
 import { bindPairCamera } from './pair-camera.js';
 import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
 
@@ -923,7 +923,7 @@ async function createChat(cwd = state.workspace || undefined) {
 $('pair-form').onsubmit = async event => {
   event.preventDefault();
   if (!isSecureContext || !crypto.subtle) {
-    notice('这个地址不是安全上下文（可能是 http 或没带端口）· 请用 https://dsh.sunsetfield.xyz/m/', true); return;
+    notice('扫码配对需要 HTTPS，请用 ' + phoneEntry, true); return;
   }
   $('connect').disabled = true;
   try {
@@ -1684,7 +1684,7 @@ async function restoreComputer(saved) {
 boot().catch(error => {
   // 不要留下一个点了没反应的按钮：把原因和正确地址挂在屏幕上。
   $('connect').disabled = false;
-  notice(error.message + ' · 入口应为 https://dsh.sunsetfield.xyz/m/', true);
+  notice(error.message + ' · 手机入口 ' + phoneEntry, true);
 });
 $('notify').onclick = () => pushSettings().catch(failed);
 

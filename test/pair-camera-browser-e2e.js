@@ -51,7 +51,7 @@ try {
         if (mode==='live') assert.equal(await page.evaluate(()=>window.testTrack.readyState),'ended');
         await page.locator('#context-host').tap();
         await page.getByRole('button',{name:/再连一台电脑/}).tap();
-        assert(await page.locator('#scan-pair').isVisible());
+        await page.locator('#scan-pair').waitFor({state:'visible'});
         assert.equal(await page.locator('#code').evaluate(el=>el===document.activeElement),false);
       } finally { await ctx.close(); }
     }

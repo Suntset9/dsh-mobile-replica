@@ -1,10 +1,11 @@
 import { b64, unb64, seal, openBox } from './protocol.js';
 
-// This private distribution belongs to one installation. Never accept a directory
-// URL from a pairing code: its admission credential is scoped to this origin.
+// All computers in this deployment share a phone entry. A QR never chooses the
+// directory that receives an enrollment credential.
 export const directoryOrigin = 'https://dsh.sunsetfield.xyz';
-export const homeLan = 'https://192.168.50.26:3443';
+export const phoneEntry = directoryOrigin + '/m/';
 export const directoryPath = '/directory/v1/';
+export const shellOriginsPath = directoryPath + 'shell-origins';
 export const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 export const quickName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export function quickSlug(origin) {
@@ -21,12 +22,12 @@ export function invitation(code, origin) {
   const slug = quickSlug(origin);
   return slug ? code + '.' + slug : code;
 }
-export function parseInvitation(input) {
+export function parseInvitation(input, trustedOrigins = []) {
   let code = String(input).trim();
   if (code.startsWith('https://')) {
     const link = new URL(code);
     if (
-      (!allowedShell(link.origin) && link.origin !== globalThis.location?.origin) ||
+      (!allowedShell(link.origin, trustedOrigins) && link.origin !== globalThis.location?.origin) ||
       link.pathname !== '/m/' ||
       link.username ||
       link.password
@@ -64,9 +65,48 @@ export async function decodeRecord(reader, host, record) {
 export async function digestToken(token) {
   return b64(await crypto.subtle.digest('SHA-256', unb64(token)));
 }
-export function allowedShell(origin) {
-  return origin === directoryOrigin || origin === homeLan;
+export function isLanOrigin(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.origin !== value) return false;
+    const host = url.hostname;
+    return /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d+){2}$/.test(host) ||
+      /^\[f[cd][\da-f]{2}:/.test(host) ||
+      /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+local$/.test(host);
+  } catch { return false; }
 }
-export function cloudConnections() {
-  return [directoryOrigin, homeLan, 'https://*.trycloudflare.com', 'wss://*.trycloudflare.com'];
+export function lanShellOrigins(values) {
+  return [...new Set((Array.isArray(values) ? values : []).filter(isLanOrigin))].slice(0, 12);
+}
+export function allowedShell(origin, trustedOrigins = []) {
+  return origin === directoryOrigin || trustedOrigins.includes(origin);
+}
+
+// A legacy LAN-installed icon can also connect from 5G. Only its exact HTTPS
+// origin needs approval. Never use these origins as addresses of a new computer.
+let policy, refreshAt = 0;
+async function deploymentLanOrigins() {
+  if (!policy || Date.now() >= refreshAt) {
+    refreshAt = Date.now() + 300_000;
+    policy = fetch(directoryOrigin + shellOriginsPath, {
+      credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(3500),
+    }).then(async response => {
+      if (!response.ok) throw new Error('无法读取主屏幕来源');
+      return lanShellOrigins((await response.json()).origins);
+    }).catch(() => { refreshAt = Date.now() + 5000; return []; });
+  }
+  return policy;
+}
+export async function trustedLanShell(origin) {
+  return isLanOrigin(origin) && (await deploymentLanOrigins()).includes(origin);
+}
+export async function readInvitation(input) {
+  const code = String(input).trim();
+  const origin = code.startsWith('https://') ? new URL(code).origin : '';
+  if (origin !== globalThis.location?.origin && await trustedLanShell(origin))
+    return parseInvitation(code, [origin]);
+  return parseInvitation(code);
+}
+export function cloudConnections(lanOrigins = []) {
+  return [directoryOrigin, ...lanOrigins, 'https://*.trycloudflare.com', 'wss://*.trycloudflare.com'];
 }

@@ -1,4 +1,4 @@
-import { parseInvitation } from './computer-routes.js';
+import { readInvitation } from './computer-routes.js';
 
 // Both camera frames and photos are decoded locally. Only a validated invitation
 // reaches the existing pairing form, which checks the computer's public key.
@@ -31,12 +31,14 @@ export function bindPairCamera(dialog, button, input) {
     const data = context.getImageData(0, 0, canvas.width, canvas.height);
     return globalThis.jsQR(data.data, data.width, data.height, {inversionAttempts:'attemptBoth'})?.data;
   }
-  function submit(value) {
+  async function submit(value, current) {
     if (!value) return false;
-    try { parseInvitation(value); } catch {
+    try { await readInvitation(value); } catch {
+      if (current !== generation) return true;
       status.textContent = '这不是手机网关的配对二维码，请重新扫描。';
       return false;
     }
+    if (current !== generation) return true;
     input.value = value;
     close();
     input.form.requestSubmit();
@@ -61,10 +63,11 @@ export function bindPairCamera(dialog, button, input) {
       await import('./qr-reader.js');
       if (current !== generation) return;
       status.textContent = '将电脑上的配对二维码完整放进画面。';
-      function read() {
+      async function read() {
         if (current !== generation) return;
         try {
-          if (video.videoWidth && video.videoHeight && submit(decode(video,video.videoWidth,video.videoHeight,1100))) return;
+          if (video.videoWidth && video.videoHeight && await submit(decode(video,video.videoWidth,video.videoHeight,1100), current)) return;
+          if (current !== generation) return;
           timer = setTimeout(read,180);
         } catch {
           release();
@@ -92,7 +95,7 @@ export function bindPairCamera(dialog, button, input) {
       if (!value && Math.max(img.naturalWidth,img.naturalHeight) > 1280)
         value = decode(img,img.naturalWidth,img.naturalHeight,2048);
       if (!value) status.textContent = '没有找到二维码，请靠近一些再拍，或选一张清晰的二维码截图。';
-      else submit(value);
+      else await submit(value, current);
     } catch {
       if (current === generation) status.textContent = '这张图片无法读取，请重新拍照或选择二维码截图。';
     } finally { URL.revokeObjectURL(url); }

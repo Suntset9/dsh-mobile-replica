@@ -4,7 +4,9 @@
 
 `dsh.sunsetfield.xyz/m/` 的页面与 `/directory/v1/` 的加密地址目录部署在账号内的 `dsh-mobile-directory` Worker。家里 Mac 的移动 API 沿用已有命名隧道，家中 Wi-Fi 可以直连局域网 HTTPS。其他电脑在插件启动时自动取得各自的 Quick Tunnel 地址。手机首次配对时核对电脑公钥，随后使用保存的密钥读取地址公告并再次核验电脑身份。
 
-要发布挑选好的新版本，在家里 Mac 的现有副本目录运行下列命令。准备脚本从这台 Mac 的原数据目录取得已登记电脑的标识，将手机页面复制到部署目录，并生成 Wrangler 配置。可在部署前核对其中的域名、路由和静态资源，Cloudflare 登录只在发布电脑上使用。
+新电脑生成的二维码都打开上述固定域名，配对票据位于链接的片段中。只有新电脑的网关持有对应的私钥。iPhone 保存配对后，通过所选电脑的线路收发消息。新电脑的安装包只携带公共域名，安装时在当前用户下生成电脑身份。
+
+要发布挑选好的新版本，在家里 Mac 的现有副本目录运行下列命令。准备脚本从原数据目录读取已登记电脑的标识，再从该目录的 `mobile-services.json` 提取已配置的局域网 HTTPS 线路，生成 Worker 配置。Worker 的 `/directory/v1/shell-origins` 提供这些已获准打开手机页面的来源，旧局域网图标凭此访问其他电脑。变更这些来源时重新部署 Worker 即可。每台电脑通过自己的加密线路公告指定聊天目的地。Cloudflare 登录只在发布电脑上使用。
 
 ```sh
 node scripts/prepare-directory.js .local/deployment/cloudflare-worker
@@ -49,14 +51,14 @@ Mac 上的局域网域名可以和现有 IP 入口并行。现有 IP 服务使�
 3. 在将长期保留的项目目录运行下面的命令，按实际情况替换参数。配置绑定 Mac 的局域网 IP 和端口 3444，转发到前文生成的本机 relay（127.0.0.1:4344）。Mac 和公网 Caddy 共用移动接口的访问限制。
 
    ```sh
-   node scripts/prepare-lan.js --ip 192.168.50.26 --domain lan.example.com \
+   node scripts/prepare-lan.js --ip 192.168.1.42 --domain lan.example.com \
      --caddy "$(command -v caddy)" --dns-config "$PWD/.local/acme-dns.caddy"
    caddy validate --adapter caddyfile --config .local/deployment/Caddyfile.lan
    ```
 
 4. 在下一节的服务登记里填写真实公网和局域网来源，再按公网步骤 4 的同一方法安装 `local.dsh-mobile-replica.lan-domain.plist`。Caddy 的证书状态保存在 `.local/lan-caddy`。在 iPhone 的家中 Wi-Fi 打开 `https://lan.example.com:3444/api/m/v1/health`，检查系统信任证书且版本与公网相同。
 
-原 IP 入口也可以独立配置为登录自启。运行 `node scripts/prepare-lan.js` 生成 `com.dsh.mobile.lan.plist`，多块网卡时另加 `--ip`。将它安装到当前用户的 `~/Library/LaunchAgents` 并用同一标签 bootstrap。该标签已存在时只替换这一个任务。日志为 `.local/lan.log`，每满 1 MiB 轮换，保留前一份 `.1`。成功的提问和审批轮询省略，失败会记录。启动时记录证书到期时间，到期前七天起每天记录提醒。可用 `openssl x509 -in .local/tls/192.168.50.26/server.pem -noout -enddate` 核对本机证书。
+原 IP 入口也可以独立配置为登录自启。运行 `node scripts/prepare-lan.js` 生成 `com.dsh.mobile.lan.plist`，多块网卡时另加 `--ip`。将它安装到当前用户的 `~/Library/LaunchAgents` 并用同一标签 bootstrap。该标签已存在时只替换这一个任务。日志为 `.local/lan.log`，每满 1 MiB 轮换，保留前一份 `.1`。成功的提问和审批轮询省略，失败会记录。启动时记录证书到期时间，到期前七天起每天记录提醒。可用 `openssl x509 -in .local/tls/192.168.1.42/server.pem -noout -enddate` 核对本机证书。
 
 ## 同一台 Mac 的线路和其他服务
 
