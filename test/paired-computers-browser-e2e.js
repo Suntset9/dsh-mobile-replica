@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import https from 'node:https';
+import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createLanHandler } from '../lib/lan-proxy.js';
+import { withPhoneHost } from './phone-host-fixture.js';
+
+const pw = await import(process.env.REPLICA_PLAYWRIGHT_PATH || 'playwright');
+const engine = process.env.REPLICA_BROWSER_ENGINE || 'chromium';
+await withPhoneHost(home => withPhoneHost(async other => {
+  const machines = [home, other], names = ['家里的会话', '副机的会话'];
+  const cert = join(home.root, 'cert.pem'), key = join(home.root, 'key.pem');
+  execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert], {stdio:'ignore'});
+  const tls = {cert:await readFile(cert), key:await readFile(key)};
+  const originalData = process.env.REPLICA_DATA, servers = [], origins = [];
+  let browser;
+  try {
+    process.env.REPLICA_DATA = home.root;
+    for (const [i, host] of machines.entries()) {
+      const chat = await host.client.newSession(host.a);
+      await host.client.rename(chat.id,names[i]);
+      const server = https.createServer(tls);
+      server.listen(0,'127.0.0.1'); await once(server,'listening');
+      const origin = 'https://127.0.0.1:' + server.address().port;
+      servers.push(server); origins.push(origin);
+      server.on('request', createLanHandler({ origin, fixed:host.base, candidates:()=>[],
+        expectedKey:()=>host.store.publicKey, allowedOrigins:()=>origins, log(){} }));
+    }
+    const routes = origins.map((url,i)=>({id:'fixture-'+i,kind:'route',name:names[i],url}));
+    for (const host of machines) await writeFile(join(host.root,'mobile-services.json'),JSON.stringify(routes));
+    browser = await pw[engine].launch({headless:true, ...(engine==='chromium' && process.env.REPLICA_BROWSER_PATH ? {executablePath:process.env.REPLICA_BROWSER_PATH,args:['--ignore-certificate-errors']} : {})});
+    const ctx = await browser.newContext({...pw.devices['iPhone 13'],defaultBrowserType:undefined,ignoreHTTPSErrors:true});
+    let page = await ctx.newPage();
+    const shell = origins[0]+'/m/';
+    await page.goto(shell);
+    await page.locator('#code').fill(home.store.invite()); await page.locator('#connect').tap();
+    await page.getByRole('button',{name:names[0],exact:true}).waitFor();
+    // Seed a one-computer installation whose only remaining identity is "current".
+    await page.evaluate(async ({next,origin})=>{
+      const {openMobileDb} = await import('/m/outbox.js');
+      const db = await openMobileDb(), tx = db.transaction('device','readwrite'), store = tx.objectStore('device');
+      const req = store.get('current');
+      req.onsuccess=()=>{
+        store.put({...req.result,label:'电脑 · '+next.slice(0,6)},'current');
+        store.delete('hosts');
+      };
+      await new Promise((ok,bad)=>{tx.oncomplete=ok;tx.onabort=tx.onerror=bad;});
+      db.close();
+      localStorage.setItem('replica-routes:'+next, JSON.stringify({items:[{name:'副机',origin}]}));
+    }, {next:other.store.hostId,origin:origins[1]});
+    await page.close(); page=await ctx.newPage();
+    await page.goto(shell+'#pair='+other.store.invite());
+    await page.getByRole('button',{name:names[1],exact:true}).waitFor();
+    const activeAfterRefresh = await page.evaluate(async oldHost => {
+      const {openMobileDb} = await import('/m/outbox.js');
+      const {listComputers,saveComputer} = await import('/m/paired-computers.js');
+      const db = await openMobileDb();
+      const old = (await listComputers(db)).find(device => device.host === oldHost);
+      await saveComputer(db, old);
+      const active = await new Promise((resolve,reject) => {
+        const read = db.transaction('device').objectStore('device').get('current');
+        read.onsuccess = () => resolve(read.result.host);
+        read.onerror = () => reject(read.error);
+      });
+      db.close();
+      return active;
+    }, home.store.hostId);
+    assert.equal(activeAfterRefresh,other.store.hostId);
+    await page.locator('#context-host').tap();
+    await page.getByText('选择连接的电脑',{exact:true}).waitFor();
+    const rows=page.locator('#sheet-list button[aria-pressed]');
+    assert.equal(await rows.count(),2);
+    assert.notEqual(await rows.nth(0).locator('.label').textContent(),await rows.nth(1).locator('.label').textContent());
+    await page.locator('#sheet-close').tap();
+    await page.reload(); await page.getByRole('button',{name:names[1],exact:true}).waitFor();
+    await page.locator('#menu').tap();
+    const alternate=page.locator('#other-computers button');
+    await alternate.tap();
+    await page.locator('#chats .chat-main').filter({hasText:names[0]}).waitFor();
+    await alternate.tap();
+    await page.locator('#chats .chat-main').filter({hasText:names[1]}).waitFor();
+    assert.equal(page.url(),shell);
+    assert.equal(home.store.devices().length,2); assert.equal(other.store.devices().length,2);
+    console.log('PASS '+engine+' kept legacy pairing through a cold QR link, identified same-name hosts and switched both ways from the sidebar after reload');
+  } finally {
+    await browser?.close();
+    await Promise.all(servers.map(server=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})));
+    if (originalData === undefined) delete process.env.REPLICA_DATA; else process.env.REPLICA_DATA=originalData;
+  }
+}));

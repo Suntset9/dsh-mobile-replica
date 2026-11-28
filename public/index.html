@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.23.3">
-  <script src="/m/heal.js?v=0.23.3"></script>
-  <script type="module" src="/m/app.js?v=0.23.3"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.23.4">
+  <script src="/m/heal.js?v=0.23.4"></script>
+  <script type="module" src="/m/app.js?v=0.23.4"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -47,6 +47,7 @@
         <button class="ghost wide" id="connect">使用配对码连接</button>
         <button type="button" class="ghost" id="cancel-pair" hidden>返回原电脑</button>
       </form>
+      <button id="saved-computers" class="ghost wide" type="button" hidden>选择已配对的电脑</button>
       <dialog id="camera-pair" aria-labelledby="pair-camera-title">
         <header><h2 id="pair-camera-title">扫码配对</h2><button type="button" class="icon-button" id="pair-scan-close" aria-label="关闭扫码"><svg class="line-icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
         <video autoplay playsinline muted hidden></video>
@@ -154,6 +155,7 @@
       </div>
     </div>
     <label class="search-field" id="drawer-search" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    <nav id="other-computers" aria-label="其他已配对的电脑" hidden></nav>
     <div class="device-row">
       <button id="device-toggle" type="button" aria-controls="device-groups" aria-expanded="true"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的电脑</span><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
       <button id="drawer-route" type="button" title="查看当前连接线路"><span id="route-name">正在连接</span><small id="route-time" hidden></small><i aria-hidden="true"></i></button>

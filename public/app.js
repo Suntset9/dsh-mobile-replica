@@ -19,6 +19,7 @@ import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 import { directoryOrigin, directoryPath, validAdmission, validReader } from './computer-routes.js';
 import { bindPairCamera } from './pair-camera.js';
+import { hostOf, listComputers, saveComputer, removeComputer } from './paired-computers.js';
 
 const $ = id => document.getElementById(id);
 const client = new MobileClient();
@@ -93,30 +94,25 @@ function identity(action, value, key = 'current') {
     tx.onabort = tx.onerror = () => reject(tx.error || new Error('此浏览器无法保存配对身份'));
   });
 }
-// ——— 多台 Mac：同一个手机可以连多台跑 DSH 的电脑，靠 hostId 区分
-function hostOf(device) { return device?.hid || device?.host || ''; }
-async function hosts() { return (await identity('get', null, 'hosts')) || []; }
-function editHosts(id,entry) {
-  return new Promise((resolve,reject)=>{
-    const tx=db.transaction('device','readwrite'),store=tx.objectStore('device');
-    const read=store.get('hosts');
-    read.onsuccess=()=>{
-      const rest=(read.result || []).filter(item=>hostOf(item)!==id);
-      store.put(entry?[entry,...rest]:rest,'hosts');
-    };
-    tx.oncomplete=resolve; tx.onabort=tx.onerror=()=>reject(tx.error);
-  });
-}
-function rememberHost(device) {
-  const id=hostOf(device);
-  return editHosts(id,{...device,hid:id,at:Date.now()});
-}
-function forgetHost(hostId) {
-  return editHosts(hostId,null);
+const hosts = () => listComputers(db);
+function computerName(entry, list) {
+  const short = hostOf(entry).slice(0, 6);
+  if (!entry?.label) return '电脑 · ' + short;
+  const duplicate = list.some(other => hostOf(other) !== hostOf(entry) && other.label === entry.label);
+  return duplicate ? entry.label + ' · ' + short : entry.label;
 }
 async function switchHost(entry, verified) {
   const connection=verified || new MobileClient(client.origin);
-  if (!verified) await connection.resume(entry);
+  let sessions;
+  if (!verified) {
+    await connection.resume(entry);
+    try { sessions = await connection.call('sessions'); }
+    catch (error) {
+      if (error.status === 401) throw new Error('这台电脑的配对已失效，请在它的手机网关生成新二维码。');
+      throw error;
+    }
+  }
+  await saveComputer(db, entry, { select: true });
   if ($('workspace-add').open) $('workspace-add').close();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; chats = [];
   client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
@@ -124,15 +120,16 @@ async function switchHost(entry, verified) {
   client.loadRoutes(entry.host);
   client.generation++; client.probe=null;
   for (const key of ['info','device','activeOrigin','base','entries','preferred','handshakeMs','clockOffset','needsProbe']) client[key]=connection[key];
-  await identity('put', entry);
-  await start();
+  await start(sessions);
+  if ($('drawer').open) { resetSearch(); paintLists(); await showOtherComputers(); }
   notice('已切到 ' + (entry.label || String(hostOf(entry)).slice(0, 8) + '…'));
 }
 async function hostSheet() {
   const list = await onSheet(hosts());
   const rows = list.map(entry => ({
-    label: (hostOf(entry) === hostOf(client.device) ? '● ' : '○ ') + (entry.label || String(hostOf(entry)).slice(0, 10) + '…'),
-    hint: entry.discovery && !entry.directoryEnrolled ? '等待登记自动重连线路' : relTime(entry.at),
+    label: (hostOf(entry) === hostOf(client.device) ? '● ' : '○ ') + computerName(entry, list),
+    hint: hostOf(entry) === hostOf(client.device) ? '当前电脑' : '切换到这台电脑',
+    selected: hostOf(entry) === hostOf(client.device),
     run: () => switchHost(entry),
   }));
   rows.push({ group: '这台手机', icon: '＋', label: '再连一台电脑', hint: '扫码配对或输入配对码', run: async () => {
@@ -153,8 +150,7 @@ async function syncComputer() {
     device.directoryEnrolled=true;
   }
   if (device!==client.device || !validReader(device.discovery)) return;
-  await identity('put',device);
-  await rememberHost(device);
+  await saveComputer(db,device);
   if (device!==client.device) return;
   paintDevice();
   if (device.directoryEnrolled) return;
@@ -168,8 +164,7 @@ async function syncComputer() {
   if (published.enrolled !== true && !validAdmission(published.admission)) return;
   if (device!==client.device) return;
   device.directoryEnrolled=true;
-  await identity('put',device);
-  await rememberHost(device);
+  await saveComputer(db,device);
 }
 async function findAdmission(excludeHost) {
   const saved = await identity('get', null, 'directory-admission');
@@ -194,7 +189,7 @@ async function forget() {
   const previous = client.device || (db && await identity('get'));
   if (previous && db) {
     clearHistory(db, ownerOf(previous));
-    await forgetHost(hostOf(previous));
+    await removeComputer(db, previous);
   }
   photoBatch = null;
   pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0; renderPending();
@@ -202,7 +197,8 @@ async function forget() {
   sessionStorage.removeItem('replica-pending'); sessionStorage.removeItem('replica-session');
   $('messages').replaceChildren(); $('draft').textContent = ''; $('draft').hidden = true; $('text').value = '';
   if ($('drawer').open) $('drawer').close();
-  view(false); await identity('delete');
+  view(false);
+  $('saved-computers').hidden = !(await hosts()).length;
 }
 // 网关版本比手机壳旧时，新路由一律 404「接口不存在」。这句人话比原始报错有用得多。
 function explain(error) {
@@ -778,8 +774,8 @@ window.addEventListener('pageshow', resumeNotification);
 window.addEventListener('focus', resumeNotification);
 window.addEventListener('hashchange', resumeNotification);
 document.addEventListener('visibilitychange', resumeNotification);
-async function refresh() {
-  const owner=ownerOf(client.device),result=await client.call('sessions');
+async function refresh(sessions) {
+  const owner=ownerOf(client.device),result=sessions || await client.call('sessions');
   if(owner!==ownerOf(client.device))return;
   const merged = await listedChats(result.chats, owner);
   if (owner !== ownerOf(client.device)) return;
@@ -807,12 +803,12 @@ async function hasRoute(action, method = 'POST') {
     return !String(data.error || '').includes('接口不存在');
   } catch { return true; }
 }
-async function start() {
+async function start(sessions) {
   void syncComputer().catch(() => {});
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。
   if (!await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
-  view(true); controls(); await refresh();
+  view(true); controls(); await refresh(sessions);
   await loadWorkspaces().catch(() => {});
   void foldedProjects.sync();
   if (notification.pending()) { notice('正在查找通知对应的会话'); }
@@ -851,13 +847,13 @@ $('pair-form').onsubmit = async event => {
     device.label ||= '电脑 · ' + device.host.slice(0,6);
     device.hid = device.host;
     if (validAdmission(connection.admission)) await identity('put',connection.admission,'directory-admission');
-    await rememberHost(device);
     $('code').value = ''; $('cancel-pair').hidden=true;
     await switchHost(device,connection);
   } catch (error) { notice(error.message); }
   finally { $('connect').disabled = false; }
 };
 $('cancel-pair').onclick=()=>{ $('code').value=''; $('cancel-pair').hidden=true; view(true); resumeConnection(); };
+$('saved-computers').onclick=()=>hostSheet().catch(failed);
 let creatingChat = false;
 async function newChat(project) {
   if (creatingChat) return;
@@ -946,6 +942,7 @@ $('menu').onclick = async () => {
   try {
     if ($('drawer').open) return;
     resetSearch(); paintLists(); $('drawer').showModal(); void foldedProjects.sync();
+    await showOtherComputers();
     if(client.info && navigator.onLine) await refreshList();
   } catch (error) { await failed(error); }
 };
@@ -980,6 +977,30 @@ function drawerButton(icon, label, action, className) {
   button.setAttribute('aria-label', label); button.title = label;
   button.append(lineIcon(icon)); button.onclick = action;
   return button;
+}
+async function showOtherComputers() {
+  const active = client.device;
+  const list = await hosts();
+  if (client.device !== active || !$('drawer').open) return;
+  const box = $('other-computers');
+  box.replaceChildren();
+  for (const device of list) {
+    if (hostOf(device) === hostOf(active)) continue;
+    const row = document.createElement('button'), name = document.createElement('span');
+    row.type = 'button';
+    name.textContent = computerName(device, list);
+    row.setAttribute('aria-label', '切换到 ' + name.textContent);
+    const action = document.createElement('small');
+    action.textContent = '切换';
+    row.append(lineIcon('display'), name, action);
+    row.onclick = async () => {
+      box.inert = true;
+      try { await switchHost(device); } catch (error) { notice(explain(error)); }
+      finally { box.inert = false; }
+    };
+    box.append(row);
+  }
+  box.hidden = !box.childElementCount;
 }
 function paintDevice() {
   const device = client.device;
@@ -1516,6 +1537,7 @@ setInterval(()=>{if (!document.hidden && navigator.onLine && client.device?.disc
 async function boot() {
   if (!isSecureContext || !crypto.subtle) throw new Error('请通过受信任的 HTTPS 地址或电脑本机 localhost 打开。');
   db = await openMobileDb();
+  $('saved-computers').hidden = !(await hosts()).length;
   // 扫 Mac 设置页的二维码进来：形如 /m/#pair=<配对码>，填好直接配，不用手输。
   const ticket = new URLSearchParams(location.hash.slice(1)).get('pair');
   if (ticket) {

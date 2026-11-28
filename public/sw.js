@@ -1,4 +1,4 @@
-const cacheName = 'replica-shell-0.23.3';
+const cacheName = 'replica-shell-0.23.4';
 const validSession = id => typeof id === 'string' && /^session-[\w-]{1,100}$/.test(id);
 const shownCache = 'replica-notification-shown';
 const shownPrefix = '/m/notification-shown/';
@@ -9,7 +9,7 @@ async function saveClick(id) {
 }
 const files = ['/m/', '/m/app.js', '/m/notification-path.js', '/m/text-input.js', '/m/child-view.js', '/m/client.js', '/m/markdown.js',
   '/m/markdown-controls.js', '/m/model-picker.js', '/m/session-modes.js', '/m/effort-slider.js', '/m/message-tools.js', '/m/mobile-ui.js', '/m/workspace-picker.js', '/m/operations.js', '/m/review-tools.js', '/m/references.js', '/m/more-tools.js', '/m/archive.js', '/m/outbox.js', '/m/phone-delivery.js', '/m/notification-open.js', '/m/history.js', '/m/offline-history.js', '/m/share-import.js', '/m/sidebar-folds.js', '/m/interactions.js', '/m/heal.js', '/m/bridge.js', '/m/protocol.js', '/m/computer-routes.js', '/m/socket-stream.js', '/m/pair-camera.js', '/m/qr-reader.js', '/m/style.css', '/m/app.webmanifest', '/m/icon-192.png', '/m/icon-512.png',
-  '/m/whale.svg', '/m/apple-touch-icon.png', '/m/whale-badge.png'];
+  '/m/whale.svg', '/m/apple-touch-icon.png', '/m/whale-badge.png', '/m/paired-computers.js'];
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
   await cache.addAll(files.map(file => new Request(file,{cache:'reload',signal:AbortSignal.timeout(15000)})));

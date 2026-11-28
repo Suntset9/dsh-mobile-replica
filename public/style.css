@@ -282,6 +282,12 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
 #ws-add { color: var(--muted); }
 .drawer-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 3px 8px; }
 .drawer-scroll .hint { margin: 10px 12px; }
+#other-computers { flex: none; max-height: 26%; overflow: auto; border-bottom: 1px solid var(--line); }
+#other-computers button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 9px; color: inherit; background: transparent; text-align: left; }
+#other-computers .line-icon { width: 18px; flex: none; }
+#other-computers button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#other-computers small { color: var(--muted); }
+#other-computers button:is(:active,:focus-visible) { background: var(--pill); }
 .workspace-group, .section-head { margin-top: 5px; }
 .group-toggle { color: var(--ink); font-size: 14px; font-weight: 550; }
 .group-toggle .line-icon, .group-menu, .group-new, .section-head { color: var(--muted); }
