@@ -46,6 +46,7 @@ export function operations({
   openExtension,
   startWorktreeChat,
   openModes,
+  canPickAgent,
   compose,
   notice,
   failed,
@@ -538,7 +539,7 @@ export function operations({
                 const result = await call('preset/read', { id: v.id });
                 show(v.id, result.document || result.content || result);
               }),
-              ...(v.broken ? [] : [row('应用到当前空白会话', () => openModes('agent',v.id))]),
+              ...(!v.broken && canPickAgent() ? [row('应用到当前空白会话', () => openModes('agent',v.id))] : []),
               row('设为新会话默认', async () => {
                 if (confirm('将新会话默认预设改为 ' + v.id + '？')) {
                   await call('preset/default', { id: v.id });

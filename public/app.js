@@ -1,10 +1,10 @@
-import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.16.0';
-import { composerModes } from './session-modes.js';
+import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.21.5';
+import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.16.0-ui.1';
 import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
-import { operations } from './operations.js';
+import { operations } from './operations.js?v=0.21.5';
 import { openMobileDb, outbox, ownerOf } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.15.2';
@@ -51,6 +51,7 @@ let lastModelCatalog;
 const modelPopup = modelPicker({current: () => current, cached: cachedPickerCatalog, read: readPickerCatalog, apply: chooseModel, providerOptions:p=>ops.providerOptions(p).catch(failed),
   hasProviderOptions:async provider=>(await client.call('preferences/list',{provider})).items.length>0});
 const modePicker = composerModes({client,chat:()=>current,createDraft:()=>createChat(), failed,
+  hasTurn:()=>busy || historyWindow.rows.some(row=>row.role==='user' || row.role==='assistant'),
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
 const timeline = messageScroll($('thread'), $('latest'));
 const { show: openSheet, whileCurrent: onSheet } = actionSheet($('sheet'), $('sheet-title'), $('sheet-list'), $('sheet-back'), $('sheet-close'), failed);
@@ -494,6 +495,7 @@ function paint(frame) {
     case 'error': notice(frame.text); break;
   }
   draft.hidden = !draftText;
+  if (!$('agent-chip').hidden) modePicker.syncAgent();
   $('empty').hidden = Boolean($('messages').childElementCount || draftText || busy);
   status(!navigator.onLine ? '离线 · 等待重新连接' : busy ? 'DSH 正在回复' : '已连接', navigator.onLine);
   controls(); timeline.update();
@@ -1205,7 +1207,7 @@ window.addEventListener('message', async event => {
 const refPicker=referencePicker($('text'),$('references'),query=>client.call('references/search',{
   session:current?.newChat?undefined:current?.id,workspace:current?.cwd || state.workspace || undefined,query
 }),()=>[ownerOf(client.device),current?.id,state.workspace].join('|'));
-const ops = operations({ client, openModes:(kind,id)=>modePicker.open(kind,id), startWorktreeChat:async path=>{
+const ops = operations({ client, openModes:modePicker.open, canPickAgent:modePicker.canPickAgent, startWorktreeChat:async path=>{
   await client.call('workspace/register',{path});await loadWorkspaces();
   const project=state.workspaces.find(w=>w.path===path);if(!project)throw new Error('工作树登记未完成');
   if($('sheet').open)$('sheet').close();await newChat(project);
@@ -1249,7 +1251,7 @@ $('composer').onsubmit = async event => {
     await delivery.put({ owner, session: chat.id, cwd: chat.cwd, newChat: chat.newChat, created: lastEnqueue,
       messageId, mode, command, text, images, modelSelection: selection, ...(chat.newChat && chat.initialModes ? {initialModes:{...chat.initialModes}} : {}) });
     if (owner !== ownerOf(client.device)) return;
-    if(chat.newChat){chat.queued=true;void identity('delete',null,draftKey(chat)).catch(()=>{});}
+    if(chat.newChat){chat.queued=true;modePicker.syncAgent();void identity('delete',null,draftKey(chat)).catch(()=>{});}
     if (!current) select(chat);
     if (current.id === chat.id) {
       if ($('text').value === input) $('text').value = '';

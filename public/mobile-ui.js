@@ -138,6 +138,26 @@ export function actionSheet(dialog, title, list, back, close, failed) {
 
 // Reserve the outermost edge for iOS and let tables, code and controls handle their own touches.
 export function drawerSwipe(thread, drawer, open) {
+  // Native dialogs deliver backdrop events to the dialog itself, including on iOS.
+  function onBackdrop(event) {
+    if (event.target !== drawer) return false;
+    const rect = drawer.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX >= rect.right ||
+      event.clientY < rect.top || event.clientY >= rect.bottom;
+  }
+  let press;
+  drawer.addEventListener('pointerdown', event => {
+    press = event.isPrimary && event.button === 0 && onBackdrop(event)
+      ? { x: event.clientX, y: event.clientY } : null;
+  });
+  drawer.addEventListener('pointercancel', () => { press = null; });
+  drawer.addEventListener('close', () => { press = null; });
+  drawer.addEventListener('click', event => {
+    const start = press;
+    press = null;
+    if (start && onBackdrop(event) && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 10)
+      drawer.close();
+  });
   function bind(surface, direction, act) {
     let start;
     surface.addEventListener('touchstart', event => {

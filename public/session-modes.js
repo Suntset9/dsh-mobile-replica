@@ -20,7 +20,7 @@ export function modeLabel(kind, id, options = []) {
   );
 }
 
-export function composerModes({ client, chat, createDraft, remember, failed }) {
+export function composerModes({ client, chat, hasTurn, createDraft, remember, failed }) {
   const el = (id) => document.getElementById(id),
     agent = el('agent-chip'),
     access = el('access-chip'),
@@ -42,6 +42,14 @@ export function composerModes({ client, chat, createDraft, remember, failed }) {
     proposal = null,
     anchor;
   const draft = () => !chat() || !!chat().newChat;
+  function canPickAgent() {
+    if (draft()) return !chat()?.queued;
+    return dataKey === stateKey() && catalog?.agentLocked === false && !hasTurn();
+  }
+  function syncAgent() {
+    agent.hidden = !canPickAgent();
+    if (agent.hidden && kind === 'agent' && dialog.open) close();
+  }
   const selected = () => {
     const cv = chat()?.initialModes;
     if (kind === 'default') return data.permissionDefault;
@@ -57,6 +65,7 @@ export function composerModes({ client, chat, createDraft, remember, failed }) {
     if (dialog.open) dialog.close();
   }
   function paint() {
+    syncAgent();
     const cached = catalogOwner === owner() ? catalog : null,
       active = dataKey === stateKey() ? data : null;
     const a = draft() ? chat()?.initialModes?.agentPreset || cached?.agentDefault : active?.agentCurrent;
@@ -120,18 +129,18 @@ export function composerModes({ client, chat, createDraft, remember, failed }) {
     const width = viewport?.width || innerWidth,
       height = viewport?.height || innerHeight,
       rect = anchor.getBoundingClientRect();
-    const below = top + height - rect.bottom,
-      above = rect.top - top;
+    const edge = 8, gap = 6, first = top + edge, last = top + height - edge;
+    const aboveEnd = Math.min(rect.top - gap, last), belowStart = Math.max(rect.bottom + gap, first);
+    const above = aboveEnd - first, below = last - belowStart;
     const up = above >= 185 || above >= below;
-    dialog.style.width = Math.min(328, width - 20) + 'px';
-    dialog.style.maxHeight = Math.max(95, Math.min(440, (up ? above : below) - 14)) + 'px';
+    // With a magnified viewport or keyboard, use the available screen if neither side fits the menu.
+    const compact = Math.max(above, below) < 185;
+    const room = compact ? last - first : up ? above : below;
+    dialog.style.width = Math.max(0, Math.min(328, width - 2 * edge)) + 'px';
+    dialog.style.maxHeight = Math.max(0, Math.min(440, room)) + 'px';
     const box = dialog.getBoundingClientRect();
-    dialog.style.left = Math.min(Math.max(left + 10, rect.left), left + width - box.width - 10) + 'px';
-    dialog.style.top =
-      Math.max(
-        top + 7,
-        Math.min(top + height - box.height - 7, up ? rect.top - box.height - 7 : rect.bottom + 7)
-      ) + 'px';
+    dialog.style.left = Math.max(left + edge, Math.min(rect.left, left + width - box.width - edge)) + 'px';
+    dialog.style.top = (compact ? last - box.height : up ? aboveEnd - box.height : belowStart) + 'px';
   }
   function status(message) {
     note.textContent = message || '';
@@ -228,6 +237,7 @@ export function composerModes({ client, chat, createDraft, remember, failed }) {
   }
   async function open(view, pickedId) {
     if (!chat() && view !== 'default') await createDraft();
+    if (view === 'agent' && !canPickAgent()) return;
     close();
     const seq = revision,
       key = stateKey();
@@ -366,6 +376,7 @@ export function composerModes({ client, chat, createDraft, remember, failed }) {
     }
   });
   window.visualViewport?.addEventListener('resize', position);
+  window.visualViewport?.addEventListener('scroll', position);
   window.addEventListener('resize', position);
-  return { open, close, refresh, reset };
+  return { open, close, refresh, reset, canPickAgent, syncAgent };
 }

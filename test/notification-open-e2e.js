@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {once} from 'node:events';
 import {withPhoneHost, until} from './phone-host-fixture.js';
+import release from '../package.json' with { type: 'json' };
 
 const pw = await import(process.env.REPLICA_PLAYWRIGHT_PATH || 'playwright');
 const engine = process.env.REPLICA_BROWSER_ENGINE || 'chromium';
@@ -68,8 +69,8 @@ await withPhoneHost(async ({client,store,base:upstream,a}) => {
     await page.locator('.list-tools summary').click();
     await page.locator('#selfcheck').click();
     await page.locator('#sheet[open]').waitFor();
-    assert.match(await page.locator('#sheet-title').textContent(), /手机页面 0\.21\.4/);
-    assert.match(await page.locator('#sheet-list').innerText(),/后台通知版本\s*0\.21\.4/);
+    assert.equal(await page.locator('#sheet-title').textContent(), '功能自检 · 网关 ' + release.version + ' · 手机页面 ' + release.version);
+    assert.equal(await page.getByRole('button', { name: /后台通知版本/ }).locator('em').textContent(), release.version);
     await page.goto(base+'/m/');
     await selected('之前打开的会话');
     // If iOS restores its start URL with neither link nor click, an explicit recovery action

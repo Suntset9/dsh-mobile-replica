@@ -61,7 +61,33 @@ await withPhoneHost(async ({ base, client, store, a, b }) => {
     }
     await swipe('thread', 24, 40); assert.equal(await el('drawer').isVisible(), false);
     await swipe('thread', 24, 150); await el('drawer').waitFor();
-    await swipe('drawer', 360, 220); await el('drawer').waitFor({ state: 'hidden' });
+    const drawerRight = await el('drawer').evaluate(node => node.getBoundingClientRect().right);
+    await swipe('drawer', drawerRight - 24, drawerRight - 145); await el('drawer').waitFor({ state: 'hidden' });
+    for (const width of [320, 390, 920]) {
+      await page.setViewportSize({ width, height: 844 });
+      await el('menu').click(); await el('drawer').waitFor();
+      const panel = await el('drawer').boundingBox();
+      const right = panel.x + panel.width;
+      assert.ok(width - right >= 44, '手机与宽屏均留有可点遮罩');
+      const blankY = Math.round(panel.height * 0.72);
+      await page.touchscreen.tap(right - 12, blankY);
+      assert.ok(await el('drawer').isVisible(), '侧栏内部空白不关闭');
+      await page.mouse.move(right - 12, blankY); await page.mouse.down();
+      await page.mouse.move(right + 12, blankY + 2); await page.mouse.up();
+      assert.ok(await el('drawer').isVisible(), '侧栏内拖到外侧不关闭');
+      if (width > 500) await page.mouse.click(right + 22, blankY);
+      else await page.touchscreen.tap(right + 22, blankY);
+      await el('drawer').waitFor({ state: 'hidden' });
+      assert.equal(await el('title').textContent(), '阅读与回看');
+      if (width > 500) {
+        const model = await el('model-chip').boundingBox();
+        await el('menu').click();
+        await page.mouse.click(model.x + model.width / 2, model.y + model.height / 2);
+        await el('drawer').waitFor({ state: 'hidden' });
+        assert.equal(await el('model-panel').isVisible(), false, '点遮罩只收起侧栏');
+      }
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     await el('menu').click();
     assert.equal(await el('focus-toggle').isVisible(), false);
     await el('theme').click(); await el('theme').click();
@@ -206,7 +232,8 @@ await withPhoneHost(async ({ base, client, store, a, b }) => {
     await client.send(session, '保持运行', crypto.randomUUID()); await el('stop').waitFor();
     await el('text').fill('多行草稿\n'.repeat(18));
     assert.ok(await el('text').evaluate(n => n.scrollHeight > n.clientHeight), 'large draft scrolls');
-    assert.ok(await withinScreen('#text, #plus, #model-chip, #stop, #steer, #send'), 'all running actions above keyboard-sized viewport');
+    assert.ok(await withinScreen('#text, #plus, #access-chip, #model-chip, #stop, #steer, #send'), 'all running actions above keyboard-sized viewport');
+    assert.ok((await el('model-chip').boundingBox()).width >= 44, '窄屏运行时模型按钮仍可点选');
     assert.equal(await el('send').getAttribute('aria-label'), '排队发送');
     resumeModel(); await el('stop').waitFor({ state: 'hidden' }); await el('text').fill('');
 
