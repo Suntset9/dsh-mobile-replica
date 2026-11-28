@@ -132,7 +132,7 @@ export default {
         cloudConnections()
           .filter((x) => x.startsWith('https://'))
           .join(' ') +
-        "; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+        "; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
     );
     return new Response(asset.body, { status: asset.status, headers });
   },

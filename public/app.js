@@ -22,7 +22,7 @@ import { bindPairCamera } from './pair-camera.js';
 
 const $ = id => document.getElementById(id);
 const client = new MobileClient();
-bindPairCamera($('camera-pair'),$('scan-pair'),$('code'),notice);
+bindPairCamera($('camera-pair'),$('scan-pair'),$('code'));
 let db, current, chats = [], stream, noticeTimer, busy = false, sending = false, authGeneration = 0;
 let historyWindow = new HistoryWindow();
 let loadingPage = null, nativeStats=null, statsRead=0;
@@ -135,9 +135,9 @@ async function hostSheet() {
     hint: entry.discovery && !entry.directoryEnrolled ? '等待登记自动重连线路' : relTime(entry.at),
     run: () => switchHost(entry),
   }));
-  rows.push({ group: '这台手机', icon: '＋', label: '再连一台电脑', hint: '使用 Mac 或 Windows 手机网关中的配对码', run: async () => {
+  rows.push({ group: '这台手机', icon: '＋', label: '再连一台电脑', hint: '扫码配对或输入配对码', run: async () => {
     void syncComputer().catch(()=>{});
-    stream?.abort(); view(false); $('cancel-pair').hidden=false; $('code').value = ''; $('code').focus();
+    stream?.abort(); view(false); $('cancel-pair').hidden=false; $('code').value = ''; $('scan-pair').focus({preventScroll:true});
   } });
   if (!list.length) rows.unshift({ label: '还没有已保存的电脑' });
   rows.push({label:'远程电脑与自有线路',run:()=>ops.services()});

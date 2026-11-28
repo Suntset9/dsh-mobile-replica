@@ -58,7 +58,7 @@ async function makePair() {
     if (data.svg) {
       const holder = document.createElement('div'); holder.innerHTML = data.svg;
       $('qr').append(holder);
-      const tip = document.createElement('span'); tip.textContent = '用手机相机扫这张码';
+      const tip = document.createElement('span'); tip.textContent = '在手机主屏幕图标里点「扫码配对」';
       $('qr').append(tip);
     } else {
       $('qr').textContent = '把下面这串码粘贴到手机里';

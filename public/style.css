@@ -611,4 +611,11 @@ html[data-theme="dark"] #effort-card { --muted: #b9b9be; }
 #child-view[open] { display:flex; flex-direction:column; height:min(76dvh,680px); }
 #child-view h2 { flex:1; margin:0; } #child-log { min-height:0; overflow:auto; overscroll-behavior:contain; }
 #child-view article { margin:12px 0; overflow-wrap:anywhere; white-space:pre-wrap; } #child-view article b { display:block; color:var(--muted); font-size:13px; }
-#camera-pair video { display:block; width:min(76vw,360px); max-height:65dvh; object-fit:contain; background:#111; border-radius:12px; margin-bottom:12px; }
+#scan-pair { margin-bottom:18px; min-height:46px; }
+#camera-pair { width:min(92vw,420px); padding:18px; max-height:88dvh; overflow:auto; }
+#camera-pair header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+#camera-pair h2 { margin:0; font-size:20px; }
+#camera-pair video { display:block; width:100%; max-height:48dvh; object-fit:contain; background:#151515; border-radius:12px; }
+.pair-scan-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.pair-scan-actions label { display:flex; flex:1; min-height:44px; align-items:center; justify-content:center; margin:0; cursor:pointer; }
+.pair-scan-actions label:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
