@@ -1,8 +1,19 @@
 # DSH Mobile · 本地网关与 iOS PWA
 
-在 iPhone 主屏幕上打开自己的 DSH 对话。PWA 与 Mac 网关使用独立的配对身份。网关通过本机真实 DSH 的会话接口创建对话、发送消息和订阅回复。挂入桌面端时可以接着聊已有的桌面会话，独立宿主则使用自己的会话库。当前实测范围见 [实施进度](docs/MILESTONES.md)。
+在 iPhone 主屏幕上打开自己的 DSH 对话。每台电脑拥有独立的配对身份。网关通过本机真实 DSH 的会话接口创建对话、发送消息和订阅回复。挂入桌面端时可以接着聊已有的桌面会话，独立宿主则使用自己的会话库。当前实测范围见 [实施进度](docs/MILESTONES.md)。
 
-## 在另一台 Mac 安装桌面插件
+## 将另一台 Windows 或 Mac 加到原图标
+
+1. 在新电脑打开一次 DeepSeek Harness，再退出。登录有权访问私有仓库的 GitHub 账号，在发行页下载附件 `dsh-mobile-replica-0.23.1.zip`，解压到长期保留的目录。[下载 v0.23.1](https://github.com/Suntset9/dsh-mobile-replica/releases/tag/v0.23.1)
+2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器会查找 Node 和桌面端自带的运行时，找不到时需安装 Node.js 24。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
+3. iPhone 从原主屏幕图标打开，升级后先连一次家里的 Mac。在输入框上方点电脑，选「再连一台电脑」，用页面里的「扫描电脑上的二维码」或粘贴配对码。配对码五分钟内有效。下次点电脑名即可切换，同一个图标可以保存多台电脑。
+4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
+
+手机网页和加密地址目录在自己的 Cloudflare Worker 上。家里 Mac 沿用已有命名隧道，新电脑由插件自动下载并校验 Cloudflare 官方的 cloudflared，启动独立的 Quick Tunnel。聊天加密数据经所选电脑的线路传送，Quick Tunnel 用 WebSocket 传流。Cloudflare 将 Quick Tunnel 定位为测试服务，不承诺可用性。[Cloudflare Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
+
+更新时退出桌面端，把选定版本解压到原插件目录，再运行安装器。发行版在当前用户目录下的 `.dsh-mobile-replica` 保存身份。使用 Git 的旧安装继续使用原数据目录。每台电脑各自维护这份数据，升级沿用配对。
+
+## 在 Mac 从源码安装桌面插件
 
 私有仓库的每台 Mac 分别登录有访问权的 GitHub 账号。先安装 Git、GitHub CLI、Node 24 和 pnpm，打开一次 DeepSeek Harness 生成桌面配置，然后退出桌面端。在用于长期存放插件的目录执行以下命令。
 
@@ -10,7 +21,7 @@
 gh auth login
 gh repo clone Suntset9/dsh-mobile-replica
 cd dsh-mobile-replica
-git switch --detach v0.22.2
+git switch --detach v0.23.1
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```
@@ -121,7 +132,7 @@ Markdown 代码块的标题栏显示语言、自动换行和复制按钮。复�
 5. 打开一条有工具执行和生成文件的会话，点步骤看参数和结果，在「交付物」预览或下载文件。回到「工作区与会话工具」查看变更、统计和运行状态。
 6. 需要从手机修改工作区、Git、任务或渠道时，在 Mac 的「手机网关 → 设备」给自己的 iPhone 选「完整管理」。用临时工作区验证改名和排序，在手机打开未读会话后查看 Mac 侧边栏。在临时 Git 仓库暂存一个文件，再创建一条未来的测试任务，依次暂停、恢复、删除。
 
-同一局域网可以完成上述验收。蜂窝连接要等自有域名和美国 VPS 部署。真实 GitHub PR 使用 Mac 上已登录、对目标仓库有权的 `gh`。插件安装使用宿主已配置的市场或手机登记的自有索引，手机安装时须选择具体版本。完整管理设备可以在「插件市场与版本 → 添加自有市场」登记自己的 HTTPS 索引，查看安装进度，在宿主应用变更前请求取消。支持原生替换接口的宿主可直接更新。旧版热加载宿主会提示保留当前版本。
+同一局域网可以完成上述验收。蜂窝连接使用已部署的自有 Cloudflare 入口。真实 GitHub PR 使用 Mac 上已登录、对目标仓库有权的 `gh`。插件安装使用宿主已配置的市场或手机登记的自有索引，手机安装时须选择具体版本。完整管理设备可以在「插件市场与版本 → 添加自有市场」登记自己的 HTTPS 索引，查看安装进度，在宿主应用变更前请求取消。支持原生替换接口的宿主可直接更新。旧版热加载宿主会提示保留当前版本。
 
 协议和当前实现范围见 [本地协议](docs/REPLICA_SPEC.md) 与 [里程碑](docs/MILESTONES.md)。
 

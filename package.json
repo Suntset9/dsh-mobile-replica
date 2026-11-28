@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-replica",
-  "version": "0.22.2",
+  "version": "0.23.1",
   "private": true,
   "description": "手机网关：把自己的 DSH 桌面会话接到 iPhone（PWA + 自有协议，不依赖作者 App）",
   "type": "module",
@@ -35,7 +35,9 @@
     "test:host": "node test/host-e2e.js"
   },
   "dependencies": {
-    "qrcode": "1.5.4"
+    "jsqr": "1.4.0",
+    "qrcode": "1.5.4",
+    "ws": "8.23.0"
   },
   "keywords": [
     "dsh",

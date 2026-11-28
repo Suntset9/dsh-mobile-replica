@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.22.2">
-  <script src="/m/heal.js?v=0.22.2"></script>
-  <script type="module" src="/m/app.js?v=0.22.2"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.23.1">
+  <script src="/m/heal.js?v=0.23.1"></script>
+  <script type="module" src="/m/app.js?v=0.23.1"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -38,14 +38,17 @@
     <!-- 配对页 -->
     <section id="pair" class="pair-card">
       <div class="device-art" aria-hidden="true"><div class="mac"><i class="brand-whale"></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
-      <h1>连接到你的 Mac</h1>
-      <p class="sub">在 Mac 上生成一次性配对码，把这部手机接到你的 DSH 上。</p>
+      <h1>连接到你的电脑</h1>
+      <p class="sub">在 Mac 或 Windows 的 DeepSeek Harness 中打开「手机网关」，生成一次性配对码。</p>
       <form id="pair-form">
         <label for="code">配对码</label>
-        <input id="code" type="password" placeholder="粘贴 Mac 上的配对码" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+        <input id="code" type="password" placeholder="粘贴电脑上的配对码或配对链接" autocomplete="off" autocapitalize="none" spellcheck="false" required>
         <button class="primary wide" id="connect">配对设备 <span aria-hidden="true">↗</span></button>
+        <button type="button" class="ghost" id="cancel-pair" hidden>返回原电脑</button>
       </form>
-      <details><summary>如何获取配对码？</summary><p>在 Mac 项目目录运行 <code>node scripts/device.js pair</code>。配对码五分钟内有效，只能使用一次。</p></details>
+      <button id="scan-pair" class="ghost" type="button">扫描电脑上的二维码</button>
+      <dialog id="camera-pair" aria-label="扫描配对二维码"><video autoplay playsinline muted></video><button type="button" class="ghost">取消扫描</button></dialog>
+      <details><summary>如何获取配对码？</summary><p>在电脑的「手机网关」里点「生成配对码」。配对码五分钟内有效，只能使用一次。</p></details>
       <button id="pair-theme" data-theme-control class="ghost small" type="button">切换深色 / 浅色</button>
     </section>
 
@@ -82,7 +85,7 @@
           <div id="queue" aria-live="polite" hidden></div>
         </div>
         <div class="context-bar">
-          <button id="context-host" class="context-chip" type="button" aria-label="选择连接的 Mac"><span class="symbol mac-icon" aria-hidden="true"></span>Mac</button>
+          <button id="context-host" class="context-chip" type="button" aria-label="选择连接的电脑"><span class="symbol mac-icon" aria-hidden="true"></span>电脑</button>
           <span class="context-divider" aria-hidden="true"></span>
           <button id="context-workspace" class="context-chip" type="button" aria-label="选择新对话和上传文件使用的工作区"><span class="symbol folder-icon" aria-hidden="true"></span><span id="context-name">默认工作区</span><span class="caret" aria-hidden="true"></span></button>
           <button id="agent-chip" class="context-chip" type="button" aria-haspopup="dialog" aria-controls="mode-dialog" aria-expanded="false" aria-label="Agent 预设" hidden><span id="agent-label">Agent 预设</span><span class="caret" aria-hidden="true"></span></button>
@@ -118,7 +121,7 @@
         <details class="list-tools">
           <summary class="icon-button round-tool" aria-label="设置与工具" title="设置与工具"><svg class="line-icon" aria-hidden="true"><use href="#i-settings"></use></svg></summary>
           <div class="list-foot">
-            <button id="hosts" class="ghost" type="button">切换 Mac</button>
+            <button id="hosts" class="ghost" type="button">切换电脑</button>
             <button id="selfcheck" class="ghost" type="button">功能自检</button>
             <button id="operations" class="ghost" type="button">工作区与会话工具</button>
             <button id="extensions" class="ghost" type="button">扩展</button>
@@ -144,7 +147,7 @@
     </div>
     <label class="search-field" id="drawer-search" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
     <div class="device-row">
-      <button id="device-toggle" type="button" aria-controls="device-groups" aria-expanded="true"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的 Mac</span><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
+      <button id="device-toggle" type="button" aria-controls="device-groups" aria-expanded="true"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的电脑</span><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
       <button id="drawer-route" type="button" title="查看当前连接线路"><span id="route-name">正在连接</span><small id="route-time" hidden></small><i aria-hidden="true"></i></button>
       <button id="ws-add" class="icon-button" type="button" aria-label="添加工作区" title="添加工作区"><svg class="line-icon" aria-hidden="true"><use href="#i-folder-add"></use></svg></button>
     </div>
@@ -199,7 +202,7 @@
       </div>
       <div id="workspace-ancestors" role="group" aria-label="上级目录" hidden></div>
       <form id="workspace-location" class="directory-form" hidden>
-        <label for="workspace-path" class="sr">Mac 文件夹路径</label>
+        <label for="workspace-path" class="sr">电脑上的文件夹路径</label>
         <input id="workspace-path" type="text" placeholder="/Users/… 或 ~/…" autocapitalize="none" autocomplete="off" spellcheck="false" enterkeyhint="go">
         <button class="pill" type="submit">前往</button>
       </form>

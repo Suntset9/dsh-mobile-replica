@@ -611,3 +611,4 @@ html[data-theme="dark"] #effort-card { --muted: #b9b9be; }
 #child-view[open] { display:flex; flex-direction:column; height:min(76dvh,680px); }
 #child-view h2 { flex:1; margin:0; } #child-log { min-height:0; overflow:auto; overscroll-behavior:contain; }
 #child-view article { margin:12px 0; overflow-wrap:anywhere; white-space:pre-wrap; } #child-view article b { display:block; color:var(--muted); font-size:13px; }
+#camera-pair video { display:block; width:min(76vw,360px); max-height:65dvh; object-fit:contain; background:#111; border-radius:12px; margin-bottom:12px; }

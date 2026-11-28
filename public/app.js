@@ -17,9 +17,12 @@ import { HistoryWindow } from './history.js?v=0.15.2';
 import { questionCards, renderQueue } from './interactions.js?v=0.21.4';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
+import { directoryOrigin, directoryPath, validAdmission, validReader } from './computer-routes.js';
+import { bindPairCamera } from './pair-camera.js';
 
 const $ = id => document.getElementById(id);
 const client = new MobileClient();
+bindPairCamera($('camera-pair'),$('scan-pair'),$('code'),notice);
 let db, current, chats = [], stream, noticeTimer, busy = false, sending = false, authGeneration = 0;
 let historyWindow = new HistoryWindow();
 let loadingPage = null, nativeStats=null, statsRead=0;
@@ -93,25 +96,35 @@ function identity(action, value, key = 'current') {
 // ——— 多台 Mac：同一个手机可以连多台跑 DSH 的电脑，靠 hostId 区分
 function hostOf(device) { return device?.hid || device?.host || ''; }
 async function hosts() { return (await identity('get', null, 'hosts')) || []; }
-async function rememberHost(device) {
-  const list = await hosts();
-  const id = hostOf(device);
-  const entry = { ...device, hid: id, at: Date.now() };
-  const next = [entry, ...list.filter(item => hostOf(item) !== id)];
-  await identity('put', next, 'hosts');
+function editHosts(id,entry) {
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('device','readwrite'),store=tx.objectStore('device');
+    const read=store.get('hosts');
+    read.onsuccess=()=>{
+      const rest=(read.result || []).filter(item=>hostOf(item)!==id);
+      store.put(entry?[entry,...rest]:rest,'hosts');
+    };
+    tx.oncomplete=resolve; tx.onabort=tx.onerror=()=>reject(tx.error);
+  });
 }
-async function forgetHost(hostId) {
-  const list = await hosts();
-  await identity('put', list.filter(item => hostOf(item) !== hostId), 'hosts');
+function rememberHost(device) {
+  const id=hostOf(device);
+  return editHosts(id,{...device,hid:id,at:Date.now()});
 }
-async function switchHost(entry) {
+function forgetHost(hostId) {
+  return editHosts(hostId,null);
+}
+async function switchHost(entry, verified) {
+  const connection=verified || new MobileClient(client.origin);
+  if (!verified) await connection.resume(entry);
   if ($('workspace-add').open) $('workspace-add').close();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; chats = [];
   client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
   state.workspace = null; state.workspaces = []; state.defaultId = null;
-  client.device = null;
+  client.loadRoutes(entry.host);
+  client.generation++; client.probe=null;
+  for (const key of ['info','device','activeOrigin','base','entries','preferred','handshakeMs','clockOffset','needsProbe']) client[key]=connection[key];
   await identity('put', entry);
-  await client.resume(entry);
   await start();
   notice('已切到 ' + (entry.label || String(hostOf(entry)).slice(0, 8) + '…'));
 }
@@ -119,15 +132,62 @@ async function hostSheet() {
   const list = await onSheet(hosts());
   const rows = list.map(entry => ({
     label: (hostOf(entry) === hostOf(client.device) ? '● ' : '○ ') + (entry.label || String(hostOf(entry)).slice(0, 10) + '…'),
-    hint: relTime(entry.at),
+    hint: entry.discovery && !entry.directoryEnrolled ? '等待登记自动重连线路' : relTime(entry.at),
     run: () => switchHost(entry),
   }));
-  rows.push({ group: '这台手机', icon: '＋', label: '再连一台 Mac', hint: '用那台电脑设置页里的码', run: async () => {
-    await identity('delete'); client.device = null; view(false); $('code').value = ''; $('code').focus();
+  rows.push({ group: '这台手机', icon: '＋', label: '再连一台电脑', hint: '使用 Mac 或 Windows 手机网关中的配对码', run: async () => {
+    void syncComputer().catch(()=>{});
+    stream?.abort(); view(false); $('cancel-pair').hidden=false; $('code').value = ''; $('code').focus();
   } });
-  if (!list.length) rows.unshift({ label: '还没有存过别的 Mac', hint: '配对成功会自动记下来' });
+  if (!list.length) rows.unshift({ label: '还没有已保存的电脑' });
   rows.push({label:'远程电脑与自有线路',run:()=>ops.services()});
-  openSheet('选择连接的 Mac', rows);
+  openSheet('选择连接的电脑', rows);
+}
+async function syncComputer() {
+  const device=client.device;
+  const value=await client.refreshRoutes();
+  if (!value || device!==client.device) return;
+  if (value.enrolled === true) device.directoryEnrolled = true;
+  if (validAdmission(value.admission)) {
+    await identity('put',value.admission,'directory-admission');
+    device.directoryEnrolled=true;
+  }
+  if (device!==client.device || !validReader(device.discovery)) return;
+  await identity('put',device);
+  await rememberHost(device);
+  if (device!==client.device) return;
+  paintDevice();
+  if (device.directoryEnrolled) return;
+  const capability = await findAdmission(device.host);
+  if (!validAdmission(capability) || device.directoryEnrolled || device!==client.device) return;
+  const reply=await fetch(directoryOrigin+directoryPath+device.discovery.id+'/allow',{
+    method:'POST',credentials:'omit',redirect:'error',headers:{Authorization:'Bearer '+capability.token,'X-Directory-Parent':capability.parent},signal:AbortSignal.timeout(6000)
+  });
+  if (!reply.ok || device!==client.device) return;
+  const published=await client.call('routes/list',{announce:true});
+  if (published.enrolled !== true && !validAdmission(published.admission)) return;
+  if (device!==client.device) return;
+  device.directoryEnrolled=true;
+  await identity('put',device);
+  await rememberHost(device);
+}
+async function findAdmission(excludeHost) {
+  const saved = await identity('get', null, 'directory-admission');
+  if (validAdmission(saved)) return saved;
+  const entries = new Map();
+  for (const device of [client.device, await identity('get'), ...await hosts()]) {
+    if (device?.host && device.host !== excludeHost) entries.set(device.host, device);
+  }
+  if (!entries.size) return;
+  const capability = await Promise.any([...entries.values()].map(async entry => {
+    const source = new MobileClient(client.origin);
+    await source.resume(entry);
+    const value = await source.call('routes/list', {announce:true});
+    if (!validAdmission(value.admission)) throw new Error('这台电脑尚未登记或配对设备权限不足');
+    return value.admission;
+  })).catch(() => null);
+  if (capability) await identity('put', capability, 'directory-admission');
+  return capability;
 }
 
 async function forget() {
@@ -153,7 +213,7 @@ function explain(error) {
 }
 async function failed(error) {
   if (error.name === 'AbortError') return;
-  if (error.status === 401) { await forget(); notice('此设备的配对已经失效，请在 Mac 重新生成配对码。'); }
+  if (error.status === 401) { await forget(); notice('此设备的配对已经失效，请在电脑上重新生成配对码。'); }
   else notice(explain(error));
 }
 function controls() {
@@ -748,10 +808,10 @@ async function hasRoute(action, method = 'POST') {
   } catch { return true; }
 }
 async function start() {
-  void client.refreshRoutes().catch(() => {});
+  void syncComputer().catch(() => {});
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。
-  if (!await hasRoute('file/list')) notice('Mac 上的网关还在跑旧代码，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
+  if (!await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
   view(true); controls(); await refresh();
   await loadWorkspaces().catch(() => {});
   void foldedProjects.sync();
@@ -781,19 +841,23 @@ async function createChat(cwd = state.workspace || undefined) {
 $('pair-form').onsubmit = async event => {
   event.preventDefault();
   if (!isSecureContext || !crypto.subtle) {
-    notice('这个地址不是安全上下文（可能是 http 或没带端口）· 请用 https://<Mac 的 IP>:3443/m/', true); return;
+    notice('这个地址不是安全上下文（可能是 http 或没带端口）· 请用 https://dsh.sunsetfield.xyz/m/', true); return;
   }
   $('connect').disabled = true;
   try {
-    const device = await client.pair($('code').value);
-    device.label = 'Mac · ' + String(client.info?.hostId || '').slice(0, 6);
-    device.hid = client.info?.hostId || device.host;
-    await identity('put', device);
+    const connection=new MobileClient(client.origin);
+    await findAdmission().catch(()=>{});
+    const device = await connection.pair($('code').value);
+    device.label ||= '电脑 · ' + device.host.slice(0,6);
+    device.hid = device.host;
+    if (validAdmission(connection.admission)) await identity('put',connection.admission,'directory-admission');
     await rememberHost(device);
-    $('code').value = ''; await start();
+    $('code').value = ''; $('cancel-pair').hidden=true;
+    await switchHost(device,connection);
   } catch (error) { notice(error.message); }
   finally { $('connect').disabled = false; }
 };
+$('cancel-pair').onclick=()=>{ $('code').value=''; $('cancel-pair').hidden=true; view(true); resumeConnection(); };
 let creatingChat = false;
 async function newChat(project) {
   if (creatingChat) return;
@@ -919,7 +983,7 @@ function drawerButton(icon, label, action, className) {
 }
 function paintDevice() {
   const device = client.device;
-  const name = device?.label || (hostOf(device) ? 'Mac · ' + hostOf(device).slice(0, 6) : '我的 Mac');
+  const name = device?.label || (hostOf(device) ? '电脑 · ' + hostOf(device).slice(0, 6) : '我的电脑');
   $('device-label').textContent = name;
   $('device-toggle').title = name;
   const live = !!client.info && !client.needsProbe && navigator.onLine && $('dot').classList.contains('live');
@@ -1365,7 +1429,7 @@ $('composer').onsubmit = async event => {
   const mode = event.submitter?.id === 'steer' ? 'steer' : 'queue';
   const images = pendingPhotos.map(({ mediaType, data }) => ({ mediaType, data }));
   const command = !images.length && text.startsWith('/');
-  if ((mode === 'steer' || command) && (!navigator.onLine || !client.info)) { notice('插话和命令需要连接 Mac，内容已保留'); return; }
+  if ((mode === 'steer' || command) && (!navigator.onLine || !client.info)) { notice('插话和命令需要连接电脑，内容已保留'); return; }
   sending = true; controls();
   const owner = ownerOf(client.device);
   try {
@@ -1426,7 +1490,7 @@ $('stop').onclick = async () => {
   $('stop').disabled = true;
   try {
     const result = await client.stop(current.id);
-    if (result.stopped) {notice('已请求停止，等 Mac 收尾。'); $('stop-summary').hidden=false;}
+    if (result.stopped) {notice('已请求停止，等待电脑结束本轮。'); $('stop-summary').hidden=false;}
     else { markUnconfirmed(); notice(result.hint || '未确认中断，已放行继续发送。'); }
   } catch (error) { await failed(error); }
   finally { controls(); }
@@ -1439,7 +1503,7 @@ $('text').onkeydown = event => {
 window.addEventListener('offline', () => { status('离线 · 等待重新连接'); controls(); });
 function resumeConnection() {
   controls();
-  if (!client.device?.id || !navigator.onLine || document.hidden) return;
+  if (!client.device?.id || !navigator.onLine || document.hidden || $('chat').hidden) return;
   modePicker.refresh(); void delivery.flush().catch(failed);
   if (current && !current.newChat && client.info) { followCurrent(); void pollQuestions(); void pollApprovals(); void loadModels(); }
   else if (client.info && !$('chat').hidden) void refreshList().catch(failed);
@@ -1448,8 +1512,9 @@ window.addEventListener('online', () => { client.needsProbe = true; resumeConnec
 window.addEventListener('replica-route-changed', resumeConnection);
 window.addEventListener('pageshow', event => { if (event.persisted) resumeConnection(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeConnection(); });
+setInterval(()=>{if (!document.hidden && navigator.onLine && client.device?.discovery && !client.device.directoryEnrolled) void syncComputer().catch(()=>{});},30000);
 async function boot() {
-  if (!isSecureContext || !crypto.subtle) throw new Error('请通过受信任的 HTTPS 地址或 Mac 本机 localhost 打开。');
+  if (!isSecureContext || !crypto.subtle) throw new Error('请通过受信任的 HTTPS 地址或电脑本机 localhost 打开。');
   db = await openMobileDb();
   // 扫 Mac 设置页的二维码进来：形如 /m/#pair=<配对码>，填好直接配，不用手输。
   const ticket = new URLSearchParams(location.hash.slice(1)).get('pair');
@@ -1485,7 +1550,7 @@ async function boot() {
       if (error.status === 401) { await failed(error); return; }
       if (error.message.includes('身份不符')) {
         client.device = null; client.info = null; view(false); status('');
-        notice('当前地址的网关身份不同。原配对已保留，可以重新打开重试，或输入这台 Mac 的配对码。', true);
+        notice('当前地址的网关身份不同。原配对已保留，可以重新打开重试，或输入这台电脑的配对码。', true);
         return;
       }
       if (ticket) { view(false); return; }
@@ -1497,7 +1562,7 @@ async function boot() {
 boot().catch(error => {
   // 不要留下一个点了没反应的按钮：把原因和正确地址挂在屏幕上。
   $('connect').disabled = false;
-  notice(error.message + ' · 入口应为 https://<Mac 的 IP>:3443/m/', true);
+  notice(error.message + ' · 入口应为 https://dsh.sunsetfield.xyz/m/', true);
 });
 $('notify').onclick = () => pushSettings().catch(failed);
 
@@ -1544,7 +1609,7 @@ function markUnread() {
   // 系统通知：iOS 16.4+ 装到主屏后才有 Notification；没授权就只留角标。
   try {
     if (webPushActive || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-    const latest = $('messages').lastElementChild?.innerText?.slice(0, 120) || 'Mac 那边回了一条消息';
+    const latest = $('messages').lastElementChild?.innerText?.slice(0, 120) || '电脑上有新回复';
     new Notification('DSH Mobile', { body: latest, tag: 'dsh-reply', icon: '/m/icon-192.png?v=whale', badge: '/m/whale-badge.png' });
   } catch { /* 通知不可用就当没有 */ }
 }
@@ -1675,7 +1740,7 @@ async function pushSettings() {
   }
   if (!supported) items.push({label:'在 iPhone 上，请从主屏幕图标打开通知设置'});
   else if (Notification.permission === 'denied') items.push({label:'请在系统通知设置中允许 DSH Mobile'});
-  else if (!result.available || !key) items.push({label:!reg ? '页面正在准备推送，请稍后再打开' : 'Mac 尚未配置后台推送'});
+  else if (!result.available || !key) items.push({label:!reg ? '页面正在准备推送，请稍后再打开' : '这台电脑尚未配置后台推送'});
   else if (local && (!matchingKey || result.lastTest?.state === 'expired')) {
     items.push({label:'重置本机失效的订阅', leave:true, run:async () => {
       await local.unsubscribe();
@@ -1764,7 +1829,7 @@ function setModel(catalog, selected) {
   state.effort = selected?.reasoningEffort || model?.reasoning?.defaultEffort || ''; paintModel();
 }
 async function readCatalog(chat) {
-  if (!client.info || !navigator.onLine) throw new Error('连上 Mac 后可以更改模型和强度');
+  if (!client.info || !navigator.onLine) throw new Error('连接电脑后可以更改模型和强度');
   const catalog = await client.models(chat && !chat.newChat ? chat.id : undefined);
   if ((!chat || chat.newChat) && state.explicit && chat === current) return { ...catalog, current: state.explicit };
   return catalog;

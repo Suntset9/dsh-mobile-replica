@@ -1,4 +1,6 @@
 import { ownerOf } from './outbox.js';
+import { allowedShell, decodeRecord, directoryOrigin, directoryPath, parseInvitation, quickSlug, validReader } from './computer-routes.js';
+import { socketResponse } from './socket-stream.js';
 import { associated, api, fingerprint, newIdentity, openBox, packBox, protocol, publicText, seal, trafficKeys } from './protocol.js';
 
 /** Uint8Array → base64，8KB 一段喂 btoa，避免 apply 的实参上限。 */
@@ -6,6 +8,10 @@ function base64Of(bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(binary);
+}
+function privateOrigin(origin) {
+  try { return /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(new URL(origin).hostname); }
+  catch { return false; }
 }
 async function check(response) {
   if (response.ok) return response;
@@ -75,17 +81,23 @@ export class MobileClient {
     try { globalThis.window?.localStorage.setItem('replica-routes:'+this.routeHost, JSON.stringify({items:this.entries,preferred:this.preferred})); } catch {}
   }
   async refreshRoutes() {
-    const host = this.routeHost;
-    const {items} = await this.call('routes/list');
-    if (host !== this.routeHost || this.device?.host !== host) return;
-    this.entries = this.validRoutes(items);
+    const host = this.routeHost, device=this.device;
+    const descriptor = await this.call('routes/list');
+    if (host !== this.routeHost || this.device !== device || device?.host !== host) return;
+    this.acceptDescriptor(descriptor);
     if (!this.allowedRoute(this.preferred)) this.preferred = '';
     this.saveRoutes();
+    return descriptor;
+  }
+  acceptDescriptor(value) {
+    if (Array.isArray(value.items)) this.entries=this.validRoutes(value.items);
+    if (validReader(value.discovery)) this.device.discovery=value.discovery;
+    if (typeof value.label==='string' && value.label.trim()) this.device.label=value.label.slice(0,80);
   }
   async selectRoute(preferred) {
     if (preferred && !this.allowedRoute(preferred)) throw new Error('线路未登记');
     await this.connect(this.device.host, preferred);
-    this.preferred = preferred;
+    this.preferred = quickSlug(preferred) && quickSlug(this.activeOrigin) ? this.activeOrigin : preferred;
     this.saveRoutes();
   }
   async connect(expected, choice) {
@@ -103,10 +115,30 @@ export class MobileClient {
       const info = await res.json();
       const handshakeMs = Math.round(performance.now() - sent);
       if (info.protocol !== protocol || await fingerprint(info.publicKey) !== expected)
-        throw new Error('此网关与配对的 Mac 身份不符');
+        throw new Error('此网关与已配对的电脑身份不符');
       return {info,origin,handshakeMs,offset:Number.isSafeInteger(info.serverTime) ? Math.round(info.serverTime-(start+Date.now())/2) : 0};
     };
-    const promise = Promise.any(candidates.map(validate)).then(result => {
+    const reader=this.device?.host===expected && this.device.discovery;
+    const probeRoute = async origin => {
+      if (!preferred && this.entries.some(e=>privateOrigin(e.origin)) && !privateOrigin(origin))
+        await new Promise(resolve=>setTimeout(resolve,300));
+      return validate(origin);
+    };
+    const attempts = candidates.map(probeRoute);
+    if (validReader(reader) && (!preferred || quickSlug(preferred))) attempts.push((async()=>{
+      const response=await check(await fetch(directoryOrigin+directoryPath+reader.id,{cache:'no-store',credentials:'omit',redirect:'error',signal}));
+      const fresh=this.validRoutes(await decodeRecord(reader,expected,await response.json()));
+      if (generation!==this.generation) throw new Error('连接已变化');
+      const routes=fresh.filter(e=>quickSlug(e.origin) || this.allowedRoute(e.origin));
+      const updated=routes.find(e=>quickSlug(e.origin));
+      if (preferred && updated) this.preferred=updated.origin;
+      this.entries=[...this.entries.filter(e=>!quickSlug(e.origin) && !routes.some(row=>row.origin===e.origin)),...routes];
+      this.saveRoutes();
+      const retry=preferred ? routes.filter(e=>quickSlug(e.origin)) : routes;
+      if (!retry.length) throw new Error('电脑暂未发布公网地址');
+      return Promise.any(retry.map(e=>probeRoute(e.origin)));
+    })());
+    const promise = Promise.any(attempts).then(result => {
       if (generation !== this.generation) throw new DOMException('连接已变化','AbortError');
       this.info = result.info;
       this.base = result.origin + api;
@@ -135,9 +167,12 @@ export class MobileClient {
   }
 
   async pair(code) {
-    const [host, secret, extra] = code.trim().split('.');
-    if (extra !== undefined || !/^[\w-]{43}$/.test(host || '') || !/^[\w-]{43}$/.test(secret || '')) throw new Error('请粘贴 Mac 上生成的完整配对码');
-    await this.connect(host);
+    const {host,secret,origin}=parseInvitation(code);
+    this.loadRoutes(host);
+    if (origin) this.entries=[{name:'公网 · 自动隧道',origin},...this.entries.filter(e=>e.origin!==origin)];
+    else if (allowedShell(this.origin) && this.origin!==directoryOrigin && !this.entries.some(e=>e.origin===directoryOrigin))
+      this.entries.push({name:'公网 · Cloudflare',origin:directoryOrigin});
+    await this.connect(host,origin || '');
     const identity = await newIdentity();
     const pub = await publicText(identity.publicKey);
     const keys = await trafficKeys(identity.privateKey, this.info.publicKey, this.info.publicKey, pub);
@@ -146,6 +181,9 @@ export class MobileClient {
       { secret, name: MobileClient.deviceName() + (globalThis.screen ? ' · ' + Math.round(globalThis.screen.width) + '×' + Math.round(globalThis.screen.height) : '') },
       { publicKey: pub });
     this.device.id = paired.device;
+    this.acceptDescriptor(paired);
+    this.saveRoutes();
+    if (paired.admission) this.admission=paired.admission;
     return this.device;
   }
   async resume(device) {
@@ -169,7 +207,9 @@ export class MobileClient {
       if (options.publicKey) query.set('publicKey', options.publicKey);
       url += '?' + query;
     }
-    const response = await fetch(url, {
+    const transport=action==='events/stream' && quickSlug(this.activeOrigin)
+      ? (url,options)=>socketResponse(url,options.signal) : fetch;
+    const response = await transport(url, {
       method, cache: 'no-store', credentials:'omit', redirect:'error',
       headers: method === 'GET' ? undefined : { 'Content-Type': 'application/json' },
       signal: options.signal || AbortSignal.timeout(30_000),
