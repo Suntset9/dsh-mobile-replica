@@ -19,7 +19,7 @@ import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 import { directoryOrigin, directoryPath, validAdmission, validReader } from './computer-routes.js';
 import { bindPairCamera } from './pair-camera.js';
-import { hostOf, listComputers, saveComputer, removeComputer } from './paired-computers.js';
+import { hostOf, listComputers, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
 
 const $ = id => document.getElementById(id);
 const client = new MobileClient();
@@ -126,13 +126,15 @@ async function switchHost(entry, verified) {
 }
 async function hostSheet() {
   const list = await onSheet(hosts());
-  const rows = list.map(entry => ({
+  const rows = list.map((entry, i) => ({
+    group: i === 0 ? '本图标已配对 ' + list.length + ' 台' : undefined,
     label: (hostOf(entry) === hostOf(client.device) ? '● ' : '○ ') + computerName(entry, list),
     hint: hostOf(entry) === hostOf(client.device) ? '当前电脑' : '切换到这台电脑',
     selected: hostOf(entry) === hostOf(client.device),
     run: () => switchHost(entry),
   }));
   rows.push({ group: '这台手机', icon: '＋', label: '再连一台电脑', hint: '扫码配对或输入配对码', run: async () => {
+    if (client.device) await saveComputer(db, client.device);
     void syncComputer().catch(()=>{});
     stream?.abort(); view(false); $('cancel-pair').hidden=false; $('code').value = ''; $('scan-pair').focus({preventScroll:true});
   } });
@@ -185,12 +187,14 @@ async function findAdmission(excludeHost) {
   return capability;
 }
 
-async function forget() {
-  const previous = client.device || (db && await identity('get'));
+async function forget(expected) {
+  const active = client.device;
+  const previous = expected || active || (db && await identity('get'));
   if (previous && db) {
     clearHistory(db, ownerOf(previous));
     await removeComputer(db, previous);
   }
+  if (active !== client.device) return;
   photoBatch = null;
   pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0; renderPending();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; client.device = null; chats = []; clearLocalDrafts();
@@ -209,9 +213,29 @@ function explain(error) {
 }
 async function failed(error) {
   if (error.name === 'AbortError') return;
-  if (error.status === 401) { await forget(); notice('此设备的配对已经失效，请在电脑上重新生成配对码。'); }
-  else notice(explain(error));
+  if (error.status !== 401 || !error.requestOwner) { notice(explain(error)); return; }
+  const device = client.device;
+  if (error.requestOwner !== ownerOf(device)) return;
+  if (checkingPair?.device === device) return checkingPair.promise;
+  const check = {device};
+  checkingPair = check;
+  check.promise = (async () => {
+    const connection = new MobileClient(client.origin);
+    try {
+      await connection.resume(device);
+      await connection.call('sessions');
+      if (device === client.device) notice('配对仍有效，请重试刚才的操作。');
+    } catch (confirmation) {
+      if (device !== client.device) return;
+      if (confirmation.status === 401 && confirmation.requestOwner === ownerOf(device)) {
+        await forget(device);
+        if (!client.device) notice('这台电脑已撤销配对，请在它的手机网关生成新二维码。');
+      } else notice('暂时无法核对这台电脑的配对，请稍后重试。');
+    } finally { if (checkingPair === check) checkingPair = null; }
+  })();
+  return check.promise;
 }
+let checkingPair;
 function controls() {
   const send = $('send');
   send.disabled = sending || !!photoBatch || !client.device?.id || !($('text').value.trim() || pendingPhotos.length);
@@ -673,7 +697,7 @@ async function watch(chat, signal) {
       softEnd = true;
     } catch (error) {
       if (signal.aborted) return;
-      if (error.status === 401) { await failed(error); return; }
+      if (error.status === 401) await failed(error);
       if (error.status === 404) { notice('此对话在网关上不存在'); return; }
     }
     if (signal.aborted) return;
@@ -841,6 +865,7 @@ $('pair-form').onsubmit = async event => {
   }
   $('connect').disabled = true;
   try {
+    const previousHost = hostOf(client.device);
     const connection=new MobileClient(client.origin);
     await findAdmission().catch(()=>{});
     const device = await connection.pair($('code').value);
@@ -849,6 +874,7 @@ $('pair-form').onsubmit = async event => {
     if (validAdmission(connection.admission)) await identity('put',connection.admission,'directory-admission');
     $('code').value = ''; $('cancel-pair').hidden=true;
     await switchHost(device,connection);
+    if (previousHost && previousHost !== hostOf(device)) await hostSheet();
   } catch (error) { notice(error.message); }
   finally { $('connect').disabled = false; }
 };
@@ -901,6 +927,7 @@ $('title').onclick = editTitle;
 // P2：手机上选文件 → 分片上传到工作区。上传完给一条路径提示，用户可在 Mac 上继续处理。
 $('ws-pick').onclick = $('context-workspace').onclick = () => pickWorkspace().catch(failed);
 $('context-host').onclick = () => hostSheet().catch(failed);
+$('drawer-computer-picker').onclick = () => hostSheet().catch(failed);
 $('plan-status').onclick = () => ops.stats().catch(failed);
 $('ws-add').onclick = () => addWorkspace();
 $('hosts').onclick = () => hostSheet().catch(failed);
@@ -982,6 +1009,7 @@ async function showOtherComputers() {
   const active = client.device;
   const list = await hosts();
   if (client.device !== active || !$('drawer').open) return;
+  $('hosts').textContent = '切换电脑 · ' + list.length + ' 台';
   const box = $('other-computers');
   box.replaceChildren();
   for (const device of list) {
@@ -1006,7 +1034,7 @@ function paintDevice() {
   const device = client.device;
   const name = device?.label || (hostOf(device) ? '电脑 · ' + hostOf(device).slice(0, 6) : '我的电脑');
   $('device-label').textContent = name;
-  $('device-toggle').title = name;
+  $('drawer-computer-picker').setAttribute('aria-label', '切换电脑，当前是' + name);
   const live = !!client.info && !client.needsProbe && navigator.onLine && $('dot').classList.contains('live');
   const route = client.entries.find(entry => entry.origin === client.activeOrigin);
   const host = client.activeOrigin && new URL(client.activeOrigin).hostname;
@@ -1553,6 +1581,7 @@ async function boot() {
   }
   const saved = await identity('get');
   if (!saved) return;
+  await saveComputer(db, saved);
   client.device = saved; view(true); controls();
   const owner=ownerOf(saved);
   const [last,savedList,projects,chosen]=await Promise.all(['chat:','list:','projects:','selected-project:'].map(k=>identity('get',null,k+owner)));
@@ -1569,7 +1598,10 @@ async function boot() {
   while (generation === authGeneration) {
     try { await client.resume(saved); await start(); return; }
     catch (error) {
-      if (error.status === 401) { await failed(error); return; }
+      if (error.status === 401) {
+        await failed(error);
+        if (generation !== authGeneration || client.device !== saved) return;
+      }
       if (error.message.includes('身份不符')) {
         client.device = null; client.info = null; view(false); status('');
         notice('当前地址的网关身份不同。原配对已保留，可以重新打开重试，或输入这台电脑的配对码。', true);
@@ -1952,7 +1984,14 @@ const FEATURES = [
 ];
 async function selfCheck() {
   const version = await gatewayVersion();
-  const rows = [];
+  const [paired, visited] = await Promise.all([hosts(), visitedComputers(db)]);
+  const shortIds = ids => ids.map(id => id.slice(0, 6)).join('、');
+  const rows = [
+    { label:'当前页面入口', hint:location.origin + ' · ' + (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '主屏幕' : '浏览器') },
+    { label:'本图标已配对 ' + paired.length + ' 台', hint:shortIds(paired.map(hostOf)) || '暂无配对', run:hostSheet },
+  ];
+  const missing = visited.filter(id => !paired.some(device => hostOf(device) === id));
+  if (missing.length) rows.push({label:'有会话缓存、缺少配对的电脑', hint:shortIds(missing)});
   const registration = await navigator.serviceWorker?.getRegistration('/m/');
   if (registration) {
     const worker = await pushWorkerVersion(registration);

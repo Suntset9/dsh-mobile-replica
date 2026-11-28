@@ -267,11 +267,12 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
 .search-field:focus-within { outline: 1px solid var(--accent); }
 .search-field #find { width: 100%; min-width: 0; height: 44px; padding: 0 9px 0 0; outline: 0; border: 0; background: transparent; color: var(--ink); font-size: 16px; }
 .device-row { flex: none; min-height: 52px; gap: 2px; border-bottom: 1px solid var(--line); }
-#device-toggle, #drawer-route, .group-toggle, .group-new, .section-head, .ws-name, #new { display: inline-flex; align-items: center; min-height: 44px; }
-#device-toggle, .group-toggle { flex: 1; min-width: 0; gap: 8px; text-align: left; padding: 0 3px 0 9px; border-radius: 9px; }
+#drawer-computer-picker, #device-toggle, #drawer-route, .group-toggle, .group-new, .section-head, .ws-name, #new { display: inline-flex; align-items: center; min-height: 44px; }
+#drawer-computer-picker, .group-toggle { flex: 1; min-width: 0; gap: 8px; text-align: left; padding: 0 3px 0 9px; border-radius: 9px; }
 #device-label, .group-toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#device-toggle { font-size: 14px; font-weight: 650; letter-spacing: -.015em; }
-#device-toggle > .line-icon:first-child { width: 18px; }
+#drawer-computer-picker { font-size: 14px; font-weight: 650; letter-spacing: -.015em; }
+#drawer-computer-picker > .line-icon { width: 18px; flex: none; }
+#device-toggle { flex: 0 0 44px; justify-content: center; padding: 0; }
 #device-toggle > .line-icon:last-child, .section-head > .line-icon:last-child, .ws-name > .line-icon:last-child { width: 12px; height: 12px; color: var(--muted); }
 #device-toggle[aria-expanded=false] > .line-icon:last-child, .section-head[aria-expanded=false] > .line-icon:last-child { transform: rotate(-90deg); }
 #drawer-route { flex: 0 1 auto; min-width: 44px; max-width: 40%; gap: 4px; padding: 0 3px; color: var(--muted); font-size: 11px; }
@@ -330,7 +331,7 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
   .list-head .brand-whale { width: 23px; height: 23px; }
   .chat-row { padding-left: 22px; }
   .chat-row .row-archive { display: none; }
-  #device-toggle { gap: 5px; }
+  #drawer-computer-picker { gap: 5px; }
 }
 @media (max-width: 639px) {
   html:has(#drawer[open]) { overflow-x: clip; }

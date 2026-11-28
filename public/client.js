@@ -13,11 +13,11 @@ function privateOrigin(origin) {
   try { return /^(?:192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(new URL(origin).hostname); }
   catch { return false; }
 }
-async function check(response) {
+async function check(response, requestOwner) {
   if (response.ok) return response;
   const error = await response.json().catch(() => ({}));
   const message = typeof error.error === 'string' ? error.error : error.error?.message;
-  throw Object.assign(new Error(message || '网关暂时无法连接'), { status: response.status });
+  throw Object.assign(new Error(message || '网关暂时无法连接'), { status: response.status, requestOwner });
 }
 // P0 契约：读端点走 GET（信封在查询串），写端点走 POST。方法与路径一起绑进 AAD。
 const methods = new Map([
@@ -226,7 +226,7 @@ export class MobileClient {
       if (device !== this.device && (!ownerOf(device) || ownerOf(device) !== ownerOf(this.device))) throw new Error('配对设备已变化，请重新操作');
       return this.request(action, data, { ...options, reconnected: true });
     }
-    await check(response);
+    await check(response, ownerOf(device));
     return { response, decode: (value, n) => openBox(device.keys.down, associated(epoch, method, action, id, n), value) };
   }
   async call(action, data = {}, options = {}) {

@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.23.4">
-  <script src="/m/heal.js?v=0.23.4"></script>
-  <script type="module" src="/m/app.js?v=0.23.4"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.23.5">
+  <script src="/m/heal.js?v=0.23.5"></script>
+  <script type="module" src="/m/app.js?v=0.23.5"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -157,7 +157,8 @@
     <label class="search-field" id="drawer-search" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
     <nav id="other-computers" aria-label="其他已配对的电脑" hidden></nav>
     <div class="device-row">
-      <button id="device-toggle" type="button" aria-controls="device-groups" aria-expanded="true"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的电脑</span><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
+      <button id="drawer-computer-picker" type="button" aria-haspopup="dialog" title="切换电脑"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的电脑</span></button>
+      <button id="device-toggle" type="button" aria-controls="device-groups" aria-expanded="true" aria-label="展开或收起当前电脑的工作区"><svg class="line-icon" aria-hidden="true"><use href="#i-down"></use></svg></button>
       <button id="drawer-route" type="button" title="查看当前连接线路"><span id="route-name">正在连接</span><small id="route-time" hidden></small><i aria-hidden="true"></i></button>
       <button id="ws-add" class="icon-button" type="button" aria-label="添加工作区" title="添加工作区"><svg class="line-icon" aria-hidden="true"><use href="#i-folder-add"></use></svg></button>
     </div>

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import QRCode from 'qrcode';
 import { createLanHandler } from '../lib/lan-proxy.js';
 import { withPhoneHost } from './phone-host-fixture.js';
 
@@ -45,6 +46,7 @@ await withPhoneHost(home => withPhoneHost(async other => {
       req.onsuccess=()=>{
         store.put({...req.result,label:'电脑 · '+next.slice(0,6)},'current');
         store.delete('hosts');
+        store.delete(IDBKeyRange.bound('paired-computer:', 'paired-computer:\uffff'));
       };
       await new Promise((ok,bad)=>{tx.oncomplete=ok;tx.onabort=tx.onerror=bad;});
       db.close();
@@ -70,6 +72,7 @@ await withPhoneHost(home => withPhoneHost(async other => {
     assert.equal(activeAfterRefresh,other.store.hostId);
     await page.locator('#context-host').tap();
     await page.getByText('选择连接的电脑',{exact:true}).waitFor();
+    await page.getByText('本图标已配对 2 台',{exact:true}).waitFor();
     const rows=page.locator('#sheet-list button[aria-pressed]');
     assert.equal(await rows.count(),2);
     assert.notEqual(await rows.nth(0).locator('.label').textContent(),await rows.nth(1).locator('.label').textContent());
@@ -83,7 +86,47 @@ await withPhoneHost(home => withPhoneHost(async other => {
     await page.locator('#chats .chat-main').filter({hasText:names[1]}).waitFor();
     assert.equal(page.url(),shell);
     assert.equal(home.store.devices().length,2); assert.equal(other.store.devices().length,2);
-    console.log('PASS '+engine+' kept legacy pairing through a cold QR link, identified same-name hosts and switched both ways from the sidebar after reload');
+    // Match the iPhone flow: scan the home computer while viewing the other one.
+    await page.locator('#drawer-computer-picker').tap();
+    await page.getByRole('button',{name:/再连一台电脑/}).tap();
+    await page.locator('#scan-pair').tap();
+    const qr = await QRCode.toBuffer(shell+'#pair='+home.store.invite());
+    await page.locator('#pair-photo').setInputFiles({name:'home.png',mimeType:'image/png',buffer:qr});
+    await page.getByText('本图标已配对 2 台',{exact:true}).waitFor();
+    assert.equal(await rows.count(),2);
+    await page.locator('#sheet-close').tap();
+    await page.evaluate(async () => {
+      const {openMobileDb} = await import('/m/outbox.js');
+      const db = await openMobileDb(), tx = db.transaction('device','readwrite');
+      tx.objectStore('device').put([], 'hosts'); // A still-open older shell rewrites its list.
+      await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=tx.onerror=reject;});
+      db.close();
+    });
+    await page.reload();
+    await page.getByRole('button',{name:names[0],exact:true}).waitFor();
+    // Hold the old computer's list request across a completed switch. Its late
+    // rejection must not revoke the selected computer or erase either pairing.
+    await page.evaluate(oldUrl => {
+      const fetch = window.fetch.bind(window);
+      window.fetch = (url, options) => {
+        if (url !== oldUrl || options?.method !== 'POST') return fetch(url, options);
+        window.fetch = fetch;
+        return new Promise(resolve => {
+          window.finishOldListRequest = () => resolve(Response.json({error:'设备已撤销'}, {status:401}));
+        });
+      };
+    }, origins[0]+'/api/m/v1/sessions');
+    await page.locator('#menu').tap();
+    await page.waitForFunction(()=>typeof window.finishOldListRequest === 'function');
+    await alternate.tap();
+    await page.locator('#chats .chat-main').filter({hasText:names[1]}).waitFor();
+    await page.evaluate(()=>window.finishOldListRequest());
+    await page.locator('#drawer-computer-picker').tap();
+    await page.getByText('本图标已配对 2 台',{exact:true}).waitFor();
+    await page.locator('#sheet-close').tap();
+    await alternate.tap();
+    await page.locator('#chats .chat-main').filter({hasText:names[0]}).waitFor();
+    console.log('PASS '+engine+' kept both computers through legacy migration, in-app QR pairing, an old list overwrite, a late 401, reopening and two-way switching');
   } finally {
     await browser?.close();
     await Promise.all(servers.map(server=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})));
