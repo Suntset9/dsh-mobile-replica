@@ -4,8 +4,8 @@
 
 ## 将另一台 Windows 或 Mac 加到原图标
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。登录有权访问私有仓库的 GitHub 账号，在发行页下载附件 `dsh-mobile-replica-0.23.1.zip`，解压到长期保留的目录。[下载 v0.23.1](https://github.com/Suntset9/dsh-mobile-replica/releases/tag/v0.23.1)
-2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器会查找 Node 和桌面端自带的运行时，找不到时需安装 Node.js 24。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
+1. 在新电脑打开一次 DeepSeek Harness，再退出。登录有权访问私有仓库的 GitHub 账号，在发行页下载附件 `dsh-mobile-replica-0.23.2.zip`，解压到长期保留的目录。[下载 v0.23.2](https://github.com/Suntset9/dsh-mobile-replica/releases/tag/v0.23.2)
+2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. iPhone 从原主屏幕图标打开，升级后先连一次家里的 Mac。在输入框上方点电脑，选「再连一台电脑」，用页面里的「扫描电脑上的二维码」或粘贴配对码。配对码五分钟内有效。下次点电脑名即可切换，同一个图标可以保存多台电脑。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
 
@@ -21,7 +21,7 @@
 gh auth login
 gh repo clone Suntset9/dsh-mobile-replica
 cd dsh-mobile-replica
-git switch --detach v0.23.1
+git switch --detach v0.23.2
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```

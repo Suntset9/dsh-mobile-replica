@@ -1,8 +1,17 @@
 #!/bin/sh
 cd "$(dirname "$0")/.." || exit 1
-if command -v node >/dev/null 2>&1; then exec node scripts/desktop-install.js; fi
-for runtime in "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/node/bin/node" "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/bin/node" "/opt/homebrew/bin/node" "/usr/local/bin/node"; do
-  if [ -x "$runtime" ]; then exec "$runtime" scripts/desktop-install.js; fi
+for runtime in node /opt/homebrew/bin/node /usr/local/bin/node; do
+  if "$runtime" -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' >/dev/null 2>&1; then
+    exec "$runtime" scripts/desktop-install.js
+  fi
 done
-echo "请先安装 Node.js 24 或更高版本，然后重新运行安装器。" >&2
+
+for app in "/Applications/DeepSeek Harness.app" "$HOME/Applications/DeepSeek Harness.app"; do
+  desktop="$app/Contents/MacOS/DeepSeek Harness"
+  if [ -x "$desktop" ] && [ -f "$app/Contents/Resources/runtime/bin/node" ]; then
+    export ELECTRON_RUN_AS_NODE=1
+    exec "$desktop" scripts/desktop-install.js
+  fi
+done
+echo "请将 DeepSeek Harness 放到“应用程序”目录，或安装 Node.js 24 后再打开安装器。" >&2
 exit 1
