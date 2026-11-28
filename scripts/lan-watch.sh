@@ -1,10 +1,9 @@
 #!/bin/sh
-# 常驻代理：进程退出就重启，最多 5 秒一次；日志追加写入 .local/lan.log
+# 前台兼容入口。登录自启使用 prepare-lan.js 生成的 LaunchAgent。
 cd "$(dirname "$0")/.." || exit 1
 NODE=/Applications/ChatGPT.app/Contents/Resources/node
-mkdir -p .local
+export REPLICA_LAN_LOG="${REPLICA_LAN_LOG:-${REPLICA_DATA:-$PWD/.local}/lan.log}"
 while :; do
-  "$NODE" scripts/lan.js >> .local/lan.log 2>&1
-  echo "[watch] 代理退出（$?），2 秒后重启" >> .local/lan.log
-  sleep 2
+  "$NODE" scripts/lan.js "$@"
+  sleep 5
 done

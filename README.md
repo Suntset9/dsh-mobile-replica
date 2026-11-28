@@ -10,7 +10,7 @@
 gh auth login
 gh repo clone Suntset9/dsh-mobile-replica
 cd dsh-mobile-replica
-git switch --detach v0.22.1
+git switch --detach v0.22.2
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```
@@ -51,6 +51,8 @@ node scripts/start.js
 5. `node scripts/device.js list` 显示已配对设备 ID。执行 `node scripts/device.js revoke <设备ID>` 后，活动连接关闭，读写需要重新配对。
 
 将两个启动终端分别用 Ctrl-C 停止即可关闭服务。完整 DSH 只绑定 Mac 回环。局域网入口只转发 PWA 静态文件和移动 API。局域网 IP 改变后需为新 IP 生成证书并从新地址配对。
+
+要让 IP 入口在登录 Mac 时自动启动，可用 `node scripts/prepare-lan.js` 生成同名 LaunchAgent。长期使用可以给局域网单独配可续期的域名证书，并在一个公网主屏幕图标里自动切线。[登录自启、域名证书和 iPhone 跨网验收](docs/OWN-ROUTES.md#家中-wi-fi-的长期证书)
 
 ### 从 iPhone 添加工作区
 

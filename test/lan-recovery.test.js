@@ -39,8 +39,9 @@ test('LAN serves the home screen without DSH and the first request follows a cha
   const proxy = http.createServer();
   const base = await listen(proxy);
   t.after(() => close(proxy));
+  const logs = [];
   proxy.on('request', createLanHandler({ origin: base, fixed: null, candidates: () => candidates,
-    expectedKey: () => 'paired-host', log() {} }));
+    expectedKey: () => 'paired-host', log: line => logs.push(line) }));
   for (const path of ['/m', '/m/', '/m/sw.js', '/m/app.js?v=old', '/m/open/session-from-lockscreen']) {
     const res = await fetch(base + path);
     assert.equal(res.status, 200);
@@ -63,6 +64,10 @@ test('LAN serves the home screen without DSH and the first request follows a cha
     ['old', 'GET', '/api/m/v1/health', ''], ['new', 'POST', '/api/m/v1/pair', 'one-time-ticket'],
     ['new', 'POST', '/api/m/v1/session/send', 'one-message'],
   ]);
+  await fetch(base + '/api/m/v1/question/list');
+  await fetch(base + '/api/m/v1/approval/list');
+  assert.ok(!logs.some(line => line.includes('/list → 200')));
+  assert.ok(logs.some(line => line.includes('/session/send → 503')));
 });
 
 test('installed PWA keeps its cached homepage on 503 and leaves API errors to the client', async () => {

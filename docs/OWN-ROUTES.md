@@ -4,14 +4,16 @@
 
 手机打开自有域名，VPS 上的 Caddy 提供 HTTPS。Mac 主动建立 SSH 反向隧道，VPS 只连接自己的回环端口。会话、模型凭据、配对密钥和工作区文件在 Mac。VPS 提供可执行的 PWA 页面，应由自己的账号管理。
 
-1. 将域名的 A 记录指向 VPS。如果配置 AAAA，IPv6 也应能访问。为 Caddy 开放 TCP 80/443 及 UDP 443。SSH 保留自己的登录端口。在 Mac 配好 SSH 主机别名和公钥登录，按 VPS 控制台的指纹核验服务器主机密钥。专用 SSH 账号可在 sshd 的 Match User 段设置 `AllowTcpForwarding remote`、`GatewayPorts no`、`PermitListen 127.0.0.1:14344`。
+1. 将公网子域名的 A 记录直接指向 VPS。如果配置 AAAA，IPv6 也应能访问。Caddy 使用 TCP 80/443，启用 HTTP/3 时还用 UDP 443。保留 SSH 登录端口，14344 只监听 VPS 回环。在 Mac 配好 SSH 主机别名、公钥登录，并用 VPS 控制台的指纹核验服务器主机密钥。
 2. 在实际运行的项目目录生成部署文件。下面的域名和 SSH 别名是示例。
 
    ```sh
-   node scripts/prepare-vps.js --domain mobile.example.com --ssh-host my-us-vps
+   node scripts/prepare-vps.js --domain mobile.example.com --ssh-host my-us-vps --ssh-user dsh-tunnel
    ```
 
-3. 将生成的 `.local/deployment/Caddyfile` 作为站点片段装到 VPS，使用该机已有 Caddy 配置的 `import` 加载。执行 `caddy validate --config /etc/caddy/Caddyfile` 后重载 Caddy 服务。Caddy 自动办理及续期证书，向支持的客户端提供 HTTP/3，静态页面可用 zstd 或 gzip 压缩。手机管理面板仅在 Mac 回环地址提供。[Caddy HTTPS](https://caddyserver.com/docs/automatic-https) · [Caddy 压缩](https://caddyserver.com/docs/caddyfile/directives/encode)
+3. `--ssh-host` 是 Mac 的 SSH 别名，`--ssh-user` 是 VPS 已建立的专用隧道账号。将生成的 `.local/deployment/sshd-tunnel.conf` 的 `Match User` 段合并到 VPS 的 `sshd_config` 末尾。以后更新这一段即可。省略用户名时生成器仍沿用 SSH 别名中的用户，sshd 文件只含注释。保留一个已连接的管理终端，执行 `sshd -t`，再查看 `sshd -T -C user=dsh-tunnel,host=localhost,addr=127.0.0.1`。核对该用户的 `clientaliveinterval 15`、`clientalivecountmax 3`、`permitlisten 127.0.0.1:14344` 和 `allowtcpforwarding remote`，验证通过后重载系统实际使用的 sshd 服务。服务端可回收失联客户端占用的反向端口。[OpenSSH 服务端保活](https://man.openbsd.org/sshd_config#ClientAliveInterval)
+
+   将生成的 `.local/deployment/Caddyfile` 作为站点片段装到 VPS，使用已有 Caddy 配置的 `import` 加载。执行 `caddy validate --config /etc/caddy/Caddyfile` 后重载 Caddy。Caddy 办理及续期公网证书，完整桌面管理面板只在 Mac 回环地址提供。[Caddy HTTPS](https://caddyserver.com/docs/automatic-https)
 4. 在 Mac 登录用户的 GUI 会话安装两个独立守护任务，分别维持本机手机入口和反向隧道。仅第一次安装需要 bootstrap。更新时先对相应服务执行 `launchctl bootout gui/$(id -u)/服务名`，再安装新版。
 
    ```sh
@@ -23,7 +25,25 @@
    ```
 
 5. Mac 唤醒或网络切换后，SSH 连续三次未收到保活响应会退出，launchd 会重新拉起进程。日志在 `.local/local.dsh-mobile-replica.*.err.log`。可用 `launchctl print gui/$(id -u)/local.dsh-mobile-replica.tunnel` 检查状态。Mac 睡眠、关机或退出登录期间，手机可查看已经缓存的对话。[OpenSSH 保活设置](https://man.openbsd.org/ssh_config#ServerAliveInterval)
-6. 用蜂窝网络打开域名下的 `/api/m/v1/health`，核对版本。正式长期使用建议将自有域名的 `/m/` 添加到主屏幕，首次在这个新来源配对。随后用同一图标在 Wi-Fi 和蜂窝网络各发一条不同的消息，确认都进入同一会话且各只有一条。在「通知设置」启用后，给当前会话发送测试通知，立即锁屏，约十秒后查收，再点通知回到该会话。
+6. 用蜂窝网络打开域名下的 `/api/m/v1/health`，核对版本。正式长期使用时将公网域名的 `/m/` 添加到主屏幕，在这个新来源配对并启用通知。具体切线和锁屏验收见下文。
+
+## 家中 Wi-Fi 的长期证书
+
+Mac 上的局域网域名可以和现有 IP 入口并行。现有 IP 服务使用 30 天的测试证书，签发时已销毁测试 CA 的签名私钥。长期线路由这台 Mac 的 Caddy 通过 DNS-01 为自己的域名签发及续期。Mac 不需要接收公网的证书验证连接。公网 VPS 和 Mac 各保管自己的证书私钥。[Caddy DNS 验证](https://caddyserver.com/docs/automatic-https#dns-challenge)
+
+1. 在家中 DNS 将独立子域名（示例为 `lan.example.com`）解析到 Mac 稳定的局域网 IP。Mac 应能向该域名的公共权威 DNS 写入 ACME 验证用的 TXT 记录。公网主屏幕入口继续用 `mobile.example.com`。
+2. 在 Mac 安装含实际 DNS 服务商模块的 Caddy，用 `caddy list-modules` 核实。将对应的 `dns` 指令放入只允许自己读取的本机文件，例如项目的 `.local/acme-dns.caddy`。若使用 Cloudflare，该文件可用 `dns cloudflare <限定到目标域的 API 令牌>`，真实值只在 Mac 上填写。其他服务商按本机模块的参数填写。[DNS 模块说明](https://caddyserver.com/docs/caddyfile/directives/tls#dns)
+3. 在将长期保留的项目目录运行下面的命令，按实际情况替换参数。配置绑定 Mac 的局域网 IP 和端口 3444，转发到前文生成的本机 relay（127.0.0.1:4344）。Mac 和公网 Caddy 共用移动接口的访问限制。
+
+   ```sh
+   node scripts/prepare-lan.js --ip 192.168.50.26 --domain lan.example.com \
+     --caddy "$(command -v caddy)" --dns-config "$PWD/.local/acme-dns.caddy"
+   caddy validate --adapter caddyfile --config .local/deployment/Caddyfile.lan
+   ```
+
+4. 在下一节的服务登记里填写真实公网和局域网来源，再按公网步骤 4 的同一方法安装 `local.dsh-mobile-replica.lan-domain.plist`。Caddy 的证书状态保存在 `.local/lan-caddy`。在 iPhone 的家中 Wi-Fi 打开 `https://lan.example.com:3444/api/m/v1/health`，检查系统信任证书且版本与公网相同。
+
+原 IP 入口也可以独立配置为登录自启。运行 `node scripts/prepare-lan.js` 生成 `com.dsh.mobile.lan.plist`，多块网卡时另加 `--ip`。将它安装到当前用户的 `~/Library/LaunchAgents` 并用同一标签 bootstrap。该标签已存在时只替换这一个任务。日志为 `.local/lan.log`，每满 1 MiB 轮换，保留前一份 `.1`。成功的提问和审批轮询省略，失败会记录。启动时记录证书到期时间，到期前七天起每天记录提醒。可用 `openssl x509 -in .local/tls/192.168.50.26/server.pem -noout -enddate` 核对本机证书。
 
 ## 同一台 Mac 的线路和其他服务
 
@@ -31,7 +51,7 @@
 
 ```json
 [
-  {"id":"home","kind":"route","name":"家中 Wi-Fi","url":"https://192.168.50.26:3443/m/"},
+  {"id":"home","kind":"route","name":"家中 Wi-Fi","url":"https://lan.example.com:3444/m/"},
   {"id":"us","kind":"route","name":"美国 VPS","url":"https://mobile.example.com/m/"},
   {"id":"second","kind":"computer","name":"第二台 Mac","url":"https://second.example.com/m/"},
   {"id":"dev","kind":"preview","name":"本地开发页面","url":"http://127.0.0.1:5173/"}
@@ -39,6 +59,12 @@
 ```
 
 完整管理设备还可以打开其他电脑、桌面网页和预览服务。不同 Mac 各自配对。`scripts/relay-https.js` 也可用于自己管理证书的入口，支持 SIGHUP 重载证书。
+
+## 正式域名的 iPhone 验收
+
+1. 在公网主屏幕图标打开同一会话。在家中 Wi-Fi 固定「家中 Wi-Fi」发一条可辨认的消息，再关闭 Wi-Fi、固定「美国 VPS」发第二条。核对两条各出现一次，并记录实际线路和握手时间。
+2. 改回「自动」。在断网时发送第三条，恢复蜂窝网络后核对同一会话补发一次。再让 Mac 实际睡眠、唤醒。待 VPS 回环端口和公网健康接口恢复后，重新打开原图标接着聊。
+3. 由真实会话各触发一次回复完成和一次计划评审。每次先停留在另一会话、划掉 PWA 并锁屏。点通知应直接回到目标会话，评审通知还应展开可提交的评审卡。在 Mac 确认收到批准。使用同一局域网 IP 图标的旧推送验收记录见[实施进度](MILESTONES.md)。
 
 ## 上游功能与候选发布
 
