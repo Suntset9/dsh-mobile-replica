@@ -1,5 +1,18 @@
 # 自有服务器与更新
 
+## 当前使用的 Cloudflare 多电脑入口
+
+`dsh.sunsetfield.xyz/m/` 的页面与 `/directory/v1/` 的加密地址目录部署在账号内的 `dsh-mobile-directory` Worker。家里 Mac 的移动 API 沿用已有命名隧道，家中 Wi-Fi 可以直连局域网 HTTPS。其他电脑在插件启动时自动取得各自的 Quick Tunnel 地址。手机首次配对时核对电脑公钥，随后使用保存的密钥读取地址公告并再次核验电脑身份。
+
+要发布挑选好的新版本，在家里 Mac 的现有副本目录运行下列命令。准备脚本从这台 Mac 的原数据目录取得已登记电脑的标识，将手机页面复制到部署目录，并生成 Wrangler 配置。可在部署前核对其中的域名、路由和静态资源，Cloudflare 登录只在发布电脑上使用。
+
+```sh
+node scripts/prepare-directory.js .local/deployment/cloudflare-worker
+pnpm dlx wrangler@4 deploy --config .local/deployment/cloudflare-worker/wrangler.json
+```
+
+将数据迁往另一台发布电脑时，应安全迁移原安装的 `home/storages/mobile-replica`，其中包含网关身份与地址目录密钥。普通新增电脑直接安装发行包，在手机上配对后自动登记。
+
 ## 美国 VPS 线路
 
 手机打开自有域名，VPS 上的 Caddy 提供 HTTPS。Mac 主动建立 SSH 反向隧道，VPS 只连接自己的回环端口。会话、模型凭据、配对密钥和工作区文件在 Mac。VPS 提供可执行的 PWA 页面，应由自己的账号管理。
