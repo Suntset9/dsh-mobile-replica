@@ -102,6 +102,9 @@ test('a tap navigates a suspended window, reopens an inert one and can read the 
   }
   await dispatch('push',{data:{json:()=>({title:'计划等待评审',sessionId})}});
   assert.equal(displayed.data.sessionId,sessionId);
+  const manifest = JSON.parse(readFileSync(new URL('../public/app.webmanifest',import.meta.url),'utf8'));
+  assert.equal(displayed.icon, manifest.icons.find(icon => icon.sizes === '192x192').src);
+  assert.equal(displayed.badge, '/m/whale-badge.png');
   assert.ok(JSON.parse(calls[0][1]).review);
   const notification = {tag:displayed.tag,close(){}};
   calls.length=0;

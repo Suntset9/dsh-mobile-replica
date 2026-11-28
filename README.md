@@ -10,7 +10,7 @@
 gh auth login
 gh repo clone Suntset9/dsh-mobile-replica
 cd dsh-mobile-replica
-git switch --detach v0.22.0
+git switch --detach v0.22.1
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```

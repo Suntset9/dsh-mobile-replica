@@ -1545,7 +1545,7 @@ function markUnread() {
   try {
     if (webPushActive || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     const latest = $('messages').lastElementChild?.innerText?.slice(0, 120) || 'Mac 那边回了一条消息';
-    new Notification('DSH Mobile', { body: latest, tag: 'dsh-reply' });
+    new Notification('DSH Mobile', { body: latest, tag: 'dsh-reply', icon: '/m/icon-192.png?v=whale', badge: '/m/whale-badge.png' });
   } catch { /* 通知不可用就当没有 */ }
 }
 // ——— 审批卡：手机在看时由手机作答（网关握着宿主的 approval/request 钩子）

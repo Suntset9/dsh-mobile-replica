@@ -66,11 +66,18 @@ button:active:not(:disabled), summary:active { background-color: var(--pill); }
 .search-icon::before { inset: 1px 4px 4px 1px; border-radius: 50%; border: 1.6px solid currentColor; }
 .search-icon::after { width: 7px; bottom: 2px; right: 0; height: 1.6px; background: currentColor; transform: rotate(45deg); }
 
+.brand-whale, .speaker::before {
+  display: inline-block; flex: none; background-color: currentColor;
+  -webkit-mask: url('/m/whale.svg') center / contain no-repeat;
+  mask: url('/m/whale.svg') center / contain no-repeat;
+}
+
 /* 配对页 */
 .pair-card{max-width:430px;margin:clamp(24px,9vh,90px) auto;padding:28px;background:var(--card);
   border:1px solid var(--line);border-radius:var(--r-lg)}
 .device-art{display:flex;align-items:center;height:58px;margin-bottom:20px}
-.mac{width:58px;height:38px;border:2px solid var(--ink);border-radius:8px;position:relative}
+.mac{display:grid;place-items:center;width:58px;height:38px;border:2px solid var(--ink);border-radius:8px;position:relative}
+.mac .brand-whale{width:28px;height:28px}
 .mac:after{content:"";position:absolute;left:20px;width:16px;height:4px;bottom:-6px;border-bottom:2px solid var(--ink)}
 .wire{width:34px;border-top:2px dashed var(--line);margin:0 8px}
 .phone{width:22px;height:38px;border:2px solid var(--ink);border-radius:7px}
@@ -102,7 +109,7 @@ details p{line-height:1.7} code{font-size:12px;background:var(--pill);padding:1p
 #thread:focus:not(:focus-visible) { outline: 0; }
 .empty { min-height: 100%; display: flex; align-items: center; justify-content: center; gap: 12px; }
 .empty h2 { margin: 0; font-size: clamp(23px, 6.4vw, 30px); font-weight: 580; letter-spacing: -.9px; }
-.empty img { filter: grayscale(1); width: 44px; height: 44px; border-radius: 13px; }
+.empty .brand-whale { width: 47px; height: 47px; }
 .older, .latest { display: block; background: var(--card); border: 1px solid var(--line); color: var(--pill-ink); border-radius: 24px; min-height: 44px; padding: 0 15px; font-size: 13px; }
 .older { margin: 0 auto 14px; }
 .latest { position: absolute; z-index: 1; bottom: 6px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow); white-space: nowrap; }
@@ -112,7 +119,7 @@ details p{line-height:1.7} code{font-size:12px;background:var(--pill);padding:1p
   background: var(--tint); color: var(--ink); white-space: pre-wrap; }
 .bubble.assistant { margin: 0 0 19px; }
 .speaker { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 7px; font-size: 12px; font-weight: 650; color: var(--pill-ink); letter-spacing: .015em; }
-.speaker::before { filter: grayscale(1); content: ""; width: 20px; height: 20px; border-radius: 6px; background: url('/m/icon-192.png') center / cover; }
+.speaker::before { content: ""; width: 21px; height: 21px; }
 .md { overflow-wrap: anywhere; min-width: 0; }
 .md p { margin: 0 0 10px; } .md > :last-child { margin-bottom: 0; }
 .md h3, .md h4, .md h5, .md h6 { margin: 16px 0 6px; font-size: 1em; }
@@ -233,7 +240,7 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
 .list-head, .list-head h2, .drawer-actions, .tabs, .tab-switch, .device-row, .workspace-group, .drawer-footer { display: flex; align-items: center; }
 .list-head { position: relative; z-index: 2; flex: none; justify-content: space-between; min-height: 48px; padding-left: 6px; }
 .list-head h2 { gap: 8px; margin: 0; white-space: nowrap; color: var(--ink); font-size: 18px; font-weight: 680; letter-spacing: -.045em; }
-.list-head img { width: 24px; height: 24px; border-radius: 7px; filter: grayscale(1); }
+.list-head .brand-whale { width: 27px; height: 27px; }
 .drawer-actions { flex: none; }
 .round-tool { color: var(--ink); background: radial-gradient(circle, var(--pill) 0 15px, transparent 16px); }
 .round-tool .line-icon { width: 17px; height: 17px; }
@@ -314,7 +321,7 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
   .list-sheet { padding-inline: max(7px, env(safe-area-inset-left)) 7px; }
   .list-head { padding-left: 3px; }
   .list-head h2 { gap: 5px; font-size: 16px; }
-  .list-head img { width: 21px; height: 21px; }
+  .list-head .brand-whale { width: 23px; height: 23px; }
   .chat-row { padding-left: 22px; }
   .chat-row .row-archive { display: none; }
   #device-toggle { gap: 5px; }
