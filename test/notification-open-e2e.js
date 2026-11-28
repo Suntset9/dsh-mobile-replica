@@ -68,8 +68,8 @@ await withPhoneHost(async ({client,store,base:upstream,a}) => {
     await page.locator('.list-tools summary').click();
     await page.locator('#selfcheck').click();
     await page.locator('#sheet[open]').waitFor();
-    assert.match(await page.locator('#sheet-title').textContent(), /手机页面 0\.21\.3/);
-    assert.match(await page.locator('#sheet-list').innerText(),/后台通知版本\s*0\.21\.3/);
+    assert.match(await page.locator('#sheet-title').textContent(), /手机页面 0\.21\.4/);
+    assert.match(await page.locator('#sheet-list').innerText(),/后台通知版本\s*0\.21\.4/);
     await page.goto(base+'/m/');
     await selected('之前打开的会话');
     // If iOS restores its start URL with neither link nor click, an explicit recovery action
@@ -92,7 +92,10 @@ await withPhoneHost(async ({client,store,base:upstream,a}) => {
     await client.questions(target);
     await client.send(target,'fixture-long-review',crypto.randomUUID());
     await until(async()=>(await client.questions(target)).items.length,'真实宿主评审卡');
-    await page.goto(base+'/m/open/'+target+'#session='+target);
+    // iOS may retain focus in the previous conversation's composer while foregrounding the app.
+    await page.locator('#text').fill('保留原对话草稿');
+    await page.locator('#text').focus();
+    await page.evaluate(id=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{kind:'push-open',sessionId:id}})),target);
     const sheet=page.locator('#plan-review[open]'), body=sheet.locator('.review-body');
     await sheet.waitFor();
     const submit=sheet.getByRole('button',{name:'提交评审'});

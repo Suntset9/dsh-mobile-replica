@@ -14,8 +14,8 @@ import { saveHistory, historyKey, clearHistory } from './offline-history.js';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
-import { questionCards, renderQueue } from './interactions.js?v=0.21.3';
-import { notificationOpen } from './notification-open.js?v=0.21.3';
+import { questionCards, renderQueue } from './interactions.js?v=0.21.4';
+import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 
 const $ = id => document.getElementById(id);
@@ -687,7 +687,7 @@ const notification = notificationOpen({
       if (dialog.id !== 'plan-review' || current?.id !== id) dialog.close();
     }
     if (current?.id !== id) select(target);
-    else questionView.openPlan();
+    questionView.revealPlan();
     return true;
   },
   refresh: () => client.info ? refresh() : Promise.resolve(),
@@ -1500,12 +1500,10 @@ async function pushWorkerVersion(registration) {
     try { reg.active.postMessage({kind:'push-worker-version'},[channel.port2]); } catch { finish(''); }
   });
 }
-async function registerPush(subscription, generation, workerVersion) {
-  const supportsNavigation = workerVersion ?? await pushWorkerVersion();
+async function registerPush(subscription, generation) {
   if (generation !== authGeneration) return;
   const {endpoint, keys} = subscription.toJSON();
-  await client.pushSubscribe({ endpoint, keys, agent: navigator.userAgent.slice(0,120),
-    ...(supportsNavigation ? {appOrigin:location.origin} : {}) });
+  await client.pushSubscribe({ endpoint, keys, agent: navigator.userAgent.slice(0,120) });
   if (generation === authGeneration) webPushActive = true;
 }
 
@@ -1517,15 +1515,12 @@ async function restorePush() {
     if (!local || generation !== authGeneration) return;
     const status = await client.call('push/status', {endpoint:local.endpoint});
     if (generation !== authGeneration || status.lastTest?.state === 'expired') return;
-    if (status.subscriptions) {
-      webPushActive = true;
-      if (!Object.hasOwn(status,'navigationOrigin') || location.protocol !== 'https:' || status.navigationOrigin === location.origin) return;
-    }
+    if (status.subscriptions) { webPushActive = true; return; }
     const {publicKey} = await client.pushKey();
-    const workerVersion = await pushWorkerVersion(reg);
-    if (publicKey && samePushKey(local, publicKey) && (workerVersion || !status.subscriptions)) await registerPush(local, generation, workerVersion);
+    if (publicKey && samePushKey(local, publicKey)) await registerPush(local, generation);
   } catch { /* Opening notification settings offers an explicit retry. */ }
 }
+
 navigator.serviceWorker?.addEventListener('controllerchange', () => {
   if (client.info && globalThis.Notification?.permission === 'granted') void restorePush();
 });

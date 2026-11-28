@@ -75,7 +75,8 @@ export function notificationOpen({ selectSession, refresh, showRecovery }) {
     if (here !== revision) return;
     const next = explicit || pending || (key !== applied && valid(clicked) ? clicked : '');
     if (next) {
-      pending = next; receipt = clicked === next ? key : '';
+      // An explicit tap supersedes an earlier leftover receipt, even when it names another chat.
+      pending = next; receipt = key;
       if (!apply() && reload) await refresh();
       return;
     }

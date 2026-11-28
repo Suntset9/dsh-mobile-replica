@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -98,25 +98,28 @@ test('测试推送只发给请求设备', async () => {
   } finally {globalThis.fetch=original;}
 });
 
-test('Apple can open a session from the encrypted payload without running JavaScript', async () => {
-  const push = createPush({stateRoot:mkdtempSync(join(tmpdir(),'replica-native-push-'))});
+test('reply and review use the same worker click path for Apple subscriptions registered by 0.21.3', async () => {
+  const root = mkdtempSync(join(tmpdir(),'replica-click-push-'));
+  const push = createPush({stateRoot:root});
   const browser = browserSubscription();
-  push.subscribe({...browser, device:'iphone', appOrigin:'https://phone.example:3443'});
-  const original = globalThis.fetch;
-  let message;
+  push.subscribe({...browser, device:'iphone'});
+  const file = join(root,'push','subscriptions.json'), entries = JSON.parse(readFileSync(file));
+  entries[0].appOrigin = 'https://phone.example:3443';
+  writeFileSync(file,JSON.stringify(entries));
+  const original = globalThis.fetch, delivered = [];
   try {
-    globalThis.fetch = async (url, request) => {
-      message = JSON.parse(decrypt(browser,request.body));
+    globalThis.fetch = async (_url,request) => {
+      delivered.push(JSON.parse(decrypt(browser,request.body)));
       return new Response(null,{status:201});
     };
-    await push.notify({title:'计划等待评审',sessionId:'session-review',tag:'question-1'},'iphone');
-    assert.equal(message.web_push,8030); assert.equal(message.mutable,true);
-    assert.equal(message.notification.navigate,'https://phone.example:3443/m/open/session-review#session=session-review');
-    assert.deepEqual(message.notification.data,{sessionId:'session-review'});
-    assert.equal(message.notification.tag,'dsh:session-review:question-1');
-    push.subscribe({...browser,device:'iphone',appOrigin:'https://phone.example/path'});
-    await push.notify({sessionId:'session-review'},'iphone');
-    assert.equal(message.web_push,undefined);
+    const sessionId = 'session-locked';
+    for (const [title,tag] of [['会话有新回复','reply-42'],['计划等待评审','question-1']]) {
+      await push.notify({title,tag,sessionId},'iphone');
+    }
+    assert.deepEqual(delivered.map(m=>[m.sessionId,m.title,m.tag]),[
+      [sessionId,'会话有新回复','reply-42'],[sessionId,'计划等待评审','question-1'],
+    ]);
+    assert.ok(delivered.every(m=>!('web_push' in m) && !('notification' in m)));
   } finally { globalThis.fetch = original; }
 });
 

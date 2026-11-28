@@ -12,7 +12,7 @@ function element(tag, text, className) {
 export function questionCards(container, submit, dialog) {
   const forms = new Map();
   const content = dialog.querySelector('#plan-content');
-  let active = '';
+  let active = '', revealNext = false;
   function openPlan(id) {
     const entry = id ? forms.get(id) : [...forms.values()].find(row => row.plan);
     if (!entry?.plan || (dialog.open && active === entry.id)) return;
@@ -106,7 +106,10 @@ export function questionCards(container, submit, dialog) {
     return {id:item.id, form, trigger, plan};
   }
   return {
-    openPlan,
+    revealPlan() {
+      if ([...forms.values()].some(row => row.plan)) openPlan();
+      else revealNext = true;
+    },
     show(items) {
       const ids = new Set(items.map(item => item.id));
       for (const [id, entry] of forms) if (!ids.has(id)) {
@@ -119,7 +122,10 @@ export function questionCards(container, submit, dialog) {
         if (entry.plan && !first) first = entry;
       }
       container.hidden = !forms.size;
-      if (first && !document.hidden && !document.querySelector('dialog[open]') &&
+      if (revealNext) {
+        revealNext = false;
+        openPlan();
+      } else if (first && !document.hidden && !document.querySelector('dialog[open]') &&
           !document.activeElement?.matches('textarea, input:not([type=button])')) openPlan(first.id);
     },
   };
