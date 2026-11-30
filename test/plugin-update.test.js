@@ -4,7 +4,7 @@ import {mkdtemp,mkdir,rm,writeFile,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import test from 'node:test';
-import {desktopUpdater} from '../lib/plugin-update.js';
+import {desktopUpdater,installManagedBundle} from '../lib/plugin-update.js';
 import {computerPushRegistration,removeComputerPush} from '../public/push-registration.js';
 
 test('each paired computer keeps its own push key and the original iPhone subscription survives switching and removal',async()=>{
@@ -44,11 +44,12 @@ test('desktop updater verifies owner signature and bytes, rolls back failed acti
   const {publicKey:key,privateKey}=generateKeyPairSync('ed25519'),bytes=Buffer.from('verified installer payload');
   const manifest=Buffer.from(JSON.stringify({name,version:target,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}));
   const signature=sign(null,manifest,privateKey).toString('base64');
-  let invalid=false,tamper=false,busy=false,fail=false,offline=false,installs=[];
+  let invalid=false,tamper=false,busy=false,fail=false,offline=false,refuse=false,restart=false,installs=[];
   const updater=desktopUpdater({root,home,version,source,key,check:async()=>({latest:target,available:true,unavailable:offline}),busy:async()=>busy,
-    activate:async v=>{if(fail && v===target)throw Error('gateway did not start');return true;},
+    activate:async (v,port,installation)=>{if(fail && v===target)throw Error('gateway did not start');return installation?.application!=='restart-required';},
     read:async url=>url.endsWith('.json')?JSON.stringify({manifest:manifest.toString('base64'),signature:invalid?'x':signature}):tamper?Buffer.from('modified'):bytes,
-    install:async archive=>{installs.push(archive);await pkg(archive.includes('restore-')?version:target);}});
+    install:async archive=>{installs.push(archive);if(refuse)throw Error('install refused');await pkg(archive.includes('restore-')?version:target);
+      return {application:restart?'restart-required':'applied'};}});
   async function run(){await updater.start(target,1234);await updater.settled();return updater.status();}
   offline=true;await assert.rejects(updater.start(target),{status:503});offline=false;
   assert.equal(updater.status().phase,'idle');
@@ -56,8 +57,30 @@ test('desktop updater verifies owner signature and bytes, rolls back failed acti
   tamper=true;assert.match((await run()).problem,/摘要/);tamper=false;
   busy=true;const blocked=await run();assert.match(blocked.problem,/会话/);assert.equal(blocked.target,target);busy=false;assert.equal(installs.length,0);
   fail=true;assert.equal((await run()).phase,'rolled-back');assert.equal(installs.length,2);fail=false;
+  refuse=true;assert.equal((await run()).phase,'failed');assert.equal(installs.length,3);refuse=false;
+  const manual=desktopUpdater({root,home,version:target,source});
+  assert.equal(manual.status().phase,'failed');
+  await pkg(target);
+  assert.equal(manual.status().phase,'done');assert.ok(manual.status().log.some(line=>line.includes('refused')));
+  await pkg('0.24.2');
+  assert.equal(desktopUpdater({root,home,version:'0.24.2',source}).status().phase,'idle');
+  await pkg(version);
+  restart=true;assert.equal((await run()).phase,'restart');assert.equal(manual.status().phase,'done');
+  await pkg(version);restart=false;
   assert.equal((await run()).phase,'done');
   assert.equal(JSON.parse(await readFile(join(profile,'.dsh-mobile-replica-root.json'))).root,root);
   assert.equal(JSON.parse(await readFile(join(source,'package.json'))).version,target);
   await assert.rejects(updater.start('1.1.1'),/最新稳定版/);
+});
+
+test('the desktop delegates activation to the public Harness install transaction',async()=>{
+  const spec='/release/dsh-mobile-replica.tgz';
+  let outcome;
+  const manager={installBundle:async input=>{assert.equal(input,spec);return outcome;}};
+  for(const application of ['applied','restart-required']){
+    outcome={application};assert.equal(await installManagedBundle(manager,spec),outcome);
+  }
+  outcome={application:'failed',error:{code:'operation-error',diagnostic:'details from Harness'}};
+  await assert.rejects(installManagedBundle(manager,spec),/details from Harness/);
+  outcome={application:'cancelled'};await assert.rejects(installManagedBundle(manager,spec),/cancelled/);
 });
