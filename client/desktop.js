@@ -1,7 +1,7 @@
 // The desktop shell owns navigation. The main slot and loopback settings page share one view.
 import { mountGateway } from '../public/settings.js';
 import gatewayStyles from '../public/settings.css';
-import whaleIcon from '../public/whale.svg';
+import whaleSvg from '../public/whale.svg';
 
 window.__ModuleLoader__.load({
   id: 'dsh-mobile-replica',
@@ -124,11 +124,10 @@ window.__ModuleLoader__.load({
     }
 
     function NavIcon() {
-      const mask = 'url("'+whaleIcon+'") center / contain no-repeat';
+      // Static artwork from this package. The sidebar supplies its foreground color.
       return h('span', {
-        'aria-hidden': true,
-        style: { display: 'inline-block', width: 20, height: 20, flexShrink: 0,
-          backgroundColor: 'currentColor', WebkitMask: mask, mask },
+        className: 'dsh-gateway-nav-icon', 'aria-hidden': true,
+        dangerouslySetInnerHTML: {__html: whaleSvg},
       });
     }
 

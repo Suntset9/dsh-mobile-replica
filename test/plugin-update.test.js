@@ -73,6 +73,31 @@ test('desktop updater verifies owner signature and bytes, rolls back failed acti
   await assert.rejects(updater.start('1.1.1'),/最新稳定版/);
 });
 
+test('a manual upgrade supersedes an earlier restart prompt and preserves its history', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'replica-update-history-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  const home = join(root, 'home');
+  const installed = join(home, 'profiles', 'desktop', 'node_modules', 'dsh-mobile-replica');
+  const updates = join(root, 'updates');
+  await mkdir(installed, {recursive:true});
+  await mkdir(updates);
+  const record = join(updates, 'status.json');
+  const history = ['已安装 v0.24.3，正在核对网关', '安装已完成，重新打开 DeepSeek Harness 后生效'];
+  const pending = {phase:'restart', previous:'0.24.2', target:'0.24.3', log:history};
+  const diskVersion = version => writeFile(join(installed,'package.json'), JSON.stringify({version}));
+  const status = version => desktopUpdater({home, root, version}).status();
+  await writeFile(record, JSON.stringify(pending));
+  await diskVersion('0.24.3');
+  assert.equal(status('0.24.2').phase, 'restart');
+  assert.equal(status('0.24.3').phase, 'done');
+  await diskVersion('0.24.4');
+  assert.equal(status('0.24.4').phase, 'idle');
+  assert.deepEqual(status('0.24.4').log, history);
+  assert.deepEqual(JSON.parse(await readFile(record)), pending);
+  await diskVersion('0.24.2');
+  assert.equal(status('0.24.2').phase, 'idle');
+});
+
 test('the desktop delegates activation to the public Harness install transaction',async()=>{
   const spec='/release/dsh-mobile-replica.tgz';
   let outcome;

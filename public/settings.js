@@ -14,7 +14,7 @@ const layout = `
       <span data-field="check-state" role="status"></span>
       <button type="button" class="gw-primary" data-field="update" hidden>安装新版</button>
       <span data-field="update-state" role="status"></span>
-      <details data-field="update-history" hidden><summary>更新日志</summary><pre data-field="update-log"></pre><button type="button" class="gw-text" data-field="copy-log">复制日志</button></details>
+      <details data-field="update-history" hidden><summary>更新历史</summary><pre data-field="update-log"></pre><button type="button" class="gw-text" data-field="copy-log">复制日志</button></details>
     </section>
     <div class="gw-error" data-field="load-error" role="alert" hidden>
       <span data-field="error-message"></span><button type="button" class="gw-text" data-field="retry">重试</button>
@@ -175,11 +175,13 @@ export function mountGateway(root) {
     const phase=status?.update?.phase;
     const active=['starting','downloading','verifying','installing','activating'].includes(phase);
     const log=status?.update?.log || [];
+    const needsAttention = active || ['restart','failed','rolled-back'].includes(phase);
+    const updateMessage = installError || (needsAttention ? status.update.message || log.at(-1) : '') || '';
     ui.update.hidden=!status?.canUpdate || !latest?.available || latest.unavailable || phase==='restart' || status.version===latest.latest;
-    ui['update-section'].hidden=ui.update.hidden && !log.length && !ui['check-state'].textContent && !installError;
+    ui['update-section'].hidden=ui.update.hidden && !log.length && !ui['check-state'].textContent && !updateMessage;
     ui.update.disabled=installing || active;
     ui.update.textContent=active ? '正在更新…' : '安装 v'+(latest?.latest || '');
-    ui['update-state'].textContent=installError || status?.update?.message || log.at(-1) || '';
+    ui['update-state'].textContent=updateMessage;
     ui['update-history'].hidden=!log.length;
     ui['update-log'].textContent=log.join('\n');
   }
@@ -238,7 +240,9 @@ export function mountGateway(root) {
     ui.host.textContent = data.hostId ? data.hostId.slice(0, 12) : '—';
     ui.host.title = data.hostId || '';
     ui.protocol.textContent = data.protocol || '—';
-    ui.gen.disabled = generating || !!(data.network && !data.network.origin);
+    const waitingForTunnel = !!(data.network && !data.network.origin);
+    ui.gen.disabled = generating || waitingForTunnel;
+    ui.gen.textContent = waitingForTunnel ? '等待公网连接' : pair ? '重新生成' : '生成配对码';
     const devices = data.devices || [];
     const present = new Set(devices.map(d => d.id));
     for (const [id, row] of rows) {

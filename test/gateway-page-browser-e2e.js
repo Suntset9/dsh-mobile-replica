@@ -25,13 +25,19 @@ const next = [version[0], version[1], version[2]+1].join('.');
 const newer = [version[0], version[1], version[2]+2].join('.');
 const publish = tag => writeFile(feed, JSON.stringify(tag && 'v'+tag));
 const sessionTitle = '网关界面验收会话';
+const previousRestart = '安装已完成，重新打开 DeepSeek Harness 后生效';
 let child, exited, browser, page;
 let output = '';
 const model = await localModel();
 
 try {
-  for (const dir of [workspace, modules, join(home, 'storages')]) await mkdir(dir, {recursive:true});
+  for (const dir of [workspace, modules, join(home, 'storages'), join(root,'updates')]) await mkdir(dir, {recursive:true});
+  await symlink(profile, join(home,'profiles','desktop'), 'junction');
   await symlink(repo, join(modules, 'dsh-mobile-replica'), 'junction');
+  // The earlier plugin update requested a restart. Harness then installed this newer build itself.
+  await writeFile(join(root,'updates','status.json'), JSON.stringify({
+    phase:'restart', previous:'0.24.2', target:'0.24.3', log:['已安装 v0.24.3',previousRestart],
+  }));
   await writeFile(join(profile, 'package.json'), JSON.stringify({
     name: 'gateway-ui-fixture', private: true, dependencies:{'dsh-mobile-replica':'file:'+repo},
     dsh: {profile: {bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-mobile-replica']}},
@@ -101,6 +107,17 @@ try {
   await page.goto(entry);
   const nav = page.getByText('手机网关',{exact:true}).first();
   await nav.waitFor();
+  const whale = page.locator('.dsh-gateway-nav-icon svg path');
+  await whale.waitFor();
+  for (const colorScheme of ['light','dark']) {
+    await page.emulateMedia({colorScheme});
+    assert.ok(await whale.evaluate(path => {
+      const bounds = path.getBoundingClientRect();
+      return bounds.width > 10 && bounds.height > 10 && getComputedStyle(path).fill === getComputedStyle(path).color &&
+        path.isPointInFill(new DOMPoint(20,25)) && !path.isPointInFill(new DOMPoint(0,0));
+    }), colorScheme+' sidebar draws the whale silhouette in the current text color');
+  }
+  await page.emulateMedia({colorScheme:'light'});
   const welcome = page.getByRole('dialog').filter({hasText:'预览版说明'});
   if (await welcome.waitFor({timeout:2000}).then(() => true, () => false)) {
     await welcome.getByRole('button', {name:'继续', exact:true}).click();
@@ -143,8 +160,25 @@ try {
   await manual.click(); await main.getByText('无法检查 GitHub，请稍后重试').waitFor();
   await publish(installed);
   await manual.click(); await main.getByText('当前 v'+installed+'，没有可用更新').waitFor();
+  assert.equal(await main.locator('[data-field="update-state"]').textContent(),'');
+  assert.equal(await main.getByText(previousRestart,{exact:false}).isVisible(),false);
+  const history = main.getByText('更新历史',{exact:true});
+  await history.click();
+  assert.ok((await main.locator('[data-field="update-log"]').innerText()).includes(previousRestart));
+  await history.click();
+  await page.route('**/m/panel/status', async route => {
+    const response = await route.fetch();
+    return route.fulfill({response, json:{...await response.json(), network:{status:'隧道已断开，正在重连'}}});
+  }, {times:1});
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const waiting = main.getByRole('button',{name:'等待公网连接'});
+  await waiting.waitFor();
+  assert.ok(await waiting.isDisabled());
+  await main.getByRole('button',{name:'生成配对码'}).waitFor();
+  assert.ok(await main.getByRole('button',{name:'生成配对码'}).isEnabled());
   await publish(newer);
   await manual.click(); await main.getByText('发现新版 v'+newer).waitFor();
+  assert.ok(await main.getByRole('button',{name:'安装 v'+newer}).isEnabled());
   await notice.getByRole('button',{name:'安装 v'+newer}).waitFor();
   assert.deepEqual(installs, []);
   await sidebarChat.click();
