@@ -9,6 +9,11 @@ const layout = `
       <div class="gw-release"><span class="gw-version" data-field="version" title="当前运行的网关版本"></span>
         <a data-field="release" href="https://github.com/Suntset9/dsh-mobile-replica/releases/latest" target="_blank" rel="noopener noreferrer">GitHub 发行版</a></div>
     </header>
+    <section class="gw-update" data-field="update-section" hidden aria-label="插件更新">
+      <button type="button" class="gw-primary" data-field="update" hidden>安装新版</button>
+      <span data-field="update-state" role="status"></span>
+      <details data-field="update-history" hidden><summary>更新日志</summary><pre data-field="update-log"></pre><button type="button" class="gw-text" data-field="copy-log">复制日志</button></details>
+    </section>
     <div class="gw-error" data-field="load-error" role="alert" hidden>
       <span data-field="error-message"></span><button type="button" class="gw-text" data-field="retry">重试</button>
     </div>
@@ -51,6 +56,7 @@ const layout = `
         <div data-field="entry-row" hidden><dt>手机主屏幕入口</dt><dd data-field="entry"></dd></div>
         <div data-field="lan-row" hidden><dt>局域网入口</dt><dd data-field="lan"></dd></div>
         <div data-field="lan-ip-row" hidden><dt>当前局域网监听</dt><dd data-field="lan-ip"></dd></div>
+        <div data-field="cert-row" hidden><dt>iPhone 局域网信任证书</dt><dd><a href="/m/panel/lan-certificate" download="DSH-Mobile-LAN.cer">导出此电脑的证书</a></dd></div>
         <div><dt>默认工作区</dt><dd data-field="workspace">—</dd></div>
         <div><dt>电脑编号</dt><dd data-field="host">—</dd></div>
         <div><dt>协议</dt><dd data-field="protocol">—</dd></div>
@@ -91,6 +97,7 @@ export function mountGateway(root) {
   }
   const life = new AbortController();
   const rows = new Map();
+  let latest, installing=false;
   let status, pair, generating = false, refreshId = 0, pollTimer, clock;
 
   async function request(action, body) {
@@ -161,8 +168,30 @@ export function mountGateway(root) {
     } };
   }
 
+  function renderUpdate() {
+    const phase=status?.update?.phase;
+    const active=['starting','downloading','verifying','installing','activating'].includes(phase);
+    const log=status?.update?.log || [];
+    ui['update-section'].hidden=!status?.canUpdate || (!latest?.available && !log.length);
+    ui.update.hidden=!latest?.available || phase==='restart' || status?.version===latest?.latest;
+    ui.update.disabled=installing || active;
+    ui.update.textContent=active ? '正在更新…' : '安装 v'+(latest?.latest || '');
+    ui['update-state'].textContent=status?.update?.message || log.at(-1) || '';
+    ui['update-history'].hidden=!log.length;
+    ui['update-log'].textContent=log.join('\n');
+  }
+  ui.update.onclick=async () => {
+    if (!latest?.available || installing) return;
+    installing=true;renderUpdate();
+    try { status.update=await request('update',{version:latest.latest});renderUpdate(); await refresh(); }
+    catch(e) { ui['update-state'].textContent=e.message; }
+    finally { installing=false;ui.update.disabled=false;schedule(); }
+  };
+  ui['copy-log'].onclick=()=>navigator.clipboard.writeText(ui['update-log'].textContent)
+    .then(()=>{ui['copy-log'].textContent='已复制';}).catch(()=>{ui['update-log'].focus();});
   function renderStatus(data) {
-    status = data;
+    status = data;renderUpdate();
+    ui['cert-row'].hidden=!(data.network?.platform==='win32' && data.lanAddresses?.length);
     ui.version.textContent = data.version ? 'v' + data.version : '';
     ui.connection.textContent = [data.network?.label, data.network?.status].filter(Boolean).join(' · ') || '本机网关';
     ui.dot.hidden = !data.network?.origin;
@@ -192,7 +221,7 @@ export function mountGateway(root) {
 
   function schedule() {
     clearTimeout(pollTimer);
-    if (!life.signal.aborted && !document.hidden && (pair || (status?.network && !status.network.origin)))
+    if (!life.signal.aborted && !document.hidden && (pair || status?.canUpdate || status?.network?.platform==='win32' || (status?.network && !status.network.origin)))
       pollTimer = setTimeout(refresh, 3000);
   }
   async function refresh() {
@@ -249,6 +278,7 @@ export function mountGateway(root) {
   ui.retry.onclick = refresh;
   void request('release').then(info => {
     if (life.signal.aborted || !info.latest) return;
+    latest=info;renderUpdate();
     if (info.available) {
       ui.release.textContent = '有新版 v'+info.latest+' ↗';
       ui.release.classList.add('gw-release-new');

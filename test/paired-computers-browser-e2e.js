@@ -15,13 +15,15 @@ await withPhoneHost(home => withPhoneHost(async other => {
   const cert = join(home.root, 'cert.pem'), key = join(home.root, 'key.pem');
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert], {stdio:'ignore'});
   const tls = {cert:await readFile(cert), key:await readFile(key)};
-  const originalData = process.env.REPLICA_DATA, servers = [], origins = [];
+  const originalData = process.env.REPLICA_DATA, servers = [], origins = [], sessions = [];
   let browser;
   try {
     process.env.REPLICA_DATA = home.root;
     for (const [i, host] of machines.entries()) {
       const chat = await host.client.newSession(host.a);
+      await host.client.send(chat.id,names[i],crypto.randomUUID());
       await host.client.rename(chat.id,names[i]);
+      sessions.push(chat.id);
       const server = https.createServer(tls);
       server.listen(0,'127.0.0.1'); await once(server,'listening');
       const origin = 'https://127.0.0.1:' + server.address().port;
@@ -126,6 +128,18 @@ await withPhoneHost(home => withPhoneHost(async other => {
     await page.locator('#sheet-close').tap();
     await alternate.tap();
     await page.locator('#chats .chat-main').filter({hasText:names[0]}).waitFor();
+    // Cold start on a different computer, then a live tap back. No extra pairing and no stale chat.
+    const selected=async i=>{
+      await page.waitForFunction(title=>document.getElementById('title').textContent===title,names[i]);
+      await page.locator('#messages .bubble.user').getByText(names[i],{exact:true}).first().waitFor();
+    };
+    await page.close();page=await ctx.newPage();
+    await page.goto(shell+'open/'+sessions[1]+'?computer='+other.store.hostId);
+    await selected(1);
+    await page.evaluate(data=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data})),
+      {kind:'push-open',sessionId:sessions[0],hostId:home.store.hostId});
+    await selected(0);
+    console.log('PASS '+engine+' cold and live cross-computer notification opens reached the matching conversation and message');
     console.log('PASS '+engine+' kept both computers through legacy migration, in-app QR pairing, an old list overwrite, a late 401, reopening and two-way switching');
   } finally {
     await browser?.close();

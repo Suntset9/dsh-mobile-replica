@@ -77,7 +77,7 @@ try {
     ? {executablePath:process.env.REPLICA_BROWSER_PATH} : {})});
   page = await browser.newPage({viewport:{width:1180,height:880},locale:'zh-CN'});
   page.setDefaultTimeout(9000);
-  await page.route('**/m/panel/release', route => route.fulfill({json:{installed:'0.23.9',latest:'0.24.0',available:true}}));
+  await page.route('**/m/panel/release', route => route.fulfill({json:{installed:'0.24.0',latest:'0.24.1',available:true,canUpdate:true}}));
   await page.goto(entry);
   const nav = page.getByText('手机网关',{exact:true}).first();
   await nav.waitFor();
@@ -95,7 +95,7 @@ try {
   await nav.click();
   const main = page.locator('.dsh-gateway-frame');
   await main.getByRole('heading',{name:'手机网关',exact:true}).waitFor();
-  await main.getByRole('link',{name:'有新版 v0.24.0'}).waitFor();
+  await main.getByRole('link',{name:'有新版 v0.24.1'}).waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
   await main.getByRole('button',{name:'生成配对码'}).click();
   await main.locator('[data-field="pair-result"]').waitFor({state:'visible'});
@@ -145,9 +145,17 @@ try {
   await page.getByText('插件',{exact:true}).first().click();
   await page.locator('[data-plugin-package="dsh-mobile-replica"]').click();
   const detail = page.locator('[data-plugin-detail="dsh-mobile-replica"]');
-  const release = detail.getByRole('link',{name:'有新版 v0.24.0'});
+  const release = detail.getByRole('link',{name:'有新版 v0.24.1'});
   await release.waitFor();
   assert.equal(await release.getAttribute('href'),'https://github.com/Suntset9/dsh-mobile-replica/releases/latest');
+  let requested;
+  await page.route('**/m/panel/update',route=>{
+    requested=route.request().postDataJSON().version;
+    return route.fulfill({status:202,json:{phase:'starting'}});
+  });
+  await detail.getByRole('button',{name:'安装 v0.24.1'}).click();
+  await detail.getByRole('status').getByText(/已提交/).waitFor();
+  assert.equal(requested,'0.24.1');
   assert.ok((await detail.innerText()).includes('在 iPhone 上查看和继续 DeepSeek Harness 桌面会话。'));
   await page.goto(base+'/m/settings.html');
   const standalone = page.locator('[data-standalone-gateway]');

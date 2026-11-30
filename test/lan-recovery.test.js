@@ -3,8 +3,15 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
 import { createLanHandler } from '../lib/lan-proxy.js';
+
+function loadWorker(globals) {
+  const context = createContext(globals);
+  const run = file => runInContext(readFileSync(new URL('../public/'+file,import.meta.url),'utf8'),context);
+  globals.importScripts = url => run(new URL(url,'https://worker.test').pathname.split('/').at(-1));
+  run('sw.js');
+}
 
 async function listen(server) {
   server.listen(0, '127.0.0.1');
@@ -74,8 +81,8 @@ test('installed PWA keeps its cached homepage on 503 and leaves API errors to th
   let listener;
   const origin = 'https://phone.test';
   const cache = { match: async () => new Response('cached shell'), put: assert.fail };
-  runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
-    self: { location: { origin }, addEventListener(name, fn) { if (name === 'fetch') listener = fn; } },
+  loadWorker({
+    self: { location: { origin }, registration:{scope:origin+'/m/'}, addEventListener(name, fn) { if (name === 'fetch') listener = fn; } },
     URL, Response, caches: { open: async () => cache }, fetch: async () => new Response('', { status: 503 }),
   });
   let result;
@@ -92,13 +99,13 @@ test('a tap navigates a suspended window, reopens an inert one and can read the 
   let displayed, windows = [];
   const self = {
     location:{origin}, addEventListener:(name,handler)=>events.set(name,handler),
-    registration:{showNotification:async (title,options)=>{displayed = options;}},
+    registration:{scope:origin+'/m/',showNotification:async (title,options)=>{displayed = options;}},
     clients:{matchAll:async()=>windows, openWindow:async url=>{calls.push(['open',url]);}},
   };
   const caches = {open:async name=>({
     keys:async()=>[], put:async (key,res)=>{calls.push([name,await res.text()]);},
   })};
-  runInNewContext(readFileSync(new URL('../public/sw.js',import.meta.url),'utf8'), {
+  loadWorker({
     self,URL,Response,caches,crypto:globalThis.crypto,MessageChannel,setTimeout,clearTimeout,
   });
   async function dispatch(name, fields) {

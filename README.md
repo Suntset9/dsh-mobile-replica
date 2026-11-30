@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.23.9 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.23.9/dsh-mobile-replica-0.23.9.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.0 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.0/dsh-mobile-replica-0.24.0.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -17,7 +17,15 @@
 
 手机网页和加密地址目录在自己的 Cloudflare Worker 上。家里 Mac 沿用已有命名隧道，新电脑由插件自动下载并校验 Cloudflare 官方的 cloudflared，启动独立的 Quick Tunnel。聊天加密数据经所选电脑的线路传送，Quick Tunnel 用 WebSocket 传流。Cloudflare 将 Quick Tunnel 定位为测试服务，不承诺可用性。[Cloudflare Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
 
-从 0.23.9 起，打开「手机网关」或本插件详情会匿名检查本仓库的稳定 GitHub Release。有更高版本时显示「有新版」，点击可查看发布说明与安装包。检查结果缓存 15 分钟，安装由使用者发起。安装脚本生成的 `file:` 安装按本地目录管理。使用 ZIP 的电脑更新时退出桌面端，把选定版本解压到原插件目录，再运行安装器。发行版在当前用户目录下的 `.dsh-mobile-replica` 保存身份。使用 Git 的旧安装继续使用原数据目录。每台电脑各自维护这份数据，升级沿用配对。
+从 0.24.0 起，在桌面「手机网关」点「安装 v…」可安装本仓库的下一版。网关等会话空闲，核对发行签名与 SHA-256，通过 Harness 安装并检查运行版本。旧宿主提示重启时重新打开桌面端即可。更新过程、结果和可复制的日志在同一页。0.23.7 和 0.23.9 需要首次手动升级。GitHub 来源可用 Harness 自带的 CLI 安装指定版本。
+
+```sh
+dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.0
+```
+
+Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端口 3443 被占用时顺次试到 3450。电脑面板显示固定的 `.local` 名称和当前地址。首次走家中 Wi-Fi，可在 Windows 面板导出此电脑的局域网证书，传到 iPhone 安装，并在「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。如果 Windows 询问防火墙访问权限，选择家庭专用网络。5G 使用现有 Cloudflare 线路，直接扫码即可。
+
+在 iPhone 的同一个主屏幕图标里，分别选 Mac 和 Windows，各进入一次「后台推送」并开启。各台电脑保管自己的推送签名密钥。点锁屏通知会切到发出通知的电脑和会话。原来已在 Mac 开启的通知可继续使用。
 
 ## 在 Mac 从源码安装桌面插件
 
@@ -26,7 +34,7 @@
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.23.9
+git switch --detach v0.24.0
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```
@@ -67,7 +75,7 @@ node scripts/start.js
 
 ### 从 iPhone 添加工作区
 
-打开对话列表，点「添加工作区」。选择器每次从 Mac 根目录 `/` 打开，第一行「主目录」可以直接进入个人目录。点文件夹进入，点顶部路径返回上层。长路径中点「…」可选择其他祖先目录。铅笔可以输入 `~/project` 这样的路径，眼睛可以显示隐藏文件夹。
+打开对话列表，点「添加工作区」。Windows 先显示「此电脑」和可用盘符，Mac 从根目录 `/` 打开，第一行「主目录」可以直接进入个人目录。点文件夹进入，点顶部路径返回上层。长路径中点「…」可选择其他祖先目录。铅笔可以输入 `~/project` 这样的路径，眼睛可以显示隐藏文件夹。
 
 在目标位置点「新建文件夹」，输入名字后点「创建」，手机会进入刚建好的目录。底部「添加工作区」才会登记并选用当前目录。取消选择会保留已创建的文件夹。已登记的路径会复用原有工作区。
 

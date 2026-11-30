@@ -1,6 +1,6 @@
 // Create one portable zip on the release Mac. Only shipped files and their
 // locked production dependencies enter the archive; .local never enters staging.
-import { cpSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -38,10 +38,18 @@ try {
   );
   for (const file of ['.bin', '.pnpm', '.modules.yaml', '.pnpm-workspace-state-v1.json'])
     rmSync(join(dir, 'node_modules', file), { recursive: true, force: true });
-  execFileSync(process.execPath, ['-e', "for (const p of ['ws','jsqr','qrcode']) require(p)"], { cwd: dir });
+  execFileSync(process.execPath, ['-e', "for (const p of ['ws','jsqr','qrcode','node-forge','multicast-dns']) require(p)"], { cwd: dir });
   const archive = join(dest, 'dsh-mobile-replica-' + version + '.zip');
+  rmSync(archive,{force:true});
   execFileSync('/usr/bin/zip', ['-q', '-r', archive, basename(dir)], { cwd: work });
-  console.log(archive);
+  const bundle = join(work,'package');
+  renameSync(dir,bundle);
+  const manifestFile = join(bundle,'package.json'), manifest=JSON.parse(readFileSync(manifestFile));
+  manifest.bundledDependencies=Object.keys(manifest.dependencies);
+  writeFileSync(manifestFile,JSON.stringify(manifest,null,2)+'\n');
+  const tgz=join(dest,'dsh-mobile-replica-'+version+'.tgz');
+  execFileSync('tar',['-czf',tgz,'package'],{cwd:work,env:{...process.env,COPYFILE_DISABLE:'1'}});
+  console.log(archive,tgz);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

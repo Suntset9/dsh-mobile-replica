@@ -46,7 +46,8 @@ function decrypt(subscription, body) {
 
 test('推送载荷能被浏览器那一侧解开（aes128gcm + VAPID）', async () => {
   const stateRoot = mkdtempSync(join(tmpdir(), 'push-'));
-  const push = createPush({ stateRoot });
+  const hostId = randomBytes(32).toString('base64url');
+  const push = createPush({ stateRoot, hostId });
   const browser = browserSubscription();
   push.subscribe({ endpoint: browser.endpoint, keys: browser.keys, agent: 'iPhone' });
   assert.equal(push.count(), 1);
@@ -84,6 +85,7 @@ test('推送载荷能被浏览器那一侧解开（aes128gcm + VAPID）', async 
   assert.equal(payload.title, '会话有新回复');
   assert.equal(payload.body, '好了，改完了。');
   assert.equal(payload.sessionId, 'session-1');
+  assert.equal(payload.hostId,hostId);
 });
 
 test('测试推送只发给请求设备', async () => {

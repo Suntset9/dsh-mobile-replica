@@ -168,3 +168,7 @@
   .dsh-gateway .gw-select { appearance: auto; }
   .dsh-gateway .gw-select-wrap::after { display: none; }
 }
+
+.dsh-gateway .gw-update { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:0 0 16px; }
+.dsh-gateway .gw-update[hidden], .dsh-gateway .gw-update [hidden] { display:none; }
+.dsh-gateway .gw-update pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; }

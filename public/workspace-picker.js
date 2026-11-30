@@ -11,8 +11,8 @@ export function workspacePicker({ client, selected, failed }) {
 
   function controls() {
     const ready = !!location && !loading && !writing;
-    add.disabled = !ready || mode !== 'browse';
-    create.disabled = !ready;
+    add.disabled = !ready || !!location?.roots || mode !== 'browse';
+    create.disabled = !ready || !!location?.roots;
     el('create-submit').disabled = !ready || !name.value.trim();
     cancel.disabled = writing;
     fields.inert = scroll.inert = writing;
@@ -39,8 +39,8 @@ export function workspacePicker({ client, selected, failed }) {
     if (error.status === 401) { dialog.close(); void failed(error); return; }
     if (error.status === 403 && error.message.includes('这台手机')) {
       access(false); retry.hidden = false;
-      status.textContent = '在 Mac 的「手机网关 → 设备」将这台 iPhone 设为「完整管理」，然后点重试。';
-    } else status.textContent = error.status ? error.message : '暂时连不上 Mac，请检查连接后重试';
+      status.textContent = '在电脑的「手机网关 → 设备」将这台 iPhone 设为「完整管理」，然后点重试。';
+    } else status.textContent = error.status ? error.message : '暂时连不上电脑，请检查连接后重试';
   }
   function hideAncestors() {
     ancestors.hidden = true;
@@ -56,8 +56,10 @@ export function workspacePicker({ client, selected, failed }) {
     // Inside the user's home, keep the short familiar path. At home itself show the way back to /.
     const inHome = result.home && result.home !== '/' && result.path.startsWith(result.home + '/');
     let path = inHome ? result.home : '';
-    const parts = [{ name: inHome ? '主目录' : '根目录', path: path || '/' }];
-    for (const part of result.path.slice(path.length).split('/').filter(Boolean)) {
+    const windows = result.platform === 'win32';
+    const parts = [{ name: windows ? '此电脑' : inHome ? '主目录' : '根目录', path: path || '/' }];
+    if (windows) parts.push(...(result.crumbs || []));
+    else for (const part of result.path.slice(path.length).split('/').filter(Boolean)) {
       path += '/' + part;
       parts.push({ name: path === result.home ? '主目录' : part, path });
     }
@@ -99,6 +101,7 @@ export function workspacePicker({ client, selected, failed }) {
       const result = await client.call('workspace/directories', { path, after, showHidden: hiddenFiles });
       if (!active(token)) return;
       location = result; showHidden = hiddenFiles;
+      input.placeholder = result.platform === 'win32' ? 'D:\\Projects 或 \\\\服务器\\共享' : '/Users/… 或 ~/…';
       hidden.setAttribute('aria-pressed', String(showHidden));
       const rows = result.folders.map(folderRow);
       if (after) list.append(...rows);
@@ -121,7 +124,7 @@ export function workspacePicker({ client, selected, failed }) {
   }
   async function checkAccess() {
     const token = ++generation;
-    access(false); retry.hidden = true; status.textContent = '正在连接 Mac…';
+    access(false); retry.hidden = true; status.textContent = '正在连接电脑…';
     try {
       const { tier } = await client.call('device/access');
       if (!active(token)) return;

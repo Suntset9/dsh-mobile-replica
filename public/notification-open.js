@@ -6,22 +6,31 @@ const prefix = '/m/notification-open/';
 const shownCache = 'replica-notification-shown';
 const shownPrefix = '/m/notification-shown/';
 
+function target(sessionId, hostId = '') {
+  if (!valid(sessionId) || (hostId && !/^[\w-]{43}$/.test(hostId))) return null;
+  return {sessionId,hostId:hostId || ''};
+}
+function parseReceipt(value) {
+  if (valid(value)) return target(value);
+  try { const row=JSON.parse(value); return target(row.sessionId,row.hostId); } catch { return null; }
+}
 function linkedSession() {
   const url = new URL(location.href);
   const id = notificationSession(url.pathname) ||
     url.searchParams.get('session') || new URLSearchParams(url.hash.slice(1)).get('session');
-  return valid(id) ? id : '';
+  return target(id,url.searchParams.get('computer'));
 }
 function clearLink(session) {
   const url = new URL(location.href);
   if (url.pathname === '/m/open/' + session) url.pathname = '/m/';
+  url.searchParams.delete('computer');
   if (url.searchParams.get('session') === session) url.searchParams.delete('session');
   const hash = new URLSearchParams(url.hash.slice(1));
   if (hash.get('session') === session) { hash.delete('session'); url.hash = hash.toString(); }
   if (url.href !== location.href) history.replaceState(history.state, '', url);
 }
 
-export function notificationOpen({ selectSession, refresh, showRecovery }) {
+export function notificationOpen({ selectSession, prepareHost, refresh, showRecovery }) {
   let pending = linkedSession(), receipt = '', applied = '', revision = 0;
   let recovery = null;
   async function shown() {
@@ -35,32 +44,34 @@ export function notificationOpen({ selectSession, refresh, showRecovery }) {
     }));
     return rows.filter(Boolean).sort((a,b) => b.at - a.at);
   }
-  function clearShown(session) {
-    if (recovery?.sessionId === session) { recovery = null; showRecovery(null); }
+  function clearShown(session, host) {
+    if (recovery?.sessionId === session && (recovery.hostId || '') === host) { recovery = null; showRecovery(null); }
     void shown().then(async rows => {
       const cache = await caches.open(shownCache);
-      await Promise.all(rows.filter(row => row.sessionId === session).map(row => cache.delete(row.key)));
+      await Promise.all(rows.filter(row => row.sessionId === session && (row.hostId || '') === host).map(row => cache.delete(row.key)));
     }).catch(() => {});
   }
-  function apply() {
-    if (!pending || !selectSession(pending)) return false;
-    clearLink(pending);
-    clearShown(pending);
+  function consume() {
+    clearLink(pending.sessionId);
+    clearShown(pending.sessionId,pending.hostId);
     if (receipt) {
       const key = receipt;
       applied = key;
       void caches.open(cacheName).then(cache => cache.delete(key)).catch(() => {});
     }
-    pending = ''; receipt = '';
-    return true;
+    pending = null; receipt = '';
   }
-  async function sync({ message, reload = true } = {}) {
+  function apply() {
+    if (!pending || !selectSession(pending.sessionId,pending.hostId)) return false;
+    consume(); return true;
+  }
+  async function sync({ message, hostId, reload = true } = {}) {
     if (document.hidden && !message) return;
     const here = ++revision;
     const link = linkedSession();
-    const explicit = valid(message) ? message : link;
+    const explicit = message ? target(message,hostId) : link;
     if (explicit) { pending = explicit; receipt = ''; }
-    let clicked = '', key = '';
+    let clicked = null, key = '';
     try {
       const cache = await caches.open(cacheName);
       const keys = (await cache.keys()).map(req=>new URL(req.url).pathname).filter(path=>path.startsWith(prefix)).sort().reverse();
@@ -68,15 +79,22 @@ export function notificationOpen({ selectSession, refresh, showRecovery }) {
       const age = newest ? Date.now() - Number(newest.slice(prefix.length).split('-')[0]) : NaN;
       if (age >= 0 && age < 15 * 60 * 1000) {
         const saved = await cache.match(newest);
-        if (saved) { clicked = await saved.text(); key = newest; }
+        if (saved) { clicked = parseReceipt(await saved.text()); key = newest; }
       }
       await Promise.all(keys.filter(path=>path !== key).map(path=>cache.delete(path)));
     } catch { /* The navigation URL and live message also work with storage unavailable. */ }
     if (here !== revision) return;
-    const next = explicit || pending || (key !== applied && valid(clicked) ? clicked : '');
+    const next = explicit || pending || (key !== applied ? clicked : null);
     if (next) {
       // An explicit tap supersedes an earlier leftover receipt, even when it names another chat.
       pending = next; receipt = key;
+      if (apply()) return;
+      if (next.hostId && prepareHost) {
+        const available = await prepareHost(next.hostId);
+        if (here !== revision || !pending) return;
+        if (available === 'removed') { consume(); return; }
+        if (!available) return;
+      }
       if (!apply() && reload) await refresh();
       return;
     }
@@ -88,7 +106,7 @@ export function notificationOpen({ selectSession, refresh, showRecovery }) {
     showRecovery(recovery);
   }
   function dismiss() {
-    if (recovery) clearShown(recovery.sessionId);
+    if (recovery) clearShown(recovery.sessionId,recovery.hostId || '');
   }
   return {apply, sync, dismiss, pending:()=>!!pending};
 }

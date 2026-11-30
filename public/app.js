@@ -1,4 +1,4 @@
-import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.23.9';
+import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.0';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.22.0';
@@ -18,6 +18,7 @@ import { questionCards, renderQueue } from './interactions.js?v=0.21.4';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 import { directoryOrigin, directoryPath, phoneEntry, validAdmission, validReader } from './computer-routes.js';
+import { computerPushRegistration, removeComputerPush } from './push-registration.js';
 import { bindPairCamera } from './pair-camera.js';
 import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
 
@@ -101,10 +102,12 @@ function computerName(entry, list) {
   const duplicate = list.some(other => hostOf(other) !== hostOf(entry) && other.label === entry.label);
   return duplicate ? entry.label + ' · ' + short : entry.label;
 }
-async function switchHost(entry, verified) {
+let switchSerial = 0;
+async function switchHost(entry, verified, fromNotification = false) {
+  const serial = ++switchSerial;
   const connection=verified || new MobileClient(client.origin);
   let sessions;
-  if (!verified) {
+  if (!verified && !fromNotification) {
     const saved = (await hosts()).find(device => hostOf(device) === hostOf(entry));
     if (!saved || saved.id !== entry.id) throw new Error('这份配对已变更，请重新选择电脑。');
     entry = saved;
@@ -115,13 +118,21 @@ async function switchHost(entry, verified) {
       throw error;
     }
   }
+  if (serial !== switchSerial) return;
   await saveComputer(db, entry, { select: true, paired: !!verified });
+  if (serial !== switchSerial) return;
+  parkDraft(current,pendingPhotos,$('text').value,state.explicit);
   if ($('workspace-add').open) $('workspace-add').close();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; chats = [];
   client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
   state.workspace = null; state.workspaces = []; state.defaultId = null;
   client.loadRoutes(entry.host);
   client.generation++; client.probe=null;
+  if (fromNotification) {
+    client.device=entry;
+    void restoreComputer(entry).catch(failed);
+    return;
+  }
   for (const key of ['info','device','activeOrigin','base','entries','preferred','handshakeMs','clockOffset','needsProbe']) client[key]=connection[key];
   await start(sessions);
   if ($('drawer').open) { resetSearch(); paintLists(); await showOtherComputers(); }
@@ -178,6 +189,7 @@ async function removeHostSheet() {
         if (!confirm('从此主屏幕移除「' + name + '」（编号 ' + short + '）？\n\n将清除它在本机的配对、离线缓存、草稿和待发消息。电脑上的会话会保留。'))
           return removeHostSheet();
         const remaining = await removeComputer(db, device, {forgetLocally: true});
+        await removeComputerPush(navigator.serviceWorker,host).catch(()=>{});
         try {
           localStorage.removeItem('replica-routes:' + host);
           sessionStorage.removeItem('replica-workspace:' + host);
@@ -824,8 +836,16 @@ function select(chat) {
   else status('已存到手机 · 等待连接');
 }
 const notification = notificationOpen({
-  selectSession(id) {
+  async prepareHost(host) {
     if (!db || !client.device?.id) return false;
+    if (host===hostOf(client.device)) return true;
+    const destination=(await hosts()).find(item=>hostOf(item)===host);
+    if (!destination) { notice('这条通知来自已移除的电脑'); return 'removed'; }
+    await switchHost(destination,null,true);
+    return host===hostOf(client.device);
+  },
+  selectSession(id, host) {
+    if (!db || !client.device?.id || (host && host!==hostOf(client.device))) return false;
     const target = chats.find(chat => chat.id === id);
     if (!target) return false;
     for (const dialog of document.querySelectorAll('dialog[open]')) {
@@ -838,12 +858,12 @@ const notification = notificationOpen({
   refresh: () => client.info ? refresh() : Promise.resolve(),
   showRecovery(row) {
     const bar = $('notification-return');
-    bar.hidden = !row || !client.device?.id || current?.id === row.sessionId;
+    bar.hidden = !row || !client.device?.id || current?.id === row.sessionId && (!row.hostId || row.hostId===hostOf(client.device));
     if (bar.hidden) return;
     const button = bar.firstElementChild;
-    const title = chats.find(chat => chat.id === row.sessionId)?.title;
+    const title = (!row.hostId || row.hostId===hostOf(client.device)) && chats.find(chat => chat.id === row.sessionId)?.title;
     button.textContent = (row.review ? '打开计划评审' : '打开通知会话') + (title ? ' · ' + title : '');
-    button.onclick = () => { void notification.sync({message:row.sessionId}).catch(failed); };
+    button.onclick = () => { void notification.sync({message:row.sessionId,hostId:row.hostId}).catch(failed); };
     bar.lastElementChild.onclick = notification.dismiss;
   },
 });
@@ -851,8 +871,8 @@ const resumeNotification = () => { void notification.sync().catch(failed); };
 navigator.serviceWorker?.addEventListener('message', event => {
   if (event.data?.kind === 'push-open') {
     const id = event.data.sessionId;
-    void notification.sync({message:id}).then(() => {
-      if (current?.id === id) event.ports[0]?.postMessage(id);
+    void notification.sync({message:id,hostId:event.data.hostId}).then(() => {
+      if (current?.id === id && (!event.data.hostId || event.data.hostId===hostOf(client.device))) event.ports[0]?.postMessage(id);
     }).catch(failed);
   }
 });
@@ -1802,7 +1822,7 @@ function pushTestLabel(test) {
 
 function samePushKey(subscription, key) {
   const saved = subscription?.options?.applicationServerKey;
-  return !saved || b64(saved) === key;
+  return !!saved && b64(saved) === key;
 }
 
 async function pushWorkerVersion(registration) {
@@ -1823,17 +1843,23 @@ async function registerPush(subscription, generation) {
   if (generation === authGeneration) webPushActive = true;
 }
 
+async function pushRegistration(key, create = false) {
+  return computerPushRegistration(navigator.serviceWorker,hostOf(client.device),key,
+    async (sub,pub) => sub.options?.applicationServerKey ? samePushKey(sub,pub) :
+      (await client.call('push/status',{endpoint:sub.endpoint})).subscriptions>0,create);
+}
 async function restorePush() {
   const generation = authGeneration;
   try {
-    const reg = await navigator.serviceWorker?.getRegistration('/m/');
-    const local = await reg?.pushManager?.getSubscription();
+    const {publicKey} = await client.pushKey();
+    if (generation !== authGeneration) return;
+    const reg = await pushRegistration(publicKey);
+    const local = await reg?.pushManager.getSubscription();
     if (!local || generation !== authGeneration) return;
     const status = await client.call('push/status', {endpoint:local.endpoint});
     if (generation !== authGeneration || status.lastTest?.state === 'expired') return;
     if (status.subscriptions) { webPushActive = true; return; }
-    const {publicKey} = await client.pushKey();
-    if (publicKey && samePushKey(local, publicKey)) await registerPush(local, generation);
+    if (samePushKey(local,publicKey)) await registerPush(local,generation);
   } catch { /* Opening notification settings offers an explicit retry. */ }
 }
 
@@ -1844,15 +1870,13 @@ navigator.serviceWorker?.addEventListener('controllerchange', () => {
 async function pushSettings() {
   const generation = authGeneration;
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-  const reg = supported ? await navigator.serviceWorker.getRegistration('/m/') : null;
-  const local = await reg?.pushManager?.getSubscription();
-  const [result, keyInfo] = await Promise.all([
-    client.call('push/status', local ? { endpoint: local.endpoint } : {}),
-    reg ? client.pushKey() : null,
-  ]);
+  const key = supported && (await client.pushKey()).publicKey;
   if (generation !== authGeneration) return;
-  const key = keyInfo?.publicKey;
-  const matchingKey = samePushKey(local, key);
+  const reg = key ? await pushRegistration(key,true) : null;
+  const local = await reg?.pushManager.getSubscription();
+  const result = await client.call('push/status',local ? {endpoint:local.endpoint} : {});
+  if (generation !== authGeneration) return;
+  const matchingKey = samePushKey(local,key) || (!local?.options?.applicationServerKey && !!result.subscriptions);
   const enrolled = !!local && matchingKey && Notification.permission === 'granted' && result.subscriptions > 0;
   webPushActive = enrolled;
   const items = [];
@@ -1862,7 +1886,7 @@ async function pushSettings() {
   }
   if (!supported) items.push({label:'在 iPhone 上，请从主屏幕图标打开通知设置'});
   else if (Notification.permission === 'denied') items.push({label:'请在系统通知设置中允许 DSH Mobile'});
-  else if (!result.available || !key) items.push({label:!reg ? '页面正在准备推送，请稍后再打开' : '这台电脑尚未配置后台推送'});
+  else if (!result.available || !key || !reg) items.push({label:!reg ? '页面正在准备推送，请稍后再打开' : '这台电脑尚未配置后台推送'});
   else if (local && (!matchingKey || result.lastTest?.state === 'expired')) {
     items.push({label:'重置本机失效的订阅', leave:true, run:async () => {
       await local.unsubscribe();
