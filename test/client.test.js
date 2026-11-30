@@ -35,7 +35,8 @@ test('侧边栏直接选择网关主页面，宿主继续管理导航', () => {
   };
   mod.apply(ctx);
 
-  assert.deepEqual(injected.sort(), ['main', 'plugins.detail.actions', 'sidebar.panellist']);
+  assert.deepEqual(injected.sort(), ['main', 'plugins.detail.actions', 'shell.overlay', 'sidebar.panellist']);
+  assert.equal(registers.find(row => row.options.name === 'shell.overlay').options.id, 'dsh-mobile-replica-release-notice');
   const details = registers.find(row => row.options.name === 'plugins.detail.actions');
   assert.equal(details.component({subject:{kind:'bundle',pkg:{name:'another-plugin'}}}),null);
   assert.ok(details.component({subject:{kind:'bundle',pkg:{name:'dsh-mobile-replica'}}}));

@@ -1,4 +1,4 @@
-import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.0';
+import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.1';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.22.0';

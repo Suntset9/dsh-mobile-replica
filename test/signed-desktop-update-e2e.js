@@ -1,6 +1,7 @@
 // Exercise the actual Harness installer and the release signature in an isolated desktop profile.
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {mkdtemp,mkdir,readFile,realpath,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -24,7 +25,8 @@ try {
   const paths=await load(source,'lib/paths.js'),store=await (await load(source,'lib/store.js')).createStore(paths.stateRoot(paths.dshHome(state)));
   const protocol=await load(source,'public/protocol.js'), phone=await protocol.publicText((await protocol.newIdentity()).publicKey);
   const device=store.enroll(store.invite().split('.')[1],phone,'iPhone fixture');store.addChat('fixture-before-update');
-  const updater=desktopUpdater({root:state,home,source,version:old,check:async()=>({latest:version,available:true}),busy:async()=>false,
+  const installFromOld=existsSync(join(source,'lib/plugin-update.js')) ? (await load(source,'lib/plugin-update.js')).desktopUpdater : desktopUpdater;
+  const updater=installFromOld({root:state,home,source,version:old,check:async()=>({latest:version,available:true}),busy:async()=>false,
     read:url=>readFile(join(resolve(assets),new URL(url).pathname.split('/').at(-1))),
     activate:async expected=>(await pkg()).version===expected});
   await updater.start(version);await updater.settled();assert.equal(updater.status().phase,'done',JSON.stringify(updater.status()));

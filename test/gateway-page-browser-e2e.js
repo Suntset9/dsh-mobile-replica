@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +18,12 @@ const repo = fileURLToPath(new URL('..', import.meta.url));
 const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-gateway-page-')));
 const home = join(root, 'home'), workspace = join(root, 'Workspace');
 const profile = join(home, 'profiles', 'gateway-ui'), modules = join(profile, 'node_modules');
+const feed = join(root, 'release-feed.json');
+const installed = JSON.parse(await readFile(join(repo, 'package.json'), 'utf8')).version;
+const version = installed.split('.').map(Number);
+const next = [version[0], version[1], version[2]+1].join('.');
+const newer = [version[0], version[1], version[2]+2].join('.');
+const publish = tag => writeFile(feed, JSON.stringify(tag && 'v'+tag));
 const sessionTitle = '网关界面验收会话';
 let child, exited, browser, page;
 let output = '';
@@ -36,8 +42,11 @@ try {
     tables:{workspaces:{test:{path:workspace, title:'Workspace', sessionIds:[], createdAt:timestamp, updatedAt:timestamp}}},
   }));
   const cli = process.env.REPLICA_DSH_CLI || '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
-  child = spawn(cli, ['--profile','gateway-ui','--no-open','--host','127.0.0.1','--port','0'], {
-    cwd:workspace, env:{...process.env, DSH_HOME:home, REPLICA_DATA:root, REPLICA_DISCOVERY:'off', REPLICA_VERBOSE:'1',
+  const patch = join(root, 'release-fixture.patch.yml');
+  await writeFile(patch, JSON.stringify([{insert:[{id:'test-release-feed',name:join(repo,'test','release-feed-fixture.js')}]}]));
+  await publish(next);
+  child = spawn(cli, ['--profile','gateway-ui','--patch',patch,'--no-open','--host','127.0.0.1','--port','0'], {
+    cwd:workspace, env:{...process.env, DSH_PROFILE:'desktop', DSH_HOME:home, REPLICA_DATA:root, REPLICA_TEST_RELEASE_FEED:feed, REPLICA_DISCOVERY:'off', REPLICA_VERBOSE:'1',
       DEEPSEEK_API_KEY:'fixture-only', DEEPSEEK_BASE_URL:model.url, DSH_TELEMETRY_DISABLED:'1'},
     stdio:['ignore','pipe','pipe'],
   });
@@ -77,7 +86,11 @@ try {
     ? {executablePath:process.env.REPLICA_BROWSER_PATH} : {})});
   page = await browser.newPage({viewport:{width:1180,height:880},locale:'zh-CN'});
   page.setDefaultTimeout(9000);
-  await page.route('**/m/panel/release', route => route.fulfill({json:{installed:'0.24.0',latest:'0.24.1',available:true,canUpdate:true}}));
+  const installs = [];
+  await page.route('**/m/panel/update', route => {
+    installs.push(route.request().postDataJSON().version);
+    return route.fulfill({status:202,json:{phase:'starting'}});
+  });
   await page.goto(entry);
   const nav = page.getByText('手机网关',{exact:true}).first();
   await nav.waitFor();
@@ -92,10 +105,37 @@ try {
   }
   await sidebarChat.click();
   await page.getByText(reply,{exact:true}).first().waitFor();
+  const notice = page.getByRole('complementary',{name:'手机网关更新'});
+  const editor = page.locator('[contenteditable="true"]:visible, textarea:visible').last();
+  await editor.fill('保持这段未发送的草稿');
+  await notice.getByRole('button',{name:'安装 v'+next}).waitFor({timeout:45000});
+  assert.ok(await editor.evaluate(el => el === document.activeElement && (el.value || el.textContent).includes('未发送的草稿')));
+  assert.deepEqual(installs, []);
+  assert.equal((await readFile(feed+'.checks','utf8')).trim(), 'check');
+  await notice.getByRole('button',{name:'略过此版'}).click();
+  await notice.waitFor({state:'detached'});
+  assert.ok((await (await fetch(base+'/m/panel/release/notice')).json()).dismissed);
   await nav.click();
   const main = page.locator('.dsh-gateway-frame');
   await main.getByRole('heading',{name:'手机网关',exact:true}).waitFor();
-  await main.getByRole('link',{name:'有新版 v0.24.1'}).waitFor();
+  await main.getByRole('link',{name:'有新版 v'+next}).waitFor();
+  const manual = main.getByRole('button',{name:'检查更新'});
+  await publish(null);
+  await manual.click(); await main.getByText('无法检查 GitHub，请稍后重试').waitFor();
+  await publish(installed);
+  await manual.click(); await main.getByText('当前 v'+installed+'，没有可用更新').waitFor();
+  await publish(newer);
+  await manual.click(); await main.getByText('发现新版 v'+newer).waitFor();
+  await notice.getByRole('button',{name:'安装 v'+newer}).waitFor();
+  assert.deepEqual(installs, []);
+  await sidebarChat.click();
+  await page.getByText(reply,{exact:true}).first().waitFor();
+  await notice.getByRole('button',{name:'安装 v'+newer}).click();
+  await notice.getByText(/已提交安装/).waitFor();
+  assert.deepEqual(installs, [newer]);
+  await notice.getByRole('button',{name:'略过此版'}).click();
+  await notice.waitFor({state:'detached'});
+  await nav.click();
   assert.equal(await page.getByRole('dialog').count(), 0);
   await main.getByRole('button',{name:'生成配对码'}).click();
   await main.locator('[data-field="pair-result"]').waitFor({state:'visible'});
@@ -145,17 +185,12 @@ try {
   await page.getByText('插件',{exact:true}).first().click();
   await page.locator('[data-plugin-package="dsh-mobile-replica"]').click();
   const detail = page.locator('[data-plugin-detail="dsh-mobile-replica"]');
-  const release = detail.getByRole('link',{name:'有新版 v0.24.1'});
+  const release = detail.getByRole('link',{name:'有新版 v'+newer});
   await release.waitFor();
   assert.equal(await release.getAttribute('href'),'https://github.com/Suntset9/dsh-mobile-replica/releases/latest');
-  let requested;
-  await page.route('**/m/panel/update',route=>{
-    requested=route.request().postDataJSON().version;
-    return route.fulfill({status:202,json:{phase:'starting'}});
-  });
-  await detail.getByRole('button',{name:'安装 v0.24.1'}).click();
+  await detail.getByRole('button',{name:'安装 v'+newer}).click();
   await detail.getByRole('status').getByText(/已提交/).waitFor();
-  assert.equal(requested,'0.24.1');
+  assert.deepEqual(installs,[newer,newer]);
   assert.ok((await detail.innerText()).includes('在 iPhone 上查看和继续 DeepSeek Harness 桌面会话。'));
   await page.goto(base+'/m/settings.html');
   const standalone = page.locator('[data-standalone-gateway]');
@@ -173,7 +208,7 @@ try {
   await selectedRow.waitFor({state:'detached'});
   assert.ok(!store.device(phone.device.id));
   assert.ok(store.device(client.device.id));
-  console.log('PASS',engine,'real Harness sidebar, inline pairing, tier persistence, cancel/revoke, return to chat, narrow and dark settings');
+  console.log('PASS',engine,'real Harness background check while chatting, draft focus, version dismissal, manual check/retry and explicit install; pairing, permissions, narrow and dark settings');
 } catch (error) {
   if (page) console.error('Host dialogs / sections', await page.locator('[role="dialog"], .dsh-gateway h1, .gw-error:not([hidden])')
     .allTextContents().catch(() => []));

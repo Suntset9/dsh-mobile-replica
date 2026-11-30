@@ -602,6 +602,12 @@ test('工作区：列表来自宿主登记，新建只认登记过的目录', as
 test('设置页：状态、一次性配对码（带二维码）、撤销设备，都只在本机开', async t => {
   const { store, url } = await setup(t);
   assert.equal((await fetch(url + '/m/panel/pair')).status,405);
+  for (const path of ['release?force=1','release/notice','release/dismiss']) {
+    const response = await fetch(url + '/m/panel/' + path, {headers:{Origin:'https://phone.example'}});
+    assert.equal(response.status, 403);
+  }
+  assert.equal((await fetch(url + '/m/panel/release/dismiss')).status, 405);
+  assert.equal((await fetch(url + '/m/panel/release/dismiss', {method:'POST', body:'{}'})).status, 415);
   const status = await (await fetch(url + '/m/panel/status')).json();
   assert.equal(status.version, '9.9.9');
   assert.equal(status.hostId, store.hostId);

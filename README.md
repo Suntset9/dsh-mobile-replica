@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.0 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.0/dsh-mobile-replica-0.24.0.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.1 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.1/dsh-mobile-replica-0.24.1.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -17,10 +17,12 @@
 
 手机网页和加密地址目录在自己的 Cloudflare Worker 上。家里 Mac 沿用已有命名隧道，新电脑由插件自动下载并校验 Cloudflare 官方的 cloudflared，启动独立的 Quick Tunnel。聊天加密数据经所选电脑的线路传送，Quick Tunnel 用 WebSocket 传流。Cloudflare 将 Quick Tunnel 定位为测试服务，不承诺可用性。[Cloudflare Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
 
-从 0.24.0 起，在桌面「手机网关」点「安装 v…」可安装本仓库的下一版。网关等会话空闲，核对发行签名与 SHA-256，通过 Harness 安装并检查运行版本。旧宿主提示重启时重新打开桌面端即可。更新过程、结果和可复制的日志在同一页。0.23.7 和 0.23.9 需要首次手动升级。GitHub 来源可用 Harness 自带的 CLI 安装指定版本。
+从 0.24.1 起，Windows 和 Mac 的桌面网关在 Harness 启动约 15 秒后检查本仓库的 GitHub 稳定版，之后每小时检查一次。网络检查失败时，五分钟后重试。在聊天页也会看到新版提醒。点「略过此版」会在这台电脑记住选择，下一版仍会提醒。桌面侧栏的「手机网关 → 检查更新」可以立即重查，包括已略过的版本。
+
+点「安装 v…」后，网关核对会话空闲、发行签名与 SHA-256，通过 Harness 安装并检查运行版本。更新进度和日志在「手机网关」中。若宿主提示重启，重新打开 Harness 即可。0.24.0 可从原「手机网关」安装这次更新。0.23.7 和 0.23.9 可在「插件 → 添加插件 → 包名或地址」粘贴发行页中 TGZ 的完整下载地址，再点安装。也可用宿主 CLI 安装指定版本。
 
 ```sh
-dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.0
+dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.1
 ```
 
 发行维护者用 `node scripts/package-desktop.js` 构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
@@ -36,7 +38,7 @@ Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端�
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.24.0
+git switch --detach v0.24.1
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```

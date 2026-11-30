@@ -44,15 +44,17 @@ test('desktop updater verifies owner signature and bytes, rolls back failed acti
   const {publicKey:key,privateKey}=generateKeyPairSync('ed25519'),bytes=Buffer.from('verified installer payload');
   const manifest=Buffer.from(JSON.stringify({name,version:target,size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}));
   const signature=sign(null,manifest,privateKey).toString('base64');
-  let invalid=false,tamper=false,busy=false,fail=false,installs=[];
-  const updater=desktopUpdater({root,home,version,source,key,check:async()=>({latest:target,available:true}),busy:async()=>busy,
+  let invalid=false,tamper=false,busy=false,fail=false,offline=false,installs=[];
+  const updater=desktopUpdater({root,home,version,source,key,check:async()=>({latest:target,available:true,unavailable:offline}),busy:async()=>busy,
     activate:async v=>{if(fail && v===target)throw Error('gateway did not start');return true;},
     read:async url=>url.endsWith('.json')?JSON.stringify({manifest:manifest.toString('base64'),signature:invalid?'x':signature}):tamper?Buffer.from('modified'):bytes,
     install:async archive=>{installs.push(archive);await pkg(archive.includes('restore-')?version:target);}});
   async function run(){await updater.start(target,1234);await updater.settled();return updater.status();}
+  offline=true;await assert.rejects(updater.start(target),{status:503});offline=false;
+  assert.equal(updater.status().phase,'idle');
   invalid=true;assert.match((await run()).problem,/签名/);invalid=false;
   tamper=true;assert.match((await run()).problem,/摘要/);tamper=false;
-  busy=true;assert.match((await run()).problem,/会话/);busy=false;assert.equal(installs.length,0);
+  busy=true;const blocked=await run();assert.match(blocked.problem,/会话/);assert.equal(blocked.target,target);busy=false;assert.equal(installs.length,0);
   fail=true;assert.equal((await run()).phase,'rolled-back');assert.equal(installs.length,2);fail=false;
   assert.equal((await run()).phase,'done');
   assert.equal(JSON.parse(await readFile(join(profile,'.dsh-mobile-replica-root.json'))).root,root);

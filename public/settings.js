@@ -7,9 +7,11 @@ const layout = `
         <p class="gw-host"><span class="gw-dot" data-field="dot" hidden></span><span data-field="connection" role="status">正在读取网关…</span></p>
       </div>
       <div class="gw-release"><span class="gw-version" data-field="version" title="当前运行的网关版本"></span>
-        <a data-field="release" href="https://github.com/Suntset9/dsh-mobile-replica/releases/latest" target="_blank" rel="noopener noreferrer">GitHub 发行版</a></div>
+        <a data-field="release" href="https://github.com/Suntset9/dsh-mobile-replica/releases/latest" target="_blank" rel="noopener noreferrer">GitHub 发行版</a>
+        <button type="button" class="gw-secondary" data-field="check">检查更新</button></div>
     </header>
     <section class="gw-update" data-field="update-section" hidden aria-label="插件更新">
+      <span data-field="check-state" role="status"></span>
       <button type="button" class="gw-primary" data-field="update" hidden>安装新版</button>
       <span data-field="update-state" role="status"></span>
       <details data-field="update-history" hidden><summary>更新日志</summary><pre data-field="update-log"></pre><button type="button" class="gw-text" data-field="copy-log">复制日志</button></details>
@@ -97,7 +99,7 @@ export function mountGateway(root) {
   }
   const life = new AbortController();
   const rows = new Map();
-  let latest, installing=false;
+  let latest, installing=false, installError='', lookup=0;
   let status, pair, generating = false, refreshId = 0, pollTimer, clock;
 
   async function request(action, body) {
@@ -172,20 +174,51 @@ export function mountGateway(root) {
     const phase=status?.update?.phase;
     const active=['starting','downloading','verifying','installing','activating'].includes(phase);
     const log=status?.update?.log || [];
-    ui['update-section'].hidden=!status?.canUpdate || (!latest?.available && !log.length);
-    ui.update.hidden=!latest?.available || phase==='restart' || status?.version===latest?.latest;
+    ui.update.hidden=!status?.canUpdate || !latest?.available || latest.unavailable || phase==='restart' || status.version===latest.latest;
+    ui['update-section'].hidden=ui.update.hidden && !log.length && !ui['check-state'].textContent && !installError;
     ui.update.disabled=installing || active;
     ui.update.textContent=active ? '正在更新…' : '安装 v'+(latest?.latest || '');
-    ui['update-state'].textContent=status?.update?.message || log.at(-1) || '';
+    ui['update-state'].textContent=installError || status?.update?.message || log.at(-1) || '';
     ui['update-history'].hidden=!log.length;
     ui['update-log'].textContent=log.join('\n');
   }
+  async function checkRelease(force) {
+    const id = ++lookup;
+    if (force) {
+      ui.check.disabled = true;
+      ui['check-state'].textContent = '正在检查 GitHub…';
+      renderUpdate();
+    }
+    try {
+      const info = await request(force ? 'release?force=1' : 'release');
+      if (life.signal.aborted || id !== lookup) return;
+      latest = info;
+      if (info.unavailable || !info.latest) throw new Error('GitHub 暂时不可用');
+      ui.release.textContent = info.available ? '有新版 v'+info.latest+' ↗' : 'GitHub 发行版';
+      ui.release.classList.toggle('gw-release-new', info.available);
+      ui['check-state'].textContent = force
+        ? (info.available ? '发现新版 v'+info.latest : '当前 v'+info.installed+'，没有可用更新') : '';
+    } catch {
+      if (life.signal.aborted || id !== lookup) return;
+      latest = null;
+      ui.release.textContent = 'GitHub 发行版';
+      ui.release.classList.remove('gw-release-new');
+      ui['check-state'].textContent = '无法检查 GitHub，请稍后重试';
+    } finally {
+      if (!life.signal.aborted && id === lookup) {
+        ui.check.disabled = false;
+        renderUpdate();
+        if (force) window.dispatchEvent(new Event('dsh-mobile-replica:release'));
+      }
+    }
+  }
+  ui.check.onclick = () => checkRelease(true);
   ui.update.onclick=async () => {
     if (!latest?.available || installing) return;
-    installing=true;renderUpdate();
+    installing=true;installError='';renderUpdate();
     try { status.update=await request('update',{version:latest.latest});renderUpdate(); await refresh(); }
-    catch(e) { ui['update-state'].textContent=e.message; }
-    finally { installing=false;ui.update.disabled=false;schedule(); }
+    catch(e) { installError=e.message; }
+    finally { installing=false;renderUpdate();schedule(); }
   };
   ui['copy-log'].onclick=()=>navigator.clipboard.writeText(ui['update-log'].textContent)
     .then(()=>{ui['copy-log'].textContent='已复制';}).catch(()=>{ui['update-log'].focus();});
@@ -276,14 +309,7 @@ export function mountGateway(root) {
   ui['copy-code'].onclick = () => copy(pair?.code, '配对码');
   ui['copy-link'].onclick = () => copy(pair?.target, '配对链接');
   ui.retry.onclick = refresh;
-  void request('release').then(info => {
-    if (life.signal.aborted || !info.latest) return;
-    latest=info;renderUpdate();
-    if (info.available) {
-      ui.release.textContent = '有新版 v'+info.latest+' ↗';
-      ui.release.classList.add('gw-release-new');
-    } else ui.release.title = '已检查 GitHub，当前已安装 v'+info.installed;
-  }).catch(() => { /* An older running gateway still has the release-page link. */ });
+  void checkRelease(false);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); }, { signal: life.signal });
   window.addEventListener('focus', refresh, { signal: life.signal });
   void refresh();
