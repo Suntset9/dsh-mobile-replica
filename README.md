@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.23.7 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.23.7/dsh-mobile-replica-0.23.7.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.23.8 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.23.8/dsh-mobile-replica-0.23.8.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -26,7 +26,7 @@
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.23.7
+git switch --detach v0.23.8
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```

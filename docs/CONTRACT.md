@@ -318,36 +318,28 @@ submit 出去就是 400「缺少模型名」——两端都要宽容，不然换
 | `/m/settings.html` | GET | 设置页本身（静态文件，和壳一起发） |
 | `/m/panel/status` | GET | 版本、hostId、工作区、已配对设备、局域网地址 |
 | `/m/panel/pair` | POST | 生成一次性配对码 + 二维码 SVG（5 分钟） |
+| `/m/panel/access` | POST | `{id, tier}` 保存该设备的访问权限 |
 | `/m/panel/revoke` | POST | `{id}` 撤销一台设备 |
 
 非回环请求一律 403 `设置页只允许在本机打开`。这几条路由必须排在 `/m/` 静态资源分支**之前**，
 否则会被当成找不到的静态文件（踩过一次）。
 
-**二维码内容**：`https://<局域网IP>:3443/m/#pair=<配对码>`。手机相机扫了就用 Safari 打开 PWA，
-`boot()` 读到 `#pair=` 后自动填写并提交配对，不用手输。设置页打开方式：`sh scripts/settings.sh`
-（自动发现宿主端口）。
+桌面安装版的二维码使用固定手机入口 `https://dsh.sunsetfield.xyz/m/#pair=<配对码>`。iPhone 可在现有主屏幕图标内扫码。仅在局域网运行的开发宿主会使用本机局域网地址。桌面侧栏的「手机网关」直接显示设置；本机也可用 `sh scripts/settings.sh` 自动发现宿主端口并打开同一页面。
 
 **多台 Mac**：手机把配对身份按 `hostId` 存在 IndexedDB（`device` store 的 `hosts` 键），
 「设置与工具 → 切换 Mac」可在多台之间切换；配对成功自动记入，切换即重建连接、重读会话。
 
 
-## 3.15 桌面端界面（0.11.0）
+## 3.15 桌面手机网关页面
 
-插件自带一个 **客户端模块**（`lib/client.js` + package.json 的 `dsh.client`），不经构建，
-沿用外壳的 `window.__ModuleLoader__.load({id, factory})` 约定，用 `require('react')` 的
-`createElement` 画界面（没有 JSX）。它注册两处：
+客户端模块通过宿主的 `slots` 服务注册侧栏入口和主页面。
 
 | 槽位 | id / key | 内容 |
 |---|---|---|
-| `sidebar.panellist` | `mobile-replica`（order 31，紧跟 Purge 的 30） | 左侧列表里「📱 手机网关」一行，点击开弹窗（不切主区，`stopPropagation`） |
-| `main` | `mobile-replica` | 兜底主区页：外壳若按 id 切面板，切过来是同一份内容，不白屏 |
-| `shell.overlay` | `mobile-replica-overlay`（order 60） | 弹窗本体：`position:fixed` 遮罩 + 居中卡片（`min(880px,100%)`），Esc / 点遮罩 / ✕ 关闭 |
+| `sidebar.panellist` | `mobile-replica`，顺序 31 | 「手机网关」和鲸鱼图标 |
+| `main` | `mobile-replica` | 设备配对、访问权限和本机连接信息 |
 
-不注册 `settings.section` —— 这一页不进设置，只从侧边栏进。
-
-数据走 `GET /m/panel/status`、`POST /m/panel/pair`、`POST /m/panel/revoke` —— 和应用同源
-（桌面壳的前端就挂在网关那个 webServer 上），所以不用 CORS，也不套加密信封。
-
+选择侧栏条目后，宿主将主区域切换到网关。选择会话或其他侧栏条目可离开。主区域与本机 `/m/settings.html` 共用同一套设置界面。设备权限通过 `POST /m/panel/access` 保存，撤销前可在设备行内确认或取消。
 
 ## 手机选择 Mac 目录
 

@@ -1,81 +1,253 @@
-const $ = id => document.getElementById(id);
-let timer = null;
+import { phoneEntry } from './computer-routes.js';
 
-function fmtTime(ms) {
-  if (!ms) return '';
-  const d = new Date(ms); const pad = n => String(n).padStart(2, '0');
-  return `${d.getMonth() + 1}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
+const layout = `
+  <div class="gw-content">
+    <header class="gw-header">
+      <div><h1>手机网关</h1>
+        <p class="gw-host"><span class="gw-dot" data-field="dot" hidden></span><span data-field="connection" role="status">正在读取网关…</span></p>
+      </div>
+      <span class="gw-version" data-field="version" title="当前运行的网关版本"></span>
+    </header>
+    <div class="gw-error" data-field="load-error" role="alert" hidden>
+      <span data-field="error-message"></span><button type="button" class="gw-text" data-field="retry">重试</button>
+    </div>
+    <section class="gw-pair">
+      <div class="gw-pair-top">
+        <div><h2>配对新设备</h2><p class="gw-hint" data-field="pair-state">在 iPhone 主屏幕图标里选择「扫码配对」。</p></div>
+        <button type="button" class="gw-primary" data-field="gen" disabled>生成配对码</button>
+      </div>
+      <div class="gw-pair-result" data-field="pair-result" hidden>
+        <img class="gw-qr" data-field="qr" alt="这台电脑的配对二维码" hidden>
+        <div class="gw-pair-body">
+          <p data-field="pair-instruction">扫描二维码连接这台电脑</p>
+          <p class="gw-hint">配对码剩余 <time class="gw-time" data-field="left" role="timer"></time></p>
+          <details data-field="manual"><summary>手动配对</summary>
+            <code class="gw-code" data-field="code"></code>
+            <div class="gw-copy-actions">
+              <button type="button" class="gw-secondary" data-field="copy-code">复制配对码</button>
+              <button type="button" class="gw-text" data-field="copy-link">复制配对链接</button>
+            </div>
+            <code class="gw-code" data-field="manual-link" hidden></code>
+          </details>
+          <div class="gw-hint" data-field="copy-status" role="status"></div>
+        </div>
+      </div>
+      <p class="gw-error-text" data-field="pair-error" role="alert" hidden></p>
+    </section>
+    <section class="gw-section">
+      <h2>已配对设备 <span class="gw-count" data-field="dev-count"></span></h2>
+      <div class="gw-table">
+        <div class="gw-columns" data-field="columns" aria-hidden="true" hidden>
+          <span>设备</span><span>访问权限</span><span></span>
+        </div>
+        <ul class="gw-devices" data-field="devices" aria-label="已配对设备"></ul>
+        <p class="gw-empty" data-field="empty">正在读取设备…</p>
+      </div>
+    </section>
+    <section class="gw-section">
+      <h2>连接信息</h2>
+      <dl class="gw-network">
+        <div data-field="entry-row" hidden><dt>手机主屏幕入口</dt><dd data-field="entry"></dd></div>
+        <div data-field="lan-row" hidden><dt>局域网入口</dt><dd data-field="lan"></dd></div>
+        <div><dt>默认工作区</dt><dd data-field="workspace">—</dd></div>
+        <div><dt>电脑编号</dt><dd data-field="host">—</dd></div>
+        <div><dt>协议</dt><dd data-field="protocol">—</dd></div>
+      </dl>
+    </section>
+  </div>
+  <template data-field="device-row">
+    <li class="gw-device">
+      <div class="gw-device-info">
+        <strong class="gw-device-name"></strong>
+        <div class="gw-device-meta"><time></time><span class="gw-device-id"></span></div>
+      </div>
+      <label class="gw-permission"><span class="gw-compact-label">访问权限</span><span class="gw-select-wrap">
+        <select class="gw-select">
+          <option value="readonly">只读</option><option value="approve">只读与审批</option>
+          <option value="standard">日常会话</option><option value="full">完整管理</option>
+        </select>
+      </span></label>
+      <button type="button" class="gw-revoke">撤销</button>
+      <div class="gw-confirm" hidden>
+        <span>撤销后，这台设备需要重新配对。</span>
+        <button type="button" class="gw-secondary gw-cancel">取消</button>
+        <button type="button" class="gw-confirm-revoke">确认撤销</button>
+      </div>
+      <span class="gw-row-error gw-error-text" role="alert" hidden></span>
+    </li>
+  </template>`;
 
-async function load() {
-  const response = await fetch('/m/panel/status', { cache: 'no-store' });
-  if (!response.ok) { $('qr').textContent = '设置页只能在安装插件的电脑上打开（' + response.status + '）'; return; }
-  const data = await response.json();
-  $('version').textContent = 'v' + data.version;
-  $('service').textContent = data.service;
-  $('host').textContent = String(data.hostId || '').slice(0, 12) + '…';
-  $('workspace').textContent = data.workspace || '—';
-  $('protocol').textContent = data.protocol || '—';
-  $('entry-row').hidden = !data.phoneEntry;
-  $('entry').textContent = data.phoneEntry || '';
-  $('lan-row').hidden = !data.lan?.length;
-  $('lan').textContent = (data.lan || []).join('  ');
-  $('dev-count').textContent = (data.devices || []).length;
-  const box = $('devices');
-  box.replaceChildren();
-  if (!data.devices?.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '还没有设备配对过。'; box.append(p); }
-  for (const device of data.devices || []) {
-    const row = document.createElement('div'); row.className = 'dev';
-    const name = document.createElement('span'); name.className = 'name';
-    name.textContent = device.name + ' · ' + String(device.id).slice(0, 10) + '…';
-    const when = document.createElement('span'); when.className = 'hint'; when.textContent = fmtTime(device.paired);
-    const tier=document.createElement('select');tier.setAttribute('aria-label','设备权限');
-    for(const [value,title] of Object.entries({readonly:'只读',approve:'只读与审批',standard:'日常会话',full:'完整管理'})){
-      const o=document.createElement('option');o.value=value;o.textContent=title;tier.append(o);
-    }
-    tier.value=device.tier || 'standard';
-    tier.onchange=async()=>{const r=await fetch('/m/panel/access',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:device.id,tier:tier.value})});
-      if(!r.ok)alert('访问级别更新失败');await load();};
-    row.append(name, when,tier);
-    const revoke = document.createElement('button');
-    revoke.textContent = '撤销';
-    revoke.onclick = async () => {
-      if (!confirm('撤销 ' + device.name + '？那台设备需要重新扫码。')) return;
-      await fetch('/m/panel/revoke', { method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ id: device.id }) });
-      await load();
-    };
-    row.append(revoke);
-    box.append(row);
+const pairedTime = new Intl.DateTimeFormat('zh-CN', {
+  month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+});
+
+export function mountGateway(root) {
+  root.innerHTML = layout; // Static markup. All values from the gateway are inserted as text.
+  const ui = Object.fromEntries([...root.querySelectorAll('[data-field]')].map(el => [el.dataset.field, el]));
+  if (root.hasAttribute('data-standalone-gateway')) {
+    for (const [id, element] of Object.entries(ui)) element.id = id;
   }
-}
+  const life = new AbortController();
+  const rows = new Map();
+  let status, pair, generating = false, refreshId = 0, pollTimer, clock;
 
-async function makePair() {
-  const button = $('gen'); button.disabled = true;
-  try {
-    const response = await fetch('/m/panel/pair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    if (!response.ok) { $('qr').textContent = '生成失败（' + response.status + '）'; return; }
+  async function request(action, body) {
+    const response = await fetch('/m/panel/' + action, {
+      method: body === undefined ? 'GET' : 'POST', cache: 'no-store',
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+      signal: AbortSignal.any([life.signal, AbortSignal.timeout(10000)]),
+    });
     const data = await response.json();
-    $('code').textContent = data.code;
-    $('qr').innerHTML = '';
-    if (data.svg) {
-      const holder = document.createElement('div'); holder.innerHTML = data.svg;
-      $('qr').append(holder);
-      const tip = document.createElement('span'); tip.textContent = '在手机主屏幕图标里点「扫码配对」';
-      $('qr').append(tip);
-    } else {
-      $('qr').textContent = '把下面这串码粘贴到手机里';
+    if (!response.ok) throw new Error(data.error || '网关请求失败（' + response.status + '）');
+    return data;
+  }
+
+  function countDevices() {
+    ui['dev-count'].textContent = String(rows.size);
+    ui.columns.hidden = !rows.size;
+    ui.empty.hidden = !!rows.size;
+    ui.empty.textContent = '还没有已配对的设备';
+  }
+
+  function deviceRow(id) {
+    const el = ui['device-row'].content.firstElementChild.cloneNode(true);
+    const select = el.querySelector('select'), revoke = el.querySelector('.gw-revoke');
+    const confirm = el.querySelector('.gw-confirm'), cancel = el.querySelector('.gw-cancel');
+    const remove = el.querySelector('.gw-confirm-revoke'), error = el.querySelector('.gw-row-error');
+    let savedTier, saving = false;
+    function pending(value) {
+      saving = value;
+      for (const control of [select, revoke, cancel, remove]) control.disabled = value;
     }
-    clearInterval(timer);
-    const until = data.expiresAt;
-    const tick = () => {
-      const left = Math.max(0, Math.round((until - Date.now()) / 1000));
-      $('pair-state').textContent = left ? '有效 ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0') : '这串码已经过期，重新生成';
-      if (!left) clearInterval(timer);
+    function showError(e) { error.textContent = e.message; error.hidden = false; }
+    select.onchange = async () => {
+      const tier = select.value;
+      pending(true); error.hidden = true;
+      try { savedTier = (await request('access', { id, tier })).tier; void refresh(); }
+      catch (e) { if (!life.signal.aborted) showError(e); }
+      finally { select.value = savedTier; pending(false); }
     };
-    tick(); timer = setInterval(tick, 1000);
-  } finally { button.disabled = false; }
+    revoke.onclick = () => { confirm.hidden = false; revoke.hidden = true; cancel.focus(); };
+    cancel.onclick = () => { confirm.hidden = true; revoke.hidden = false; revoke.focus(); };
+    remove.onclick = async () => {
+      pending(true); error.hidden = true;
+      try {
+        await request('revoke', { id });
+        if (life.signal.aborted) return;
+        const next = (el.nextElementSibling || el.previousElementSibling)?.querySelector('select') || ui.gen;
+        el.remove(); rows.delete(id); countDevices(); next.focus(); void refresh();
+      } catch (e) { if (!life.signal.aborted) showError(e); }
+      finally { pending(false); }
+    };
+    const shortId = el.querySelector('.gw-device-id');
+    shortId.textContent = '编号 ' + id.slice(0, 8); shortId.title = id;
+    return { el, update(device) {
+      const name = device.name || '未命名设备';
+      el.querySelector('.gw-device-name').textContent = name;
+      select.setAttribute('aria-label', name + '的访问权限');
+      const time = el.querySelector('time');
+      const paired = new Date(device.paired);
+      time.hidden = !device.paired || !Number.isFinite(paired.getTime());
+      if (!time.hidden) {
+        time.dateTime = paired.toISOString();
+        time.textContent = pairedTime.format(paired) + ' 配对';
+      }
+      if (!saving) {
+        savedTier = device.tier || 'standard';
+        if (select.value !== savedTier) select.value = savedTier;
+      }
+    } };
+  }
+
+  function renderStatus(data) {
+    status = data;
+    ui.version.textContent = data.version ? 'v' + data.version : '';
+    ui.connection.textContent = [data.network?.label, data.network?.status].filter(Boolean).join(' · ') || '本机网关';
+    ui.dot.hidden = !data.network?.origin;
+    const entry = data.phoneEntry || (data.network ? phoneEntry : '');
+    ui['entry-row'].hidden = !entry; ui.entry.textContent = entry;
+    ui['lan-row'].hidden = !data.lan?.length; ui.lan.textContent = (data.lan || []).join('\n');
+    ui.workspace.textContent = data.workspace || '—';
+    ui.host.textContent = data.hostId ? data.hostId.slice(0, 12) : '—';
+    ui.host.title = data.hostId || '';
+    ui.protocol.textContent = data.protocol || '—';
+    ui.gen.disabled = generating || !!(data.network && !data.network.origin);
+    const devices = data.devices || [];
+    const present = new Set(devices.map(d => d.id));
+    for (const [id, row] of rows) {
+      if (!present.has(id)) { row.el.remove(); rows.delete(id); }
+    }
+    devices.forEach((device, index) => {
+      const row = rows.get(device.id) || deviceRow(device.id);
+      rows.set(device.id, row); row.update(device);
+      const at = ui.devices.children[index];
+      if (at !== row.el) ui.devices.insertBefore(row.el, at || null);
+    });
+    countDevices();
+  }
+
+  function schedule() {
+    clearTimeout(pollTimer);
+    if (!life.signal.aborted && !document.hidden && (pair || (status?.network && !status.network.origin)))
+      pollTimer = setTimeout(refresh, 3000);
+  }
+  async function refresh() {
+    const id = ++refreshId;
+    try {
+      const data = await request('status');
+      if (life.signal.aborted || id !== refreshId) return;
+      renderStatus(data); ui['load-error'].hidden = true;
+    } catch (e) {
+      if (life.signal.aborted || id !== refreshId) return;
+      ui['error-message'].textContent = '无法读取网关状态。' + e.message;
+      ui['load-error'].hidden = false;
+    } finally { if (id === refreshId) schedule(); }
+  }
+  function tick() {
+    const left = Math.max(0, Math.ceil((pair.expiresAt - Date.now()) / 1000));
+    ui.left.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+    if (left) return;
+    clearInterval(clock); pair = null;
+    ui['pair-result'].hidden = true; ui.qr.removeAttribute('src');
+    ui.code.textContent = ''; ui['manual-link'].textContent = '';
+    ui['pair-state'].textContent = '配对码已过期，可以重新生成。'; schedule();
+  }
+  ui.gen.onclick = async () => {
+    generating = true; ui.gen.disabled = true; ui['pair-error'].hidden = true;
+    try {
+      const data = await request('pair', {});
+      if (life.signal.aborted) return;
+      pair = data; ui.code.textContent = data.code;
+      ui.qr.hidden = !data.svg;
+      if (data.svg) ui.qr.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg);
+      else ui.qr.removeAttribute('src');
+      ui['pair-instruction'].textContent = data.svg ? '扫描二维码连接这台电脑' : '在手机上输入配对码连接这台电脑';
+      ui.manual.open = !data.svg;
+      ui['pair-result'].hidden = false;
+      ui['copy-link'].hidden = !data.target || data.target === data.code;
+      ui['manual-link'].hidden = true; ui['manual-link'].textContent = ''; ui['copy-status'].textContent = '';
+      ui['pair-state'].textContent = '配对码仅可使用一次，五分钟内有效。';
+      ui.gen.textContent = '重新生成'; clearInterval(clock); clock = setInterval(tick, 1000); tick(); schedule();
+    } catch (e) {
+      if (!life.signal.aborted) { ui['pair-error'].textContent = e.message; ui['pair-error'].hidden = false; }
+    } finally { generating = false; ui.gen.disabled = !status || !!(status.network && !status.network.origin); }
+  };
+  async function copy(value, description) {
+    if (!value) return;
+    try { await navigator.clipboard.writeText(value); ui['copy-status'].textContent = description + '已复制'; }
+    catch {
+      if (value === pair?.target) { ui['manual-link'].textContent = value; ui['manual-link'].hidden = false; }
+      ui['copy-status'].textContent = '请选择上方文字复制。';
+    }
+  }
+  ui['copy-code'].onclick = () => copy(pair?.code, '配对码');
+  ui['copy-link'].onclick = () => copy(pair?.target, '配对链接');
+  ui.retry.onclick = refresh;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); }, { signal: life.signal });
+  window.addEventListener('focus', refresh, { signal: life.signal });
+  void refresh();
+  return () => { life.abort(); clearTimeout(pollTimer); clearInterval(clock); root.replaceChildren(); };
 }
 
-$('gen').onclick = makePair;
-load().catch(error => { $('qr').textContent = '读取失败：' + error.message; });
+const standalone = document.querySelector('[data-standalone-gateway]');
+if (standalone) mountGateway(standalone);

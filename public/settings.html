@@ -1,59 +1,15 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>手机网关 · 设置</title>
-<link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-<link rel="stylesheet" href="/m/settings.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>手机网关 · DeepSeek Harness</title>
+  <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
+  <link rel="stylesheet" href="/m/settings.css?v=0.23.8">
+  <script type="module" src="/m/settings.js?v=0.23.8"></script>
 </head>
-<body>
-<div class="wrap">
-  <section class="card">
-    <div class="top">
-      <h1>手机网关</h1>
-      <span class="badge" id="version">—</span>
-      <span class="badge" id="service">—</span>
-      <span class="badge" id="host">—</span>
-    </div>
-    <div class="grid">
-      <div class="qr" id="qr">二维码已隐藏<br><span>点下面「生成配对码」</span></div>
-      <div>
-        <div class="row">
-          <div class="label"><b>允许配对</b><span id="pair-state">还没有可以用的码</span></div>
-          <button class="primary" id="gen">生成配对码</button>
-        </div>
-        <div class="row">
-          <div class="label"><b>配对码</b><span>5 分钟内有效，一次一用；只在本机显示</span></div>
-          <code id="code">—</code>
-        </div>
-        <div class="row" id="entry-row" hidden>
-          <div class="label"><b>手机主屏幕入口</b><span>首次用 iPhone Safari 打开并添加到主屏幕</span></div>
-          <code id="entry"></code>
-        </div>
-        <div class="row" id="lan-row" hidden>
-          <div class="label"><b>这台电脑的局域网入口</b><span>在同一 Wi-Fi 下使用</span></div>
-          <div id="lan">—</div>
-        </div>
-        <p class="hint">在 iPhone 原主屏幕图标里选择「电脑 → 再连一台电脑 → 扫码配对」，对准上面的二维码。也可以选择二维码图片或粘贴配对码。</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="card">
-    <div class="top"><h1>已配对设备</h1><span class="badge" id="dev-count">0</span></div>
-    <div id="devices"><p class="hint">还没有设备配对过。</p></div>
-    <p class="hint">撤销后那台设备下次请求会被拒（401），需要重新扫码。</p>
-  </section>
-
-  <section class="card">
-    <div class="top"><h1>工作区</h1></div>
-    <div class="row"><div class="label"><b>默认工作区</b><span>手机上传的文件、新建的会话默认落在这里</span></div>
-      <code id="workspace">—</code></div>
-    <div class="row"><div class="label"><b>协议</b><span>手机端与网关之间的信封协议版本</span></div>
-      <code id="protocol">—</code></div>
-  </section>
-</div>
-<script src="/m/settings.js"></script>
+<body class="dsh-gateway-standalone">
+  <main class="dsh-gateway" data-standalone-gateway></main>
 </body>
 </html>

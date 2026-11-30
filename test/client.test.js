@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const h = (type, props, ...children) => ({ type, props: props || {}, children });
-const hooks = { useState: value => [value, () => {}], useEffect: () => {}, useCallback: fn => fn };
+const hooks = { useState: value => [value, () => {}], useEffect: () => {}, useRef: value => ({current:value}) };
 const fakeRequire = name => {
   if (name === 'react') return { createElement: h, Fragment: 'frag', ...hooks };
   throw new Error('意外的 require: ' + name);
@@ -22,7 +22,7 @@ test('客户端模块按外壳约定注册自己', () => {
   assert.equal(typeof mod.apply, 'function');
 });
 
-test('注册侧边栏行、兜底页与弹窗层，三处都能画', async () => {
+test('侧边栏直接选择网关主页面，宿主继续管理导航', () => {
   const mod = entry.factory(fakeRequire);
   const registers = [];
   const injected = [];
@@ -35,21 +35,16 @@ test('注册侧边栏行、兜底页与弹窗层，三处都能画', async () =>
   };
   mod.apply(ctx);
 
-  // 侧边栏一行（排在 Purge 30 后面）+ 兜底主区页 + 弹窗层
-  assert.deepEqual(injected.sort(), ['main', 'shell.overlay', 'sidebar.panellist']);
+  assert.deepEqual(injected.sort(), ['main', 'sidebar.panellist']);
   const nav = registers.find(row => row.options.name === 'sidebar.panellist');
   assert.equal(nav.options.id, 'mobile-replica');
   assert.equal(nav.options.order, 31);
   assert.equal(nav.options.label(), '手机网关');
   const main = registers.find(row => row.options.name === 'main');
   assert.equal(main.options.key, 'mobile-replica');
-  const overlay = registers.find(row => row.options.name === 'shell.overlay');
-  assert.equal(overlay.options.order, 60);
-
-  // 组件本体：没有数据时也不该抛（真机上抛错就是整块空白 / 弹窗点不开）
   assert.ok(nav.component({}));
-  assert.ok(main.component({}));
-  // 弹窗默认关着，shell.overlay 这一层应当什么都不画
-  assert.equal(overlay.component({}), null);
+  const page = main.component({});
+  assert.equal(page.props.className, 'dsh-gateway-frame');
+  assert.ok(page.children.some(child => child?.props.className === 'dsh-gateway'));
 });
 
