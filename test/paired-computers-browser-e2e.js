@@ -133,9 +133,25 @@ await withPhoneHost(home => withPhoneHost(async other => {
       await page.waitForFunction(title=>document.getElementById('title').textContent===title,names[i]);
       await page.locator('#messages .bubble.user').getByText(names[i],{exact:true}).first().waitFor();
     };
+    // The home PWA shell remains available while its previously selected gateway is offline.
+    const offlineHome=route=>route.abort('connectionrefused');
+    await ctx.route(origins[0]+'/api/m/v1/**',offlineHome);
     await page.close();page=await ctx.newPage();
     await page.goto(shell+'open/'+sessions[1]+'?computer='+other.store.hostId);
     await selected(1);
+    await ctx.unroute(origins[0]+'/api/m/v1/**',offlineHome);
+    // Use the browser's real service worker container to verify the two scopes can coexist.
+    const scopes=await page.evaluate(async hosts=>{
+      const {computerPushRegistration}=await import('/m/push-registration.js');
+      const workers=navigator.serviceWorker,primary=await workers.ready;
+      for (const host of hosts) {
+        if (primary.pushManager) assertRegistration(await computerPushRegistration(workers,host,'fixture-key',()=>false,true));
+        else await workers.register('/m/push-worker.js',{scope:'/m/push-host/'+host+'/'});
+      }
+      function assertRegistration(reg){if(!reg?.active)throw Error('scoped registration did not activate');}
+      return (await navigator.serviceWorker.getRegistrations()).map(r=>new URL(r.scope).pathname);
+    },machines.map(machine=>machine.store.hostId));
+    for(const machine of machines)assert.ok(scopes.includes('/m/push-host/'+machine.store.hostId+'/'));
     await page.evaluate(data=>navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data})),
       {kind:'push-open',sessionId:sessions[0],hostId:home.store.hostId});
     await selected(0);

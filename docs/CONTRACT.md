@@ -339,16 +339,23 @@ submit 出去就是 400「缺少模型名」——两端都要宽容，不然换
 |---|---|---|
 | `sidebar.panellist` | `mobile-replica`，顺序 31 | 「手机网关」和鲸鱼图标 |
 | `main` | `mobile-replica` | 设备配对、访问权限和本机连接信息 |
-| `plugins.detail.actions` | `dsh-mobile-replica-release` | 本插件有新稳定版时显示 GitHub 发行页链接 |
+| `plugins.detail.actions` | `dsh-mobile-replica-release` | 本插件有新稳定版时显示发行说明，受支持的桌面 profile 同时提供安装按钮 |
 
 选择侧栏条目后，宿主将主区域切换到网关。选择会话或其他侧栏条目可离开。主区域与本机 `/m/settings.html` 共用同一套设置界面。设备权限通过 `POST /m/panel/access` 保存，撤销前可在设备行内确认或取消。
 
-## 手机选择 Mac 目录
+## 手机选择电脑目录
 
 这三项均为加密 POST，要求设备具有「完整管理」权限。
 
 | 接口 | 入参和结果 |
 |---|---|
-| `workspace/directories` | 手机打开时传 `path: "/"`，兼容旧调用时省略路径仍表示主目录。可传 `showHidden` 和 `after`。返回 `path`、`parent`、`home`、本页 `folders` 和下一页游标 `next`。 |
+| `workspace/directories` | 手机打开时传 `path: "/"`，兼容旧调用时省略路径仍表示主目录。可传 `showHidden` 和 `after`。返回 `path`、`parent`、`home`、本页 `folders` 和下一页游标 `next`。Windows 的 `/` 返回 `roots: true` 及实际盘符，具体目录的 `crumbs` 保留盘根或 UNC 共享根。 |
 | `workspace/create-directory` | 传已存在的父目录 `path` 和单个文件夹名 `name`，返回新目录的完整路径。和已有条目重名返回 409。 |
 | `workspace/register` | 传最终确认的 `path`，按实际目录向宿主登记或复用已有工作区。仅浏览或新建文件夹不会登记。 |
+
+
+## 跨电脑推送与桌面更新
+
+网关在推送正文中附上自己的 `hostId`。手机按电脑登记推送订阅，原主作用域已登记的订阅继续服务对应电脑。点击后访问 `/m/open/<sessionId>?computer=<hostId>`，通过已保存的配对打开指定电脑。只带会话编号的历史通知沿用原先的处理方式。
+
+本机 `GET /m/panel/release` 返回最新稳定版和 `canUpdate`。`POST /m/panel/update` 接受 JSON 中的 `version`，仅允许安装自己仓库的最新稳定版。`GET /m/panel/status` 中的 `update` 提供当前步骤、错误和日志。局域网与公网入口仅向手机提供会话功能。

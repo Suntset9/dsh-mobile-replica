@@ -23,6 +23,8 @@
 dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.0
 ```
 
+发行维护者用 `node scripts/package-desktop.js` 构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
+
 Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端口 3443 被占用时顺次试到 3450。电脑面板显示固定的 `.local` 名称和当前地址。首次走家中 Wi-Fi，可在 Windows 面板导出此电脑的局域网证书，传到 iPhone 安装，并在「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。如果 Windows 询问防火墙访问权限，选择家庭专用网络。5G 使用现有 Cloudflare 线路，直接扫码即可。
 
 在 iPhone 的同一个主屏幕图标里，分别选 Mac 和 Windows，各进入一次「后台推送」并开启。各台电脑保管自己的推送签名密钥。点锁屏通知会切到发出通知的电脑和会话。原来已在 Mac 开启的通知可继续使用。

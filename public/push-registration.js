@@ -3,7 +3,7 @@ const scopeFor = host => '/m/push-host/' + host + '/';
 export async function computerPushRegistration(workers, host, publicKey, matches, create = false) {
   if (!workers || !/^[\w-]{43}$/.test(host) || !publicKey) return null;
   const main = await workers.getRegistration('/m/');
-  if (!main) return null;
+  if (!main?.pushManager) return null;
   const old = await main.pushManager.getSubscription();
   if (old && await matches(old,publicKey)) return main;
   const scope = scopeFor(host);
@@ -33,6 +33,6 @@ export async function removeComputerPush(workers, host) {
   if (!workers || !/^[\w-]{43}$/.test(host)) return;
   const scope=scopeFor(host), reg=await workers.getRegistration(scope);
   if (!reg || new URL(reg.scope).pathname !== scope) return;
-  await (await reg.pushManager.getSubscription())?.unsubscribe();
+  await (await reg.pushManager?.getSubscription())?.unsubscribe();
   await reg.unregister();
 }

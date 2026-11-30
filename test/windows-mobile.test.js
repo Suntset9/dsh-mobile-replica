@@ -74,11 +74,8 @@ test('Windows LAN listener survives adapter changes with the same trusted certif
     adapters=[next];await lan.refresh();
     const reattached=await status();
     assert.deepEqual(reattached.addresses,[next]);
-    // A newly-free port is valid when switching networks. Occupy the first candidate on Windows too.
-    if (reattached.origin!==state.origin) {
-      assert.equal(new URL(reattached.origin).hostname,origin.hostname);
-      assert.equal(new URL(reattached.origin).port,String(first));
-    } else assert.equal(await get(next,'/api/m/v1/health'),200);
+    assert.equal(reattached.origin,state.origin);
+    assert.equal(await get(next,'/api/m/v1/health'),200);
     assert.equal(reports.at(-1)[1],next);assert.ok(changed>=3);
   } finally {await lan.close();blocked.close();}
 });

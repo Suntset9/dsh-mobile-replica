@@ -142,3 +142,23 @@ test('a tap navigates a suspended window, reopens an inert one and can read the 
   await dispatch('notificationclick',{notification:{data:{sessionId:'https://example.net/other'},close(){}}});
   assert.deepEqual(calls,[['open',origin+'/m/']]);
 });
+
+
+test('lock-screen click uses the sending computer even if the browser preserves only the tag', async()=>{
+  const origin='https://phone.example', host='a'.repeat(43),other='b'.repeat(43),session='session-across';
+  for (const scoped of [false,true]) {
+    const events=new Map(),clicked=[],receipts=[];
+    const scope=origin+(scoped?'/m/push-host/'+host+'/':'/m/');
+    loadWorker({self:{location:{origin},registration:{scope},addEventListener:(name,fn)=>events.set(name,fn),
+      clients:{matchAll:async()=>[],openWindow:async url=>{clicked.push(new URL(url));}}},
+      caches:{open:async()=>({put:async (_,r)=>receipts.push(JSON.parse(await r.text()))})},
+      URL,Response,crypto:globalThis.crypto,MessageChannel,setTimeout,clearTimeout});
+    let work;
+    events.get('notificationclick')({notification:{tag:'dsh:'+session+':'+(scoped?other:host)+':reply',close(){}},
+      waitUntil:p=>{work=p;}});
+    await work;
+    assert.equal(clicked[0].pathname,'/m/open/'+session);
+    assert.equal(clicked[0].searchParams.get('computer'),host);
+    assert.deepEqual(receipts,[{sessionId:session,hostId:host}]);
+  }
+});
