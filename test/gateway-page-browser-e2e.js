@@ -27,7 +27,7 @@ try {
   for (const dir of [workspace, modules, join(home, 'storages')]) await mkdir(dir, {recursive:true});
   await symlink(repo, join(modules, 'dsh-mobile-replica'), 'junction');
   await writeFile(join(profile, 'package.json'), JSON.stringify({
-    name: 'gateway-ui-fixture', private: true,
+    name: 'gateway-ui-fixture', private: true, dependencies:{'dsh-mobile-replica':'file:'+repo},
     dsh: {profile: {bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-mobile-replica']}},
   }));
   const timestamp = new Date().toISOString();
@@ -77,6 +77,7 @@ try {
     ? {executablePath:process.env.REPLICA_BROWSER_PATH} : {})});
   page = await browser.newPage({viewport:{width:1180,height:880},locale:'zh-CN'});
   page.setDefaultTimeout(9000);
+  await page.route('**/m/panel/release', route => route.fulfill({json:{installed:'0.23.9',latest:'0.24.0',available:true}}));
   await page.goto(entry);
   const nav = page.getByText('手机网关',{exact:true}).first();
   await nav.waitFor();
@@ -94,6 +95,7 @@ try {
   await nav.click();
   const main = page.locator('.dsh-gateway-frame');
   await main.getByRole('heading',{name:'手机网关',exact:true}).waitFor();
+  await main.getByRole('link',{name:'有新版 v0.24.0'}).waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
   await main.getByRole('button',{name:'生成配对码'}).click();
   await main.locator('[data-field="pair-result"]').waitFor({state:'visible'});
@@ -140,6 +142,13 @@ try {
     assert.ok(await select.evaluate(el => !el.matches(':open') && el === document.activeElement));
   }
   if (process.env.REPLICA_GATEWAY_SCREENSHOT) await page.screenshot({path:process.env.REPLICA_GATEWAY_SCREENSHOT});
+  await page.getByText('插件',{exact:true}).first().click();
+  await page.locator('[data-plugin-package="dsh-mobile-replica"]').click();
+  const detail = page.locator('[data-plugin-detail="dsh-mobile-replica"]');
+  const release = detail.getByRole('link',{name:'有新版 v0.24.0'});
+  await release.waitFor();
+  assert.equal(await release.getAttribute('href'),'https://github.com/Suntset9/dsh-mobile-replica/releases/latest');
+  assert.ok((await detail.innerText()).includes('在 iPhone 上查看和继续 DeepSeek Harness 桌面会话。'));
   await page.goto(base+'/m/settings.html');
   const standalone = page.locator('[data-standalone-gateway]');
   const selectedRow = standalone.locator('.gw-device').filter({hasText:phone.device.id.slice(0,8)});
@@ -160,6 +169,7 @@ try {
 } catch (error) {
   if (page) console.error('Host dialogs / sections', await page.locator('[role="dialog"], .dsh-gateway h1, .gw-error:not([hidden])')
     .allTextContents().catch(() => []));
+  if (page && error.message?.includes('data-plugin-package')) console.error((await page.locator('body').innerText()).slice(-1400));
   const reason = [...new Set(output.split('\n').filter(line => /error|invalid|failed|\[E\]/i.test(line) && !line.includes('?token=')))].slice(0, 16);
   if (reason.length) console.error(reason.join('\n'));
   throw error;

@@ -21,6 +21,10 @@ try {
     'cordis.patch.yml',
     'README.md',
     'scripts/desktop-install.js',
+    'scripts/lan.js',
+    'scripts/prepare-lan.js',
+    'scripts/launch-agent.js',
+    'scripts/mobile-site.js',
     'scripts/install-windows.cmd',
     'scripts/install-macos.command',
   ]) {

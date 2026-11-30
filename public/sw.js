@@ -1,4 +1,4 @@
-const cacheName = 'replica-shell-0.23.8';
+const cacheName = 'replica-shell-0.23.9';
 const validSession = id => typeof id === 'string' && /^session-[\w-]{1,100}$/.test(id);
 const shownCache = 'replica-notification-shown';
 const shownPrefix = '/m/notification-shown/';

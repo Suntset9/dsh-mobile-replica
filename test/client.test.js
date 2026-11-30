@@ -1,4 +1,4 @@
-// 客户端模块不进网络：在 Node 里模拟外层加载器与 react，验证它注册了哪两处、能画出什么。
+// 客户端模块不进网络：在 Node 里模拟外层加载器与 react，验证它注册的入口和界面。
 // 这个文件的意义是「防止外壳里那半张脸静默坏掉」——真机上它坏了只表现为什么都不出现。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,7 +35,10 @@ test('侧边栏直接选择网关主页面，宿主继续管理导航', () => {
   };
   mod.apply(ctx);
 
-  assert.deepEqual(injected.sort(), ['main', 'sidebar.panellist']);
+  assert.deepEqual(injected.sort(), ['main', 'plugins.detail.actions', 'sidebar.panellist']);
+  const details = registers.find(row => row.options.name === 'plugins.detail.actions');
+  assert.equal(details.component({subject:{kind:'bundle',pkg:{name:'another-plugin'}}}),null);
+  assert.ok(details.component({subject:{kind:'bundle',pkg:{name:'dsh-mobile-replica'}}}));
   const nav = registers.find(row => row.options.name === 'sidebar.panellist');
   assert.equal(nav.options.id, 'mobile-replica');
   assert.equal(nav.options.order, 31);

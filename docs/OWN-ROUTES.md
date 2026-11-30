@@ -58,11 +58,13 @@ Mac 上的局域网域名可以和现有 IP 入口并行。现有 IP 服务使�
 
 4. 在下一节的服务登记里填写真实公网和局域网来源，再按公网步骤 4 的同一方法安装 `local.dsh-mobile-replica.lan-domain.plist`。Caddy 的证书状态保存在 `.local/lan-caddy`。在 iPhone 的家中 Wi-Fi 打开 `https://lan.example.com:3444/api/m/v1/health`，检查系统信任证书且版本与公网相同。
 
-原 IP 入口也可以独立配置为登录自启。运行 `node scripts/prepare-lan.js` 生成 `com.dsh.mobile.lan.plist`，多块网卡时另加 `--ip`。将它安装到当前用户的 `~/Library/LaunchAgents` 并用同一标签 bootstrap。该标签已存在时只替换这一个任务。日志为 `.local/lan.log`，每满 1 MiB 轮换，保留前一份 `.1`。成功的提问和审批轮询省略，失败会记录。启动时记录证书到期时间，到期前七天起每天记录提醒。可用 `openssl x509 -in .local/tls/192.168.1.42/server.pem -noout -enddate` 核对本机证书。
+Mac 运行 `node scripts/prepare-lan.js` 生成 `com.dsh.mobile.lan.plist`，按同一标签安装到当前用户的 LaunchAgents 后，Bonjour 直连会在登录时启动。默认绑定 Wi-Fi 和以太网接口上实际分配的私有 IPv4。每次监听成功后更新本机状态，停网或进程退出后会撤下线路。局域网入口以电脑的 `.local` 名称公告给已配对手机。`tls/bonjour/DSH-Mobile-Local.cer` 是可传给手机的公开根证书。签发密钥保存在本机，服务会在叶证书到期前续签。曾经使用过的数字 IP 证书在原地址仍适用其有效期。要明确固定 IP，可给准备命令传 `--ip`。
 
 ## 同一台 Mac 的线路和其他服务
 
 在 Mac 的 `.local/mobile-services.json` 登记所有允许互通的 HTTPS 入口，包括保存配对的主屏幕来源和备用线路。每条 `route` 都应指向同一台 Mac。手机收到更新的登记后，在「切换 Mac → 远程电脑与自有线路」可设为自动或固定线路。自动模式并发校验公钥指纹，采用最先通过验证的入口。页面地址、密钥、离线历史与发件箱都属于当前主屏幕来源。新登记的来源需要主屏幕在联网时重新打开，使缓存页面获得更新后的连接策略。
+
+升级以前手工登记的数字 IP 线路时，可以将同一条目的 URL 改为本机 Bonjour 入口，设置 `autoLan` 为 `true`，并把旧主屏幕的精确 HTTPS 来源放入 `legacyOrigins` 数组。旧来源继续用于已安装页面的跨来源访问，候选聊天线路使用正在监听的名称。同步一次部署的页面来源后，日常 DHCP 换址由 Bonjour 自动处理。
 
 ```json
 [

@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.23.8 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.23.8/dsh-mobile-replica-0.23.8.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.23.9 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.23.9/dsh-mobile-replica-0.23.9.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -17,7 +17,7 @@
 
 手机网页和加密地址目录在自己的 Cloudflare Worker 上。家里 Mac 沿用已有命名隧道，新电脑由插件自动下载并校验 Cloudflare 官方的 cloudflared，启动独立的 Quick Tunnel。聊天加密数据经所选电脑的线路传送，Quick Tunnel 用 WebSocket 传流。Cloudflare 将 Quick Tunnel 定位为测试服务，不承诺可用性。[Cloudflare Quick Tunnels](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
 
-更新时退出桌面端，把选定版本解压到原插件目录，再运行安装器。发行版在当前用户目录下的 `.dsh-mobile-replica` 保存身份。使用 Git 的旧安装继续使用原数据目录。每台电脑各自维护这份数据，升级沿用配对。
+从 0.23.9 起，打开「手机网关」或本插件详情会匿名检查本仓库的稳定 GitHub Release。有更高版本时显示「有新版」，点击可查看发布说明与安装包。检查结果缓存 15 分钟，安装由使用者发起。安装脚本生成的 `file:` 安装按本地目录管理。使用 ZIP 的电脑更新时退出桌面端，把选定版本解压到原插件目录，再运行安装器。发行版在当前用户目录下的 `.dsh-mobile-replica` 保存身份。使用 Git 的旧安装继续使用原数据目录。每台电脑各自维护这份数据，升级沿用配对。
 
 ## 在 Mac 从源码安装桌面插件
 
@@ -26,7 +26,7 @@
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.23.8
+git switch --detach v0.23.9
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```
@@ -60,15 +60,10 @@ node scripts/start.js
 
 ## 同一 Wi-Fi 的 iPhone
 
-1. 保持上面的宿主运行，再执行 `node scripts/lan.js`。它打印手机入口、本地测试 CA 公共证书路径和指纹。若提示多个网卡，用 `node scripts/lan.js <Mac 的局域网 IPv4>` 指定一个。默认 HTTPS 端口为 3443。
-2. 将打印的 `DSH-Mobile-Local.cer` 通过隔空投送传到自己的 iPhone，核对指纹后安装。在「设置 → 通用 → 关于本机 → 证书信任设置」中启用这张测试 CA。测试结束后可在手机移除其描述文件。Mac 不需要安装这张 CA。服务端证书有效期 30 天，CA 的签发私钥在生成叶证书后即删除。[Apple 证书信任说明](https://support.apple.com/zh-cn/102390)
-3. 用 Safari 打开打印的 HTTPS 地址，选择「分享 → 添加到主屏幕」，再从新图标打开。在 Mac 执行 `node scripts/device.js pair https://<Mac 的局域网 IPv4>:3443/m/`，把输出的配对码粘贴到主屏幕应用。二维码/链接也支持在当前浏览器自动填码。主屏幕应用与 Safari 可能分别保存身份，优先在日常使用的入口完成配对。
-4. 新建测试对话，发送独特的一句话，确认回复逐步显示。锁屏后返回，或刷新页面，核对历史及同一条发送记录。
-5. `node scripts/device.js list` 显示已配对设备 ID。执行 `node scripts/device.js revoke <设备ID>` 后，活动连接关闭，读写需要重新配对。
-
-将两个启动终端分别用 Ctrl-C 停止即可关闭服务。完整 DSH 只绑定 Mac 回环。局域网入口只转发 PWA 静态文件和移动 API。局域网 IP 改变后需为新 IP 生成证书并从新地址配对。
-
-要让 IP 入口在登录 Mac 时自动启动，可用 `node scripts/prepare-lan.js` 生成同名 LaunchAgent。长期使用可以给局域网单独配可续期的域名证书，并在一个公网主屏幕图标里自动切线。[登录自启、域名证书和 iPhone 跨网验收](docs/OWN-ROUTES.md#家中-wi-fi-的长期证书)
+1. 在 Mac 的插件目录运行 `node scripts/lan.js`。它使用系统的 Bonjour 名称，例如 `https://my-mac.local:3443/m/`。每五秒检查 Wi-Fi 和以太网的私有 IPv4 地址，网络接通、断开或 DHCP 换址时会调整监听。「手机网关 → 连接信息」显示登记的名称和监听地址。
+2. 首次使用 Bonjour 线路时，把命令打印的 `tls/bonjour/DSH-Mobile-Local.cer` 从 Mac 隔空投送到 iPhone，安装描述文件，再到「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。以后换 IP 或服务续签证书时，沿用这次信任。Mac 的局域网签发私钥只存放在本机数据目录。[Apple 证书信任说明](https://support.apple.com/zh-cn/102390)
+3. 从已配对的主屏幕图标进入「远程电脑与自有线路」，在同一 Wi-Fi 下选择家中线路，在原会话发送消息。自动模式也会尝试局域网。新增主屏幕图标时推荐固定公网域名。iOS 已有图标保存的启动网址和站点存储属于创建时的来源，插件无法改写数字 IP 图标的启动网址。
+4. 安装版和源码版 Mac 都可以用 `node scripts/prepare-lan.js` 生成登录自启配置。显式提供 `--ip` 会保留固定 IP 模式。独立开发宿主也可用 `node scripts/device.js pair` 生成配对码。[登录自启与局域网配置](docs/OWN-ROUTES.md#家中-wi-fi-的长期证书)
 
 ### 从 iPhone 添加工作区
 

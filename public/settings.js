@@ -6,7 +6,8 @@ const layout = `
       <div><h1>手机网关</h1>
         <p class="gw-host"><span class="gw-dot" data-field="dot" hidden></span><span data-field="connection" role="status">正在读取网关…</span></p>
       </div>
-      <span class="gw-version" data-field="version" title="当前运行的网关版本"></span>
+      <div class="gw-release"><span class="gw-version" data-field="version" title="当前运行的网关版本"></span>
+        <a data-field="release" href="https://github.com/Suntset9/dsh-mobile-replica/releases/latest" target="_blank" rel="noopener noreferrer">GitHub 发行版</a></div>
     </header>
     <div class="gw-error" data-field="load-error" role="alert" hidden>
       <span data-field="error-message"></span><button type="button" class="gw-text" data-field="retry">重试</button>
@@ -49,6 +50,7 @@ const layout = `
       <dl class="gw-network">
         <div data-field="entry-row" hidden><dt>手机主屏幕入口</dt><dd data-field="entry"></dd></div>
         <div data-field="lan-row" hidden><dt>局域网入口</dt><dd data-field="lan"></dd></div>
+        <div data-field="lan-ip-row" hidden><dt>当前局域网监听</dt><dd data-field="lan-ip"></dd></div>
         <div><dt>默认工作区</dt><dd data-field="workspace">—</dd></div>
         <div><dt>电脑编号</dt><dd data-field="host">—</dd></div>
         <div><dt>协议</dt><dd data-field="protocol">—</dd></div>
@@ -167,6 +169,8 @@ export function mountGateway(root) {
     const entry = data.phoneEntry || (data.network ? phoneEntry : '');
     ui['entry-row'].hidden = !entry; ui.entry.textContent = entry;
     ui['lan-row'].hidden = !data.lan?.length; ui.lan.textContent = (data.lan || []).join('\n');
+    ui['lan-ip-row'].hidden = !data.lanAddresses?.length;
+    ui['lan-ip'].textContent = (data.lanAddresses || []).join(' · ');
     ui.workspace.textContent = data.workspace || '—';
     ui.host.textContent = data.hostId ? data.hostId.slice(0, 12) : '—';
     ui.host.title = data.hostId || '';
@@ -243,6 +247,13 @@ export function mountGateway(root) {
   ui['copy-code'].onclick = () => copy(pair?.code, '配对码');
   ui['copy-link'].onclick = () => copy(pair?.target, '配对链接');
   ui.retry.onclick = refresh;
+  void request('release').then(info => {
+    if (life.signal.aborted || !info.latest) return;
+    if (info.available) {
+      ui.release.textContent = '有新版 v'+info.latest+' ↗';
+      ui.release.classList.add('gw-release-new');
+    } else ui.release.title = '已检查 GitHub，当前已安装 v'+info.installed;
+  }).catch(() => { /* An older running gateway still has the release-page link. */ });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); }, { signal: life.signal });
   window.addEventListener('focus', refresh, { signal: life.signal });
   void refresh();

@@ -1,4 +1,4 @@
-import { allowedShell, cloudConnections, digestToken, lanShellOrigins, shellOriginsPath, tokenPattern } from '../public/computer-routes.js';
+import { allowedShell, bonjourConnectSource, cloudConnections, digestToken, lanShellOrigins, shellOriginsPath, tokenPattern } from '../public/computer-routes.js';
 
 const prefix = '/directory/v1/';
 const reply = (status, data) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -134,7 +134,7 @@ export default {
     headers.set(
       'Content-Security-Policy',
       "default-src 'self'; connect-src 'self' " +
-        connections.join(' ') +
+        [...connections, bonjourConnectSource].join(' ') +
         "; frame-src 'self' " +
         connections
           .filter((x) => x.startsWith('https://'))

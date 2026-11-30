@@ -1,8 +1,8 @@
 {
   "name": "dsh-mobile-replica",
-  "version": "0.23.8",
+  "version": "0.23.9",
   "private": true,
-  "description": "手机网关：把自己的 DSH 桌面会话接到 iPhone（PWA + 自有协议，不依赖作者 App）",
+  "description": "在 iPhone 上查看和继续 DeepSeek Harness 桌面会话。",
   "type": "module",
   "main": "./lib/plugin.js",
   "engines": {

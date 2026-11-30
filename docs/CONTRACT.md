@@ -317,6 +317,7 @@ submit 出去就是 400「缺少模型名」——两端都要宽容，不然换
 |---|---|---|
 | `/m/settings.html` | GET | 设置页本身（静态文件，和壳一起发） |
 | `/m/panel/status` | GET | 版本、hostId、工作区、已配对设备、局域网地址 |
+| `/m/panel/release` | GET | 检查 GitHub 最新稳定版，返回本地版本、新版本及发行页，查询失败时返回发行页入口 |
 | `/m/panel/pair` | POST | 生成一次性配对码 + 二维码 SVG（5 分钟） |
 | `/m/panel/access` | POST | `{id, tier}` 保存该设备的访问权限 |
 | `/m/panel/revoke` | POST | `{id}` 撤销一台设备 |
@@ -338,6 +339,7 @@ submit 出去就是 400「缺少模型名」——两端都要宽容，不然换
 |---|---|---|
 | `sidebar.panellist` | `mobile-replica`，顺序 31 | 「手机网关」和鲸鱼图标 |
 | `main` | `mobile-replica` | 设备配对、访问权限和本机连接信息 |
+| `plugins.detail.actions` | `dsh-mobile-replica-release` | 本插件有新稳定版时显示 GitHub 发行页链接 |
 
 选择侧栏条目后，宿主将主区域切换到网关。选择会话或其他侧栏条目可离开。主区域与本机 `/m/settings.html` 共用同一套设置界面。设备权限通过 `POST /m/panel/access` 保存，撤销前可在设备行内确认或取消。
 

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { computerKeys } from '../lib/computer-discovery.js';
 import { dataRoot, dshHome, stateRoot } from '../lib/paths.js';
-import { routeList } from '../lib/routes.js';
+import { routeOrigins } from '../lib/routes.js';
 import { digestToken, directoryOrigin, lanShellOrigins } from '../public/computer-routes.js';
 
 const root = dataRoot(),
@@ -40,7 +40,7 @@ const config = {
   vars: {
     SHELL_VERSION: version,
     OWNER_SLOT: await digestToken(keys.writer),
-    LAN_SHELL_ORIGINS: lanShellOrigins(routeList(root).map(route => route.origin)).join(' '),
+    LAN_SHELL_ORIGINS: lanShellOrigins(routeOrigins(root)).join(' '),
   },
 };
 writeFileSync(join(stage, 'wrangler.json'), JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });

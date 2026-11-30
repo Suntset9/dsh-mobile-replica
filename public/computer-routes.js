@@ -78,6 +78,10 @@ export function isLanOrigin(value) {
 export function lanShellOrigins(values) {
   return [...new Set((Array.isArray(values) ? values : []).filter(isLanOrigin))].slice(0, 12);
 }
+export const bonjourConnectSource = 'https://*.local:3443';
+export function isBonjourRoute(origin) {
+  return typeof origin === 'string' && /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local:3443$/.test(origin);
+}
 export function allowedShell(origin, trustedOrigins = []) {
   return origin === directoryOrigin || trustedOrigins.includes(origin);
 }

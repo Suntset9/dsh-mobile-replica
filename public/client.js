@@ -1,5 +1,5 @@
 import { ownerOf } from './outbox.js';
-import { decodeRecord, directoryOrigin, directoryPath, isLanOrigin, readInvitation, quickSlug, trustedLanShell, validReader } from './computer-routes.js';
+import { decodeRecord, directoryOrigin, directoryPath, isBonjourRoute, isLanOrigin, readInvitation, quickSlug, trustedLanShell, validReader } from './computer-routes.js';
 import { socketResponse } from './socket-stream.js';
 import { associated, api, fingerprint, newIdentity, openBox, packBox, protocol, publicText, seal, trafficKeys } from './protocol.js';
 
@@ -80,8 +80,11 @@ export class MobileClient {
     const host = this.routeHost, device=this.device;
     const descriptor = await this.call('routes/list');
     if (host !== this.routeHost || this.device !== device || device?.host !== host) return;
+    const previous = this.entries.find(row => row.origin === this.preferred);
     this.acceptDescriptor(descriptor);
-    if (!this.allowedRoute(this.preferred)) this.preferred = '';
+    if (!this.allowedRoute(this.preferred)) {
+      this.preferred = (previous && isLanOrigin(previous.origin) && this.entries.find(row => row.name === previous.name && isBonjourRoute(row.origin))?.origin) || '';
+    }
     this.saveRoutes();
     return descriptor;
   }
@@ -93,7 +96,7 @@ export class MobileClient {
   async selectRoute(preferred) {
     if (preferred && !this.allowedRoute(preferred)) throw new Error('线路未登记');
     await this.connect(this.device.host, preferred);
-    this.preferred = quickSlug(preferred) && quickSlug(this.activeOrigin) ? this.activeOrigin : preferred;
+    this.preferred = preferred ? this.activeOrigin : '';
     this.saveRoutes();
   }
   async connect(expected, choice) {
@@ -121,21 +124,25 @@ export class MobileClient {
       return validate(origin);
     };
     const attempts = candidates.map(probeRoute);
-    if (validReader(reader) && (!preferred || quickSlug(preferred))) attempts.push((async()=>{
+    if (validReader(reader) && (!preferred || quickSlug(preferred) || isLanOrigin(preferred))) attempts.push((async()=>{
       const response=await check(await fetch(directoryOrigin+directoryPath+reader.id,{cache:'no-store',credentials:'omit',redirect:'error',signal}));
       const fresh=this.validRoutes(await decodeRecord(reader,expected,await response.json()));
       if (generation!==this.generation) throw new Error('连接已变化');
-      const routes=fresh.filter(e=>quickSlug(e.origin) || this.allowedRoute(e.origin));
-      const updated=routes.find(e=>quickSlug(e.origin));
-      if (preferred && updated) this.preferred=updated.origin;
-      this.entries=[...this.entries.filter(e=>!quickSlug(e.origin) && !routes.some(row=>row.origin===e.origin)),...routes];
-      this.saveRoutes();
-      const retry=preferred ? routes.filter(e=>quickSlug(e.origin)) : routes;
-      if (!retry.length) throw new Error('电脑暂未发布公网地址');
-      return Promise.any(retry.map(e=>probeRoute(e.origin)));
+      const routes = fresh.filter(row => quickSlug(row.origin) || isBonjourRoute(row.origin) || this.allowedRoute(row.origin));
+      const prior = this.entries.find(row => row.origin === preferred);
+      const remaining = this.entries.filter(row => !quickSlug(row.origin) && !routes.some(next =>
+        next.origin === row.origin || (isLanOrigin(row.origin) && isBonjourRoute(next.origin) && next.name === row.name)));
+      const retry = !preferred ? routes : routes.filter(row => quickSlug(preferred) ? quickSlug(row.origin) :
+        row.origin === preferred || (isBonjourRoute(row.origin) && row.name === prior?.name));
+      if (!retry.length) throw new Error('电脑暂未发布所选线路');
+      const matched = await Promise.any(retry.map(e=>probeRoute(e.origin)));
+      return {...matched, entries:[...remaining, ...routes]};
     })());
     const promise = Promise.any(attempts).then(result => {
       if (generation !== this.generation) throw new DOMException('连接已变化','AbortError');
+      if (result.entries) this.entries=result.entries;
+      if (preferred && result.origin !== preferred) this.preferred=result.origin;
+      if (result.entries || (preferred && result.origin !== preferred)) this.saveRoutes();
       this.info = result.info;
       this.base = result.origin + api;
       this.activeOrigin = result.origin;

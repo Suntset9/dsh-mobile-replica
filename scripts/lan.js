@@ -1,12 +1,15 @@
 import { desktopCandidates } from '../lib/desktop-listeners.js';
-// Optional iPhone entry. The full DSH web server stays on loopback. No system trust
-// settings are changed, and the throwaway CA signing key is deleted after issuance.
+// Only the mobile API and PWA are exposed on private interfaces.
 import https from 'node:https';
+import { once } from 'node:events';
+import { startBonjourLan } from '../lib/bonjour-gateway.js';
+import { directoryOrigin } from '../public/computer-routes.js';
+import { routeOrigins } from '../lib/routes.js';
 import { privateIPv4 } from '../lib/lan-address.js';
 import { createLanLog } from '../lib/lan-log.js';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { X509Certificate, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dataRoot, dshHome, stateRoot } from '../lib/paths.js';
@@ -40,50 +43,62 @@ function testCertificate(ip) {
   return target;
 }
 
-function start() {
-  const addresses = Object.values(networkInterfaces()).flat().filter(i => !i.internal && i.family === 'IPv4')
-    .map(i => i.address).filter(privateIPv4);
-  const ip = process.argv[2] || (addresses.length === 1 ? addresses[0] : '');
-  if (!addresses.includes(ip)) throw new Error('请指定本机局域网 IPv4：' + addresses.join('、'));
+async function start() {
+  const root = dataRoot();
   const port = Number(process.env.REPLICA_LAN_PORT || 3443);
   const upstreamPort = Number(process.env.REPLICA_PORT || 3081);
   for (const n of [port, upstreamPort]) if (!Number.isSafeInteger(n) || n < 1 || n > 65535) throw new Error('端口无效');
-
-  // 网关本体跑在别处：显式 REPLICA_UPSTREAM 优先；没给就自动发现 —— 插件挂进桌面宿主后
-  // 端口由桌面 webServer 随机分配，每次重启都会变，手工指端口是不现实的。
-  const target = testCertificate(ip);
-  const cert = readFileSync(join(target, 'server.pem'));
-  const expires = new Date(new X509Certificate(cert).validTo);
-  if (expires <= Date.now()) throw new Error('局域网 IP 测试证书已于 ' + expires.toISOString() + ' 到期。请使用已部署的域名线路，或重新签发并在手机信任新的测试 CA。');
-  const origin = 'https://' + ip + ':' + port;
-  const identityFile = join(stateRoot(dshHome(dataRoot())), 'identity.json');
+  const identityFile = join(stateRoot(dshHome(root)), 'identity.json');
   function expectedKey() {
-    if (process.env.REPLICA_UPSTREAM) return undefined; // The operator explicitly selected a single listener.
+    if (process.env.REPLICA_UPSTREAM) return undefined;
     try { return JSON.parse(readFileSync(identityFile, 'utf8')).publicKey || null; }
     catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   }
   const fixed = process.env.REPLICA_UPSTREAM?.replace(/\/+$/, '') || 'http://127.0.0.1:' + upstreamPort;
-  const server = https.createServer({
-    cert, key: readFileSync(join(target, 'server.key')), minVersion: 'TLSv1.2',
-  }, createLanHandler({ origin, fixed, expectedKey, log, candidates: process.env.REPLICA_UPSTREAM ? () => [] : desktopCandidates }));
-  server.on('error', error => { log('局域网入口启动或监听失败 ' + error.message); process.exitCode = 1; });
-  server.listen(port, ip, () => {
-    log('iPhone（同一 Wi-Fi） ' + origin + '/m/');
-    log('本地测试 CA（仅传此公开文件） ' + join(target, 'DSH-Mobile-Local.cer'));
-    log('CA SHA-256 ' + new X509Certificate(readFileSync(join(target, 'ca.pem'))).fingerprint256);
-    log('IP 入口测试证书到期时间 ' + expires.toISOString());
-    const checkExpiry = () => {
-      if (expires.getTime() - Date.now() <= 7 * 86400000)
-        log('局域网 IP 测试证书即将或已经到期 ' + expires.toISOString() + '。请检查长期域名线路或安排更换测试 CA。');
+  const handler = origin => createLanHandler({origin, fixed, expectedKey, log,
+    allowedOrigins: () => [directoryOrigin, ...routeOrigins(root)],
+    candidates: process.env.REPLICA_UPSTREAM ? () => [] : desktopCandidates});
+  async function bind(server, ip) {
+    server.on('error', error => log('局域网监听：' + error.message));
+    server.listen(port,ip);
+    await once(server,'listening');
+    return server;
+  }
+  if (process.platform === 'darwin' && !process.argv[2]) {
+    const result = spawnSync('/usr/sbin/scutil', ['--get','LocalHostName'], {encoding:'utf8'});
+    if (result.status !== 0) throw new Error('无法读取 Mac 的 Bonjour 名称');
+    const name = result.stdout.trim().toLowerCase() + '.local';
+    let registration;
+    function advertise(online) {
+      if (!online) { registration?.kill(); registration=undefined; return; }
+      if (registration) return;
+      // Without an advertised service macOS can withhold its local hostname's address record.
+      const child = spawn('/usr/bin/dns-sd',['-R','DSH Mobile','_dsh-mobile._tcp','local.',String(port)],{stdio:'ignore'});
+      registration=child;
+      child.once('error', error => log('Bonjour 广播失败：'+error.message));
+      child.once('close', () => { if (registration === child) registration=undefined; });
+    }
+    const watcher = startBonjourLan({root,name,port,handler,bind,log,advertise});
+    let closing = false;
+    const shutdown = () => {
+      if (closing) return;
+      closing = true; void watcher.close().catch(error => log(error.message));
     };
-    checkExpiry();
-    const reminder = setInterval(checkExpiry, 86400000).unref();
-    server.once('close', () => clearInterval(reminder));
-  });
+    process.once('SIGTERM',shutdown); process.once('SIGINT',shutdown);
+    return;
+  }
+  const addresses = Object.values(networkInterfaces()).flat().filter(row => !row.internal && row.family === 'IPv4')
+    .map(row => row.address).filter(privateIPv4);
+  const ip = process.argv[2] || (addresses.length === 1 ? addresses[0] : '');
+  if (!addresses.includes(ip)) throw new Error('请指定本机局域网 IPv4：' + addresses.join('、'));
+  const target = testCertificate(ip), cert = readFileSync(join(target,'server.pem'));
+  const expires = new Date(new X509Certificate(cert).validTo);
+  if (expires <= Date.now()) throw new Error('局域网 IP 证书已到期，请重新签发或使用自动线路');
+  const origin = 'https://'+ip+':'+port;
+  const server = await bind(https.createServer({cert,key:readFileSync(join(target,'server.key')), minVersion:'TLSv1.2'},handler(origin)),ip);
+  log('iPhone（同一 Wi-Fi） '+origin+'/m/'); log('本地测试 CA '+join(target,'DSH-Mobile-Local.cer'));
+  log('CA SHA-256 '+new X509Certificate(readFileSync(join(target,'ca.pem'))).fingerprint256);
+  const checkExpiry = () => { if (expires.getTime()-Date.now() <= 7*86400000) log('局域网 IP 测试证书即将或已经到期 '+expires.toISOString()); };
+  checkExpiry(); const reminder=setInterval(checkExpiry,86400000).unref(); server.once('close',()=>clearInterval(reminder));
 }
-
-try { start(); }
-catch (error) {
-  log(error.message);
-  process.exitCode = 1;
-}
+start().catch(error => { log(error.message); process.exitCode=1; });

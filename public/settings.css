@@ -56,6 +56,9 @@
 }
 .dsh-gateway .gw-host { margin-top: 8px; display: flex; align-items: center; gap: 8px; }
 .dsh-gateway .gw-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gw-green); flex: none; }
+.dsh-gateway .gw-release { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 4px 10px; }
+.dsh-gateway .gw-release a { color: var(--gw-muted); font-size: 12px; text-underline-offset: 3px; }
+.dsh-gateway .gw-release .gw-release-new { color: var(--gw-accent); font-weight: 600; }
 .dsh-gateway .gw-version { flex: none; align-self: start; margin-top: 6px; color: var(--gw-muted); font: 12px/1.7 var(--gw-mono); }
 .dsh-gateway .gw-pair {
   margin-top: 26px; padding: 21px 22px; border-radius: 14px;
