@@ -108,8 +108,9 @@ export function mountGateway(root) {
       ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
       signal: AbortSignal.any([life.signal, AbortSignal.timeout(10000)]),
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || '网关请求失败（' + response.status + '）');
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.error || '网关请求失败（HTTP ' + response.status + '）');
+    if (!data) throw new Error('网关返回了无法读取的响应');
     return data;
   }
 
@@ -254,7 +255,7 @@ export function mountGateway(root) {
 
   function schedule() {
     clearTimeout(pollTimer);
-    if (!life.signal.aborted && !document.hidden && (pair || status?.canUpdate || status?.network?.platform==='win32' || (status?.network && !status.network.origin)))
+    if (!life.signal.aborted && !document.hidden && (!status || pair || status.canUpdate || status.network?.platform==='win32' || (status.network && !status.network.origin)))
       pollTimer = setTimeout(refresh, 3000);
   }
   async function refresh() {
@@ -316,5 +317,5 @@ export function mountGateway(root) {
   return () => { life.abort(); clearTimeout(pollTimer); clearInterval(clock); root.replaceChildren(); };
 }
 
-const standalone = document.querySelector('[data-standalone-gateway]');
+const standalone = globalThis.document?.querySelector('[data-standalone-gateway]');
 if (standalone) mountGateway(standalone);

@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.3 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.3/dsh-mobile-replica-0.24.3.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.4 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.4/dsh-mobile-replica-0.24.4.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -23,13 +23,15 @@
 
 点「安装 v…」后，网关核对会话空闲、发行签名与 SHA-256，通过 Harness 安装并检查运行版本。更新进度和日志在「手机网关」中。若宿主提示重启，重新打开 Harness 即可。
 
-**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.3 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.3/dsh-mobile-replica-0.24.3.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
+如果 Windows 的插件详情已经显示 0.24.3，侧栏却只显示「手机网关页面加载失败」，可直接通过下方「添加插件」入口安装 0.24.4。等安装完成后，从系统托盘退出 Harness 再打开。用原 iPhone 图标即可继续访问已有会话。
+
+**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.4 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.4/dsh-mobile-replica-0.24.4.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
 
 ```sh
-dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.3
+dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.4
 ```
 
-发行维护者用 `node scripts/package-desktop.js` 构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
+桌面页面或样式有改动时，运行 `pnpm build:client` 并一并提交生成的 `lib/client.js`，供直接从 GitHub 安装使用。发行维护者用 `node scripts/package-desktop.js` 校验客户端并构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
 
 Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端口 3443 被占用时顺次试到 3450。电脑面板显示固定的 `.local` 名称和当前地址。首次走家中 Wi-Fi，可在 Windows 面板导出此电脑的局域网证书，传到 iPhone 安装，并在「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。如果 Windows 询问防火墙访问权限，选择家庭专用网络。5G 使用现有 Cloudflare 线路，直接扫码即可。
 
@@ -42,7 +44,7 @@ Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端�
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.24.3
+git switch --detach v0.24.4
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```

@@ -87,6 +87,13 @@ try {
   page = await browser.newPage({viewport:{width:1180,height:880},locale:'zh-CN'});
   page.setDefaultTimeout(9000);
   const installs = [];
+  // Desktop can deliver its plugin bundle and panel API while a standalone web asset fails.
+  const separateAssets = [];
+  const standaloneAssets = /\/m\/(?:settings\.(?:css|js)|whale\.svg)(?:\?|$)/;
+  await page.route(standaloneAssets, route => {
+    separateAssets.push(new URL(route.request().url()).pathname);
+    return route.abort('failed');
+  });
   await page.route('**/m/panel/update', route => {
     installs.push(route.request().postDataJSON().version);
     return route.fulfill({status:202,json:{phase:'starting'}});
@@ -109,14 +116,26 @@ try {
   const editor = page.locator('[contenteditable="true"]:visible, textarea:visible').last();
   await editor.fill('保持这段未发送的草稿');
   await notice.getByRole('button',{name:'安装 v'+next}).waitFor({timeout:45000});
+  const noticePosition = await notice.evaluate(el => getComputedStyle(el).position);
   assert.ok(await editor.evaluate(el => el === document.activeElement && (el.value || el.textContent).includes('未发送的草稿')));
   assert.deepEqual(installs, []);
   assert.equal((await readFile(feed+'.checks','utf8')).trim(), 'check');
   await notice.getByRole('button',{name:'略过此版'}).click();
   await notice.waitFor({state:'detached'});
   assert.ok((await (await fetch(base+'/m/panel/release/notice')).json()).dismissed);
+  await page.route('**/m/panel/status', route => route.fulfill({
+    status:503, contentType:'text/plain', body:'Restarting',
+  }), {times:1});
   await nav.click();
   const main = page.locator('.dsh-gateway-frame');
+  await main.getByRole('heading',{name:'手机网关',exact:true}).or(main.getByRole('alert')).first().waitFor();
+  assert.ok(await main.getByRole('heading',{name:'手机网关',exact:true}).isVisible(),
+    'Gateway view unavailable; update notice position='+noticePosition+'; separate requests='+separateAssets.join(','));
+  assert.equal(noticePosition,'fixed');
+  await main.getByRole('alert').filter({hasText:'HTTP 503'}).waitFor();
+  await main.getByRole('button',{name:'生成配对码'}).waitFor();
+  await page.waitForFunction(() => !document.querySelector('.dsh-gateway [data-field="gen"]').disabled);
+  assert.equal(await main.getByRole('alert').filter({hasText:'HTTP 503'}).isVisible(),false);
   await main.getByRole('heading',{name:'手机网关',exact:true}).waitFor();
   await main.getByRole('link',{name:'有新版 v'+next}).waitFor();
   const manual = main.getByRole('button',{name:'检查更新'});
@@ -133,6 +152,25 @@ try {
   await notice.getByRole('button',{name:'安装 v'+newer}).click();
   await notice.getByText(/已提交安装/).waitFor();
   assert.deepEqual(installs, [newer]);
+  // Reflect the updater's two non-interactive phases in the chat, preserving editor focus.
+  const noticeApi = '**/m/panel/release/notice';
+  let update = {phase:'installing', message:'正在通过桌面插件管理器安装'};
+  await page.route(noticeApi, async route => {
+    const response = await route.fetch();
+    return route.fulfill({response, json:{...await response.json(), update}});
+  });
+  const refreshNotice = () => page.evaluate(() => window.dispatchEvent(new Event('dsh-mobile-replica:release')));
+  await editor.focus();
+  await refreshNotice();
+  await notice.getByText('正在更新手机网关 v'+newer).waitFor();
+  assert.equal(await notice.getByRole('button').count(),0);
+  assert.ok(await editor.evaluate(el => el === document.activeElement));
+  update = {phase:'restart', message:'安装已完成，重新打开 DeepSeek Harness 后生效'};
+  await refreshNotice();
+  await notice.getByText(update.message).waitFor();
+  assert.equal(await notice.getByRole('button').count(),0);
+  await page.unroute(noticeApi);
+  await refreshNotice();
   await notice.getByRole('button',{name:'略过此版'}).click();
   await notice.waitFor({state:'detached'});
   await nav.click();
@@ -194,6 +232,8 @@ try {
   await detail.getByRole('status').getByText(/已提交/).waitFor();
   assert.deepEqual(installs,[newer,newer]);
   assert.ok((await detail.innerText()).includes('在 iPhone 上查看和继续 DeepSeek Harness 桌面会话。'));
+  assert.deepEqual(separateAssets, [], 'The native desktop view and notice use the installed client bundle');
+  await page.unroute(standaloneAssets);
   await page.goto(base+'/m/settings.html');
   const standalone = page.locator('[data-standalone-gateway]');
   const selectedRow = standalone.locator('.gw-device').filter({hasText:phone.device.id.slice(0,8)});

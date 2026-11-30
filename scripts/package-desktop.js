@@ -7,6 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const version = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+execFileSync(process.execPath, [join(repo, 'scripts/build-client.js'), '--check'], {stdio: 'inherit'});
 const work = mkdtempSync(join(tmpdir(), 'dsh-desktop-release-'));
 const dir = join(work, 'dsh-mobile-replica');
 const dest = resolve(process.argv[2] || join(repo, '.local', 'releases'));
