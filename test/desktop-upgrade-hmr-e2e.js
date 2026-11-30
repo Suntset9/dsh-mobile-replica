@@ -11,8 +11,6 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {desktopCli,verifyUpdate} from '../lib/plugin-update.js';
-import {createStore} from '../lib/store.js';
-import {stateRoot} from '../lib/paths.js';
 import {MobileClient} from '../public/client.js';
 import {localModel} from './local-model.js';
 
@@ -52,6 +50,10 @@ async function run(nativeRecovery) {
     const res=await fetch(base+path,{signal:AbortSignal.timeout(2500)});
     assert.equal(res.status,200,path);return res.json();
   };
+  async function issueTicket(){
+    const res=await fetch(base+'/m/panel/pair',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+    assert.equal(res.status,200);return (await res.json()).code;
+  }
   async function boot(){
     logs='';
     child=spawn(binary,[...cliArgs,'--profile','hmr-test','--patch',patch,'--no-open','--host','127.0.0.1','--port','0'],{cwd:workspace,env,stdio:['ignore','pipe','pipe']});
@@ -92,9 +94,8 @@ async function run(nativeRecovery) {
     await exec(binary,[...cliArgs,'plugin','--profile','desktop','add',initial],{cwd:root,env,timeout:120000});
     const entry=await boot();
     assert.equal((await json('/api/m/v1/health')).version,before);
-    const store=await createStore(stateRoot(home),{workspace});
     const phone=new MobileClient(base);
-    await phone.pair(store.invite());
+    await phone.pair(await issueTicket());
     const requestId=crypto.randomUUID();
     const chat=await eventually(()=>phone.newSession(workspace,requestId),15000);
     await phone.send(chat.id,'升级前的消息',crypto.randomUUID());
@@ -116,12 +117,14 @@ async function run(nativeRecovery) {
       const rollback=await clickUpdate();
       assert.equal(rollback.phase,'rolled-back',rollback.problem);assert.match(rollback.problem,/配对身份/);
       assert.equal(JSON.parse(await readFile(join(profile,'node_modules',name,'package.json'))).version,before);
-      await stop();await boot();phone.origin=base;await phone.connect(store.hostId,base);await eventually(withReply);
+      await stop();await boot();phone.origin=base;await phone.connect(beforeStatus.hostId,base);await eventually(withReply);
       console.log('Real Harness rollback restored the old version and all original client access');
     }
     const result=await clickUpdate();
+    let previousTicket;
     if(nativeRecovery) {
       assert.match(result.problem,/reconciliation must run inside runExclusive/);
+      previousTicket=await issueTicket();
       console.log('Reproduced the released 0.24.0 hot-reload error with real Harness');
       let spec=prefix+'/releases/download/v'+version+'/'+archive;
       if(!published){
@@ -155,8 +158,14 @@ async function run(nativeRecovery) {
     assert.ok(['done','idle'].includes(after.update.phase),JSON.stringify(after.update));
     if(nativeRecovery)assert.ok(after.update.log.some(line=>line.includes('runExclusive')));
     // Reuse the same client keys. Only the host's ephemeral test listener changed.
-    phone.origin=base;await phone.connect(store.hostId,base);
+    phone.origin=base;await phone.connect(beforeStatus.hostId,base);
     await eventually(withReply,10000);
+    if(previousTicket){
+      const legacy=new MobileClient(base);await legacy.pair(previousTicket);
+      assert.equal((await legacy.call('device/access')).tier,'standard');
+    }
+    const fresh=new MobileClient(base);await fresh.pair(await issueTicket());
+    assert.equal((await fresh.call('device/access')).tier,'full');
     await phone.send(chat.id,'升级后继续同一会话',crypto.randomUUID());
     await eventually(async()=>{
       const {busy,messages}=await phone.messages(chat.id);

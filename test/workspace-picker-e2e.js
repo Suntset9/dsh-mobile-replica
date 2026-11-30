@@ -15,6 +15,9 @@ await withPhoneHost(async ({ client, store, base, registry, root }) => {
   await writeFile(join(parent,'普通文件.txt'),'保留');
   await mkdir(join(parent,'产品设计','迭代','资料'),{recursive:true});
   const initial = await readFile(registry,'utf8');
+  const {folders}=await client.call('workspace/directories',{path:parent});
+  assert.ok(folders.some(folder=>folder.name==='移动应用'));
+  await client.call('device/restrict',{tier:'standard'});
   for (const op of ['workspace/directories','workspace/create-directory'])
     await assert.rejects(client.call(op,{path:parent,name:'未授权'}),{status:403});
   await assert.rejects(stat(join(parent,'未授权')),{code:'ENOENT'});
@@ -37,11 +40,13 @@ await withPhoneHost(async ({ client, store, base, registry, root }) => {
     };
     await page.goto(base+'/m/'); await page.locator('#code').fill(store.invite()); await page.locator('#connect').click();
     await page.locator('#menu').click();
+    const mobile = store.devices().find(d=>d.id!==client.device.id);
+    assert.equal(mobile.tier,'full');
+    store.setTier(mobile.id,'standard');
     await drawer.getByRole('button',{name:'添加工作区',exact:true}).click();
     await picker.getByText(/完整管理/).waitFor();
     assert.equal(await el('new-folder').isVisible(),false);
     assert.equal(await readFile(registry,'utf8'),initial);
-    const mobile = store.devices().find(d=>d.id!==client.device.id);
     store.setTier(mobile.id,'full'); await el('add-retry').click();
     await at('/'); assert.equal(await el('path').isVisible(),false);
     await el('home').click(); await at(homedir());

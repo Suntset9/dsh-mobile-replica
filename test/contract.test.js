@@ -93,7 +93,7 @@ async function setup(t, { pushState = false, management = null } = {}) {
     await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true });
   });
   const url = 'http://127.0.0.1:' + server.address().port;
-  return { store, host, sessions, home, url, client: new MobileClient(url), push };
+  return { root, store, host, sessions, home, url, client: new MobileClient(url), push };
 }
 
 test('回复操作使用本轮结尾，跳过带工具尾项的分支，老记录和只读设备也能读取', async t => {
@@ -600,7 +600,7 @@ test('工作区：列表来自宿主登记，新建只认登记过的目录', as
 
 
 test('设置页：状态、一次性配对码（带二维码）、撤销设备，都只在本机开', async t => {
-  const { store, url } = await setup(t);
+  const { store, url, client } = await setup(t);
   assert.equal((await fetch(url + '/m/panel/pair')).status,405);
   for (const path of ['release?force=1','release/notice','release/dismiss']) {
     const response = await fetch(url + '/m/panel/' + path, {headers:{Origin:'https://phone.example'}});
@@ -620,13 +620,44 @@ test('设置页：状态、一次性配对码（带二维码）、撤销设备�
   assert.ok(pair.expiresAt > Date.now());
   assert.match(pair.svg, /^<svg/);
 
-  // 用这串码真配对一次，再用设置页撤销：撤销后设备表回到 0
-  await createPanel({ store }).revoke;
-  const deviceId = store.enroll(pair.code.split('.')[1], 'PK', '测试机');
-  assert.equal((await (await fetch(url + '/m/panel/status')).json()).devices.length, 1);
+  const { id: deviceId } = await client.pair(pair.code);
+  assert.equal((await client.call('device/access')).tier, 'full');
+  const { devices } = await (await fetch(url + '/m/panel/status')).json();
+  assert.deepEqual(devices.map(({ id, tier }) => ({ id, tier })), [{ id: deviceId, tier: 'full' }]);
   await fetch(url + '/m/panel/revoke', { method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ id: deviceId }) });
   assert.equal((await (await fetch(url + '/m/panel/status')).json()).devices.length, 0);
+  await assert.rejects(client.call('device/access'), { status: 401 });
+});
+
+test('配对保留已调整的权限，旧版配对码和未记档位的设备沿用日常会话', async t => {
+  const { root, store, url, client } = await setup(t);
+  const { id } = await client.pair(store.invite());
+  const { publicKey } = store.device(id);
+  const change = await fetch(url + '/m/panel/access', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, tier: 'readonly' })
+  });
+  assert.deepEqual(await change.json(), { tier: 'readonly' });
+  const reopened = await createStore(root);
+  const ticket = reopened.invite();
+  const { device } = await client.call('pair', { secret: ticket.split('.')[1], tier: 'full' }, { publicKey });
+  assert.equal(device, id);
+  assert.equal((await client.call('device/access')).tier, 'readonly');
+  await assert.rejects(client.call('device/restrict', { tier: 'full' }), { status: 403 });
+  await assert.rejects(new MobileClient(url).pair(ticket), { status: 401 });
+
+  const oldTicket = reopened.invite(), secret = oldTicket.split('.')[1];
+  const ticketFile = createHash('sha256').update(secret).digest('hex') + '.json';
+  await writeFile(join(root, 'invites', ticketFile), JSON.stringify({ until: Date.now() + 60000 }));
+  const oldClient = new MobileClient(url);
+  const oldDevice = await oldClient.pair(oldTicket);
+  assert.equal((await oldClient.call('device/access')).tier, 'standard');
+  const legacy = reopened.device(oldDevice.id);
+  delete legacy.tier;
+  await writeFile(join(root, 'devices', legacy.id + '.json'), JSON.stringify(legacy));
+  await oldClient.call('pair', { secret: reopened.invite().split('.')[1] }, { publicKey: legacy.publicKey });
+  assert.equal((await oldClient.call('device/access')).tier, 'standard');
+  assert.deepEqual(reopened.device(legacy.id), legacy);
 });
 
 test('推送：公钥下发、订阅入库、退订清零', async t => {

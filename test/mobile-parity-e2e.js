@@ -23,6 +23,7 @@ await withPhoneHost(async ({ client, store, base, a, b, root, model }) => {
   console.log('PASS 空会话隐藏、首次发送、工作区文件补全');
   const x = await call('references/search', { workspace: a, query: '补全候选' });
   assert.ok(x.sessions.some((r) => r.insert.includes('dsh-session:')));
+  await call('device/restrict',{tier:'standard'});
   await assert.rejects(call('session/save-reply', { session: c, seq: answer.seq, path: '答复.md' }), /权限/);
   store.setTier(client.device.id, 'full');
   await call('session/save-reply', { session: c, seq: answer.seq, path: '答复.md', workspace: a });
@@ -33,6 +34,7 @@ await withPhoneHost(async ({ client, store, base, a, b, root, model }) => {
   );
   const second = new MobileClient(base);
   await second.pair(store.invite());
+  await second.call('device/restrict',{tier:'standard'});
   const archive = await call('session/export-start', { session: c });
   try {
     await assert.rejects(second.call('session/export-chunk', { id: archive.id, offset: 0 }), /过期/);

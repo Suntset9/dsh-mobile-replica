@@ -21,7 +21,7 @@ const layout = `
     </div>
     <section class="gw-pair">
       <div class="gw-pair-top">
-        <div><h2>配对新设备</h2><p class="gw-hint" data-field="pair-state">在 iPhone 主屏幕图标里选择「扫码配对」。</p></div>
+        <div><h2>配对新设备</h2><p class="gw-hint" data-field="pair-state">新设备默认拥有完整管理权限，可在下方按设备调整。</p></div>
         <button type="button" class="gw-primary" data-field="gen" disabled>生成配对码</button>
       </div>
       <div class="gw-pair-result" data-field="pair-result" hidden>
@@ -287,12 +287,12 @@ export function mountGateway(root) {
       ui.qr.hidden = !data.svg;
       if (data.svg) ui.qr.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg);
       else ui.qr.removeAttribute('src');
-      ui['pair-instruction'].textContent = data.svg ? '扫描二维码连接这台电脑' : '在手机上输入配对码连接这台电脑';
+      ui['pair-instruction'].textContent = data.svg ? '在 iPhone 主屏幕图标里选择「扫码配对」' : '在手机上输入配对码连接这台电脑';
       ui.manual.open = !data.svg;
       ui['pair-result'].hidden = false;
       ui['copy-link'].hidden = !data.target || data.target === data.code;
       ui['manual-link'].hidden = true; ui['manual-link'].textContent = ''; ui['copy-status'].textContent = '';
-      ui['pair-state'].textContent = '配对码仅可使用一次，五分钟内有效。';
+      ui['pair-state'].textContent = '此码五分钟内可使用一次，新设备默认拥有完整管理权限。';
       ui.gen.textContent = '重新生成'; clearInterval(clock); clock = setInterval(tick, 1000); tick(); schedule();
     } catch (e) {
       if (!life.signal.aborted) { ui['pair-error'].textContent = e.message; ui['pair-error'].hidden = false; }

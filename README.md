@@ -6,10 +6,12 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.2 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.2/dsh-mobile-replica-0.24.2.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.3 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.3/dsh-mobile-replica-0.24.3.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
+
+从 0.24.3 起，Windows 和 Mac 网关新生成的配对码默认给首次配对的设备「完整管理」权限。需要限制某台设备时，在那台电脑的「手机网关 → 已配对设备 → 访问权限」选择「日常会话」「只读与审批」或「只读」，立即生效。升级和重新连接会保留以前的权限。
 
 要换电脑，打开侧栏，点另一台电脑旁的「切换」。如果侧栏和「切换电脑」都只列出一台，在缺少的那台电脑上生成二维码，再用当前图标里的「扫码配对」扫一次。回到侧栏可以分别打开两台电脑原有的会话。
 
@@ -21,10 +23,10 @@
 
 点「安装 v…」后，网关核对会话空闲、发行签名与 SHA-256，通过 Harness 安装并检查运行版本。更新进度和日志在「手机网关」中。若宿主提示重启，重新打开 Harness 即可。
 
-**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.2 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.2/dsh-mobile-replica-0.24.2.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
+**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.3 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.3/dsh-mobile-replica-0.24.3.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
 
 ```sh
-dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.2
+dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.3
 ```
 
 发行维护者用 `node scripts/package-desktop.js` 构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
@@ -40,7 +42,7 @@ Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端�
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.24.2
+git switch --detach v0.24.3
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```
@@ -85,7 +87,7 @@ node scripts/start.js
 
 在目标位置点「新建文件夹」，输入名字后点「创建」，手机会进入刚建好的目录。底部「添加工作区」才会登记并选用当前目录。取消选择会保留已创建的文件夹。已登记的路径会复用原有工作区。
 
-添加工作区需要该设备具备「完整管理」权限。可在 Mac 的「手机网关 → 设备」调整这台 iPhone，然后回到手机点「重试」。
+添加工作区需要该设备具备「完整管理」权限。若以前给这台 iPhone 选择了较低权限，可在对应电脑的「手机网关 → 已配对设备」调整，再回到手机点「重试」。
 
 ## 运行位置
 

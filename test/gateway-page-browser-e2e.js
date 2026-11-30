@@ -145,6 +145,8 @@ try {
   await phone.pair(ticket);
   const row = main.locator('.gw-device').filter({hasText:phone.device.id.slice(0,8)});
   const select = row.getByRole('combobox');
+  assert.equal(await select.inputValue(),'full');
+  assert.equal((await phone.call('device/access')).tier,'full');
   async function chooseTier(tier) {
     await select.selectOption(tier);
     await page.waitForFunction(async ({id, tier}) => {

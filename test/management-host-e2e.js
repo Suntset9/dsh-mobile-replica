@@ -108,6 +108,8 @@ await withPhoneHost(async ({ client, store, a, b, registry, model, root }) => {
   await call('session/read', { at });
   assert.equal((await client.call('sessions')).chats.find((c) => c.id === A.id).readAt, at);
   await mkdir(join(a, 'NewProject'));
+  assert.equal((await call('device/access')).tier, 'full');
+  await call('device/restrict', {tier:'standard'});
   await assert.rejects(call('workspace/register', { path: join(a, 'NewProject') }), { status: 403 });
   store.setTier(client.device.id, 'full');
   const config = await call('channels/config');

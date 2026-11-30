@@ -7,6 +7,8 @@ await withPhoneHost(
   async ({ client, store, a, b }) => {
     const selectedModel = { provider: 'fixture-vision', model: 'fixture-vision' };
     const state = (session) => client.call('session/modes', session ? { session } : {});
+    assert.equal((await state()).canManage, true);
+    await client.call('device/restrict',{tier:'standard'});
     const list = await state();
     assert.ok(list.agents.some((p) => p.id === 'minimal'));
     for (const id of ['read-only', 'workspace-write', 'danger-full-access'])
