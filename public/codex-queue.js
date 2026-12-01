@@ -1,10 +1,11 @@
-import { ask } from './text-input.js';
+import { textInput } from './text-input.js';
 
 const mounts = new WeakMap();
 const paths = {
   queue: 'M4 4v13a2 2 0 0 0 2 2h12m-4-4 4 4-4 4M9 6h10M9 10h7',
   guide: 'M4 5v5a4 4 0 0 0 4 4h12m-5-5 5 5-5 5',
   remove: 'M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 10v7m4-7v7',
+  edit: 'm14 5 5 5M4 20l5-1L20 8a2 2 0 0 0-5-5L4 14z',
   more: 'M5 12h.1m6.8 0h.1m6.8 0h.1',
 };
 function icon(name) {
@@ -24,7 +25,7 @@ function button(label, symbol, text) {
   if (text) b.append(text);
   return b;
 }
-function queueRow(item, change, neighbors) {
+function queueRow(item, change, neighbors, expanded) {
   const row = document.createElement('div');
   const bar = document.createElement('div');
   bar.className = 'cq-bar';
@@ -33,10 +34,9 @@ function queueRow(item, change, neighbors) {
   preview.textContent = item.text || '附件';
   bar.append(icon('queue'),preview);
   const details = document.createElement('div');
-  details.className = 'cq-details'; details.hidden = true;
+  details.className = 'cq-details'; details.hidden = !expanded;
   const full = document.createElement('p');
   full.textContent = preview.textContent;
-  details.append(full);
   if (item.pendingGuide) {
     const pending = document.createElement('p');
     pending.textContent = '正在核对这条引导的投递结果';
@@ -44,7 +44,7 @@ function queueRow(item, change, neighbors) {
   }
   let working = false;
   const run = async action => {
-    if (working || !row.isConnected) return;
+    if (working || (!row.isConnected && action.kind !== 'edit')) return;
     working = true;
     const controls = [...row.querySelectorAll('button')];
     controls.forEach(b => b.disabled = true);
@@ -61,6 +61,17 @@ function queueRow(item, change, neighbors) {
     const remove = button('撤回排队消息','remove');
     remove.onclick = () => run({kind:'remove'});
     bar.append(remove);
+    if (!item.pendingGuide && (item.editParts || !item.hasAttachments)) {
+      const edit = button('编辑消息','edit','编辑消息');
+      edit.onclick = async () => {
+        const original = item.editParts || [item.text];
+        const values = await textInput('编辑消息',original,true);
+        if (values && values.some((value,i) => value !== original[i])) {
+          await run({kind:'edit',content:values.map(text => ({type:'text',text}))});
+        }
+      };
+      details.append(edit);
+    }
     for (const [index, neighbor] of neighbors.entries()) {
       if (!neighbor || neighbor.pendingGuide || item.pendingGuide) continue;
       const label = index === 0 ? '上移' : '下移';
@@ -68,17 +79,10 @@ function queueRow(item, change, neighbors) {
       move.onclick = () => run({kind:'move', offset:index === 0 ? -1 : 1, neighbor:neighbor.id});
       details.append(move);
     }
-    if (!item.hasAttachments && !item.pendingGuide) {
-      const edit = button('编辑排队消息',null,'编辑');
-      edit.onclick = async () => {
-        const text = await ask('编辑排队消息',item.text,true);
-        if (text && text !== item.text && row.isConnected) await run({kind:'edit',content:[{type:'text',text}]});
-      };
-      details.append(edit);
-    }
   }
+  details.append(full);
   const more = button('排队消息详情','more');
-  more.setAttribute('aria-expanded','false');
+  more.setAttribute('aria-expanded',String(expanded));
   more.onclick = () => { details.hidden = !details.hidden; more.setAttribute('aria-expanded',String(!details.hidden)); };
   bar.append(more);
   row.append(bar,details);
@@ -116,7 +120,8 @@ export function renderCodexQueue(container, items, change) {
     const neighbors = item.allowReorder ? [items[position - 1], items[position + 1]] : [];
     const signature = JSON.stringify([item, neighbors.map(n => n && [n.id, n.pendingGuide])]);
     if (!entry || entry.signature !== signature) {
-      const node = queueRow(item,change,neighbors);
+      const expanded = entry?.node.querySelector('[aria-expanded]')?.getAttribute('aria-expanded') === 'true';
+      const node = queueRow(item,change,neighbors,expanded);
       entry?.node.replaceWith(node);
       entry = {node,signature};
     }

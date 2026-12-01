@@ -246,7 +246,11 @@ async function checkDesktopHistory(phone, checkView) {
     const { thread } = await source.rpc('thread/start', {projectId:project.id, historyMode:'paginated', cwd: otherCwd, approvalPolicy: 'on-request', sandbox: 'read-only' });
     desktopActivity = {stage:'start',ready:Promise.withResolvers(),release:Promise.withResolvers()};
     const completed = once(source.events, 'completed', { signal: deadline });
-    await source.rpc('turn/start', { threadId: thread.id, input: [{ type: 'text', text: '桌面历史测试' }] });
+    const name = 'codex-clipboard-' + crypto.randomUUID() + '.png', clipboard = join(root, name);
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGPQDusGIgAGmwIZ4E7g0wAAAABJRU5ErkJggg==';
+    await writeFile(clipboard, Buffer.from(png,'base64'));
+    const caption = '# Files mentioned by the user:\n\n## ' + name + ': ' + clipboard + '\nImage attachment: true\n\n## My request:\n桌面历史测试';
+    await source.rpc('turn/start', { threadId: thread.id, input: [{type:'text',text:caption},{type:'localImage',path:clipboard}] });
     const id = 'session-codex-' + thread.id;
     await Promise.race([desktopActivity.ready.promise, completed.then(() => assert.fail('turn ended before the desktop activity fixture'))]);
     const stop = new AbortController();
@@ -273,6 +277,12 @@ async function checkDesktopHistory(phone, checkView) {
     const [event] = await completed;
     assert.equal(event.threadId, thread.id);
     assert.equal(event.turn.status, 'completed');
+    await rm(clipboard);
+    const imageRow = (await phone.messages(id)).messages.find(m => m.text === '桌面历史测试');
+    assert.deepEqual(imageRow.images,[{index:1}]);
+    const image = await phone.call('codex/image',{session:id,turnId:imageRow.turnId,itemId:imageRow.itemId,index:1});
+    assert.equal(image.mediaType,'image/png');
+    assert.deepEqual(Buffer.from(image.data,'base64'),Buffer.from(png,'base64'));
     const chat = (await phone.call('sessions')).chats.find((item) => item.id === id);
     assert.ok(chat?.desktopChat && !chat.readOnly);
     assert.equal(chat.cwd, otherCwd);
@@ -532,7 +542,8 @@ async function checkSharedDesktop(phone, browserCheck) {
       const {turn} = await run('保持这一轮以核对队列','default');
       const queued = async () => (await source.call('thread/queue/list',{threadId:thread.id})).data;
       const fromDesk = crypto.randomUUID();
-      await source.call('thread/queue/add',{threadId:thread.id,clientUserMessageId:fromDesk,input:[{type:'text',text:'桌面排队'}]});
+      const queuedPhoto = {type:'image',url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGPQDusGIgAGmwIZ4E7g0wAAAABJRU5ErkJggg=='};
+      await source.call('thread/queue/add',{threadId:thread.id,clientUserMessageId:fromDesk,input:[{type:'text',text:'桌面排队'},queuedPhoto]});
       let phoneId = crypto.randomUUID();
       if (browserCheck) {
         await browserCheck.enqueue('下一轮');
@@ -547,6 +558,7 @@ async function checkSharedDesktop(phone, browserCheck) {
       if (browserCheck) await browserCheck.editQueued();
       else await phone.queue(id,before[0].id,{kind:'edit',revision:before[0].revision,content:[{type:'text',text:'引导这一轮'}]});
       await until(async () => (await queued())[0]?.input[0].text === '引导这一轮');
+      assert.equal((await queued())[0].input[1].url,queuedPhoto.url);
       await assert.rejects(phone.queue(id,before[0].id,{kind:'remove',revision:before[0].revision}),{status:409});
       const [edited] = (await phone.messages(id)).queue;
       if (browserCheck) await browserCheck.guideQueued();
@@ -797,6 +809,13 @@ try {
         await page.getByRole('button', { name: '桌面测试项目', exact: true }).waitFor();
         await page.locator('[data-chat="' + id + '"] .chat-main').first().tap();
         await page.locator('#messages .user').getByText('桌面历史测试', { exact: true }).waitFor();
+        const attached = page.locator('.user-group').filter({has:page.getByText('桌面历史测试',{exact:true})});
+        const thumb = attached.getByRole('button',{name:'查看大图'});
+        await thumb.scrollIntoViewIfNeeded();
+        await thumb.tap();
+        await page.waitForFunction(() => document.getElementById('viewer-img').naturalWidth === 2);
+        await page.locator('#viewer').tap({position:{x:12,y:12}});
+        await page.locator('#viewer').waitFor({state:'hidden'});
         await page.locator('.assistant .md').filter({ hasText: '海风收到' }).last().waitFor();
         await page.locator('.assistant .md').getByText('正在核对测试目录。',{exact:true}).waitFor();
         const run = page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).first();
@@ -819,8 +838,21 @@ try {
         closed:() => page.locator('#questions form').waitFor({state:'hidden'}),
         async enqueue(text) {
           await page.locator('#queue').getByText(/桌面排队/).first().waitFor();
+          await page.locator('#stop').waitFor({state:'visible'});
+          assert.equal(await page.locator('#send').isVisible(),false);
+          await page.locator('#image').setInputFiles({name:'图片.png',mimeType:'image/png',
+            buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGPQDusGIgAGmwIZ4E7g0wAAAABJRU5ErkJggg==','base64')});
+          const removePhoto = page.getByRole('button',{name:'移除这张图片'});
+          await removePhoto.waitFor();
+          assert.equal(await page.locator('#text').inputValue(),'');
+          assert.equal(await page.getByRole('button',{name:'发送',exact:true}).isVisible(),true);
+          assert.equal(await page.locator('#stop').isVisible(),false);
+          await removePhoto.tap();
+          await page.locator('#stop').waitFor({state:'visible'});
           await page.locator('#text').fill(text);
-          await page.getByRole('button',{name:'排队发送',exact:true}).tap();
+          assert.equal(await page.locator('#stop').isVisible(),false);
+          await page.getByRole('button',{name:'发送',exact:true}).tap();
+          await page.locator('#stop').waitFor({state:'visible'});
           await page.locator('#queue').getByText(/下一轮/).first().waitFor();
         },
         async editQueued() {
@@ -835,7 +867,7 @@ try {
                 button => button.getBoundingClientRect().width >= 44 && button.getBoundingClientRect().height >= 44);
             });
             await more.tap();
-            await q.getByRole('button',{name:'编辑排队消息',exact:true}).tap();
+            await q.getByRole('button',{name:'编辑消息',exact:true}).tap();
           } else await q.getByRole('button',{name:'编辑',exact:true}).first().tap();
           const form = page.locator('#text-entry');
           await form.locator('textarea').fill('引导这一轮');

@@ -6,6 +6,7 @@ import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
 import { codexTools } from './codex-tools.js';
+import { codexUserText } from './codex-message.js';
 import { openMobileDb, outbox, ownerOf } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.22.0';
@@ -335,6 +336,7 @@ async function failed(error) {
   return check.promise;
 }
 let checkingPair;
+let stopping;
 function controls() {
   const send = $('send');
   const readOnly = !!current?.readOnly;
@@ -342,24 +344,28 @@ function controls() {
   $('text').placeholder = readOnly && current?.archived ? '取消归档后可继续对话' :
     readOnly ? '桌面会话历史仅供查看' : '发消息…';
   $('model-chip').disabled = readOnly || (current?.desktopChat && !available('session/select-model'));
-  send.disabled = readOnly || sending || !!photoBatch || !client.device?.id || !($('text').value.trim() || pendingPhotos.length);
+  const hasInput = !!($('text').value.trim() || pendingPhotos.length);
+  send.disabled = readOnly || sending || !!photoBatch || !client.device?.id || !hasInput;
   const codex = client.engine === 'codex';
+  const canStop = busy && current && (!current.desktopChat || available('session/stop'));
+  const showStop = canStop && (!codex || !hasInput);
+  const queueLabel = busy && !codex;
   $('plus').hidden = !available('codex/image');
   $('operations').hidden = !available('codex/progress');
   $('ws-add').hidden = !available('workspace/register');
   $('extensions').hidden = $('selfcheck').hidden = codex;
-  send.hidden = readOnly || codex && !client.info?.capabilities?.nativeQueue && busy && !current?.desktopChat;
-  $('composer').classList.toggle('is-busy', busy);
-  $('send').setAttribute('aria-label', busy ? '排队发送' : '发送');
-  $('send').title = busy ? '排队发送' : '发送';
-  send.querySelector('.send-icon').hidden = busy;
-  send.querySelector('.queue-label').hidden = !busy;
-  $('steer').hidden = readOnly || !busy || !current || !!client.info?.capabilities?.nativeQueue;
+  send.hidden = readOnly || (codex && showStop);
+  $('composer').classList.toggle('is-busy', busy && !codex);
+  send.title = queueLabel ? '排队发送' : '发送';
+  send.setAttribute('aria-label', send.title);
+  send.querySelector('.send-icon').hidden = queueLabel;
+  send.querySelector('.queue-label').hidden = !queueLabel;
+  $('steer').hidden = readOnly || codex || !busy || !current || !!client.info?.capabilities?.nativeQueue;
   $('steer').disabled = send.disabled || !navigator.onLine;
   $('image').disabled = sending || !!photoBatch;
   $('new').disabled = sending || creatingChat;
-  $('stop').hidden = readOnly || !busy || !current || (current.desktopChat && !available('session/stop'));
-  $('stop').disabled = false;
+  $('stop').hidden = readOnly || !showStop;
+  $('stop').disabled = !!stopping && stopping.chat === current?.id && stopping.owner === ownerOf(client.device);
 }
 // 宿主没在 5 秒内确认中断：放行继续发送，但正文上留痕，避免把「还在跑」当成「已停止」。
 function markUnconfirmed() {
@@ -546,9 +552,12 @@ function imageBubble(message) {
       const img = document.createElement('img'); img.src = url; img.alt = ''; img.decoding = 'async';
       holder.replaceChildren(img); holder.disabled = false; holder.setAttribute('aria-label','查看大图');
       holder.onclick = () => viewer.show(url,holder);
-    } catch {
+    } catch (error) {
       if (imageCache.get(key) === request) imageCache.delete(key);
-      holder.disabled = false; holder.textContent = '重试'; holder.setAttribute('aria-label','重新读取图片');
+      const unavailable = error.status === 404 || error.status === 413;
+      holder.disabled = false; holder.textContent = unavailable ? '图片不可用' : '重试';
+      holder.title = unavailable ? error.message : '重新读取图片';
+      holder.setAttribute('aria-label', holder.title + '，点击重试');
       holder.onclick = () => { holder.disabled = true; void holder.loadPhoto(); };
     }
   };
@@ -569,6 +578,7 @@ async function openBranch(chat, atSeq, turnId) {
   }
 }
 function addMessage(message, cached = false) {
+  if (client.engine === 'codex' && message.role === 'user') message = {...message, text:codexUserText(message.text)};
   if(message.role==='user' && message.images?.length && nativeTools.supported('codex/image')) {
     closeRun();resetThink();
     for(const {index} of message.images)imageBubble({...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,index}});
@@ -1711,14 +1721,18 @@ async function loadOlder() {
 }
 $('older').onclick = () => { void loadOlder(); };
 $('stop').onclick = async () => {
-  if (!current || !busy) return;
-  $('stop').disabled = true;
+  if (!current || !busy || $('stop').disabled) return;
+  const request = {chat:current.id,owner:ownerOf(client.device)};
+  const visible = () => request.chat === current?.id && request.owner === ownerOf(client.device);
+  stopping = request;
+  controls();
   try {
-    const result = await client.stop(current.id);
+    const result = await client.stop(request.chat);
+    if (!visible()) return;
     if (result.stopped) {notice('已请求停止，等待电脑结束本轮。'); $('stop-summary').hidden=false;}
     else { markUnconfirmed(); notice(result.hint || '未确认中断，已放行继续发送。'); }
-  } catch (error) { await failed(error); }
-  finally { controls(); }
+  } catch (error) { if (visible()) await failed(error); }
+  finally { if (stopping === request) stopping = undefined; controls(); }
 };
 $('text').onkeydown = event => {
   if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && (event.ctrlKey || event.metaKey)) {
