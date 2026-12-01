@@ -1,3 +1,4 @@
+import { toolForm } from './codex-form.js';
 import { ask } from './text-input.js';
 import { renderCodexQueue } from './codex-queue.js';
 import { renderMarkdown } from './markdown.js?v=0.16.0-ui.1';
@@ -25,6 +26,7 @@ export function questionCards(container, submit, dialog) {
   }
   dialog.querySelector('#plan-later').onclick = () => dialog.close();
   function formFor(item) {
+    if(item.form) return toolForm(item,submit);
     const form = element('form', '', 'interaction-card');
     const codexPlan = item.questions.some(q => q.intent?.kind === 'codex-plan');
     const plan = codexPlan || item.questions.some(q => q.intent?.kind === 'plan-review');
@@ -136,8 +138,8 @@ export function questionCards(container, submit, dialog) {
   };
 }
 
-export function renderQueue(container, items, change, take) {
-  if (renderCodexQueue(container,items,change,take)) return;
+export function renderQueue(container, items, change, take, extra) {
+  if (renderCodexQueue(container,items,change,take,extra)) return;
   container.replaceChildren();
   container.hidden = !items.length;
   for (const item of items) {

@@ -345,12 +345,12 @@ export class MobileClient {
   async messages(session, { limit = 40, beforeSeq, throughSeq, signal, parent } = {}) {
     return this.call('session/messages', { session, limit, beforeSeq, throughSeq, ...(parent ? {parent} : {}) }, { signal });
   }
-  async send(session, text, messageId, images = [], modelSelection, mode = 'queue', queueDraft) {
+  async send(session, text, messageId, images = [], modelSelection, mode = 'queue', queueDraft, skills,expectedTurn) {
     // images: [{ mediaType, data(base64) }] —— 宿主把图片当 content 块收，不是附件接口。
     // modelSelection: { provider, model, reasoningEffort? } —— 手机换模型后随消息落库。
     return this.call('session/send', {
       session, text, messageId, mode,
-      ...(queueDraft ? {queueDraft} : {}),
+      ...(queueDraft ? {queueDraft} : {}), ...(skills?.length ? {skills} : {}), ...(expectedTurn ? {expectedTurn} : {}),
       ...(images.length ? { images } : {}),
       ...(modelSelection?.provider && modelSelection?.model ? { modelSelection } : {}),
     });

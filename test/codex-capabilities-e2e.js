@@ -56,7 +56,7 @@ export async function checkCodexCapabilities(phone, { root, cwd, chat, signal })
   assert.equal(projects.find((p) => p.id === projectId).name, '手机编辑的项目');
   await call('workspace/reorder', {
     workspaceId: projectId,
-    before: projects.find((p) => p.id !== projectId).id,
+    before: projects.find((p) => p.id !== projectId)?.id || (await call('workspace/register',{path:cwd})).workspace.workspaceId,
   });
   console.log(
     'Registered, renamed and reordered native projects, added roots, browsed and read scoped project files.'
@@ -76,6 +76,41 @@ export async function checkCodexCapabilities(phone, { root, cwd, chat, signal })
   });
   assert.equal(result.mediaType, 'image/png');
   assert.equal(result.data, photo);
+  const sec = await call('codex/section',{kind:'create',name:'手机自定义组'});
+  const sid=sec.section.id;
+  await call('codex/section',{kind:'rename',sectionId:sid,name:'验收组'});
+  await call('codex/section',{kind:'move',sectionId:sid});
+  assert.ok((await call('codex/sections')).items.some(s=>s.id===sid && s.name==='验收组'));
+  assert.equal((await call('sessions')).chats.find(c=>c.id===chat.id)?.section.id,sid);
+  assert.ok((await call('codex/read-state',{read:false})).readState.firstUnread);
+  assert.equal((await call('sessions')).chats.find(c=>c.id===chat.id).nativeUnread,true);
+  await call('session/read',{at:Date.now()});
+  assert.equal((await call('sessions')).chats.find(c=>c.id===chat.id).nativeUnread,false);
+  await call('codex/section',{kind:'move',sectionId:null});
+  await call('codex/section',{kind:'delete',sectionId:sid});
+  assert.ok(Array.isArray((await call('codex/terminals')).items));
+  await assert.rejects(call('codex/terminate',{processId:'missing',itemId:'missing'}),{status:409});
+  await assert.rejects(call('codex/child',{child:crypto.randomUUID(),relation:'agent'}),{status:404});
+  const edit={kind:'fork',requestId:crypto.randomUUID(),turnId:image.turnId,itemId:image.itemId};
+  const edited=await call('codex/history-edit',edit);
+  assert.equal((await call('codex/history-edit',edit)).session,edited.session);
+  assert.equal(edited.text,'原生图片回环');
+  assert.equal(edited.attachments.length,1);
+  assert.ok(!(await phone.messages(edited.session)).messages.some(m=>m.turnId===image.turnId));
+  await phone.send(edited.session,'分支图片',edited.id,[],undefined,'queue',{id:edited.id,omit:[]});
+  const editedMessage=await waitUntil(async()=>{const p=await phone.messages(edited.session);return !p.busy && p.messages.find(m=>m.text==='分支图片');});
+  assert.ok(editedMessage.images.length);
+  const reverted=await call('codex/history-edit',{session:edited.session,kind:'revert',requestId:crypto.randomUUID(),turnId:editedMessage.turnId,itemId:editedMessage.itemId});
+  assert.equal(reverted.session,edited.session);
+  assert.ok(!(await phone.messages(edited.session)).messages.some(m=>m.text==='分支图片'));
+  assert.ok((await phone.messages(chat.id)).messages.some(m=>m.turnId===image.turnId));
+  const skills=await call('codex/skills');
+  const fixtureSkill=skills.items.find(s=>s.name==='mobile-fixture');
+  assert.ok(fixtureSkill);
+  await phone.send(chat.id,'带技能的消息',crypto.randomUUID(),[],undefined,'queue',undefined,[fixtureSkill.key]);
+  await waitUntil(async()=>{const p=await phone.messages(chat.id);return !p.busy && p.messages.some(m=>m.text==='带技能的消息' && m.skills?.includes('mobile-fixture'));});
+  await assert.rejects(phone.send(chat.id,'无效技能',crypto.randomUUID(),[],undefined,'queue',undefined,['1'.repeat(64)]),{status:409});
+  console.log('Native section CRUD, desktop read state, terminal and child scope, history fork/revert and photo draft verified.');
   const progress = await call('codex/progress');
   assert.ok(Array.isArray(progress.turns));
   await call('codex/mode', { mode: 'plan' });

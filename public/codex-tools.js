@@ -1,3 +1,4 @@
+import { conversationTools } from './codex-thread-tools.js';
 import { ask } from './text-input.js';
 
 const statusLabel = {
@@ -11,7 +12,7 @@ const statusLabel = {
 const count = (n) => Number(n || 0).toLocaleString();
 const row = (label, run, hint) => ({ label, run, hint });
 
-export function codexTools({ client, chat, sheet, onSheet, refresh, projects, notice, findItem }) {
+export function codexTools({ client, chat, sheet, onSheet, refresh, projects, notice, findItem,openSide,chooseSkill,queueMode }) {
   const supported = (action) => client.info?.capabilities?.codexActions?.includes(action);
   function scoped(session) {
     const host = client.device;
@@ -128,6 +129,7 @@ export function codexTools({ client, chat, sheet, onSheet, refresh, projects, no
     }
     sheet('会话目标', items.length ? items : [{ label: '这条会话还没有目标' }]);
   }
+  const extra=conversationTools({sheet,scoped,chat,refresh,notice,openSide,chooseSkill});
   async function menu() {
     const c = chat();
     if (!c || c.newChat) {
@@ -141,6 +143,12 @@ export function codexTools({ client, chat, sheet, onSheet, refresh, projects, no
       row('搜索这条会话', () => matches(c.id)),
       row('会话目标', () => showGoal(call, tier === 'full' && !c.readOnly)),
     ];
+    const editable=['standard','full'].includes(tier) && !c.readOnly;
+    if(supported('codex/children')) items.push(row('侧边聊天与子任务',extra.children));
+    if(supported('codex/terminals')) items.push(row('后台终端',()=>extra.terminals(call,editable)));
+    if(supported('codex/sections')) items.push(row('桌面分组',()=>extra.sections(call,editable)));
+    if(editable && supported('codex/skills')) items.push(row('添加技能',()=>extra.skills(call)));
+    if(editable && supported('codex/side-transfer')) items.push(row('回复时发送消息',queueMode));
     if (!c.readOnly && (tier === 'full' || tier === 'standard'))
       items.push(
         row('协作模式', () =>
@@ -171,6 +179,11 @@ export function codexTools({ client, chat, sheet, onSheet, refresh, projects, no
               await call('codex/review');
               notice('审查已开始');
             }),
+            ...(supported('codex/skills') ? [row('指定提交',async()=>{
+              const commit=await ask('提交 SHA');if(commit){await call('codex/review',{commit});notice('审查已开始');}
+            }),row('自定义审查要求',async()=>{
+              const instructions=await ask('审查要求','',true);if(instructions){await call('codex/review',{instructions});notice('审查已开始');}
+            })]:[]),
             row('与基准分支比较', async () => {
               const branch = await ask('基准分支');
               if (branch) {
@@ -222,5 +235,5 @@ export function codexTools({ client, chat, sheet, onSheet, refresh, projects, no
       ),
     ]);
   }
-  return { supported, menu, matches, project };
+  return { supported, menu, matches, project,children:extra.children,skills:()=>extra.skills((action)=>scoped(chat().id)(action,{draft:!!chat().newChat,workspace:chat().cwd})) };
 }

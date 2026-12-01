@@ -5,6 +5,7 @@ import { spawn, execFile } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -65,7 +66,7 @@ const model = http.createServer(async (req, res) => {
       {type:'reasoning',id:'rs_' + calls,summary:[{type:'summary_text',text:'核对测试目录'}]},
       {...item,phase:'commentary',status:'completed',content:[{type:'output_text',text:'正在核对测试目录。',annotations:[]}]},
       {type:'function_call',id:'fc_' + calls,call_id:'call_pwd_' + calls,name,
-        ...(group ? {namespace:group.name} : {}),arguments:JSON.stringify({cmd:desktopActivity.cmd || 'pwd',yield_time_ms:10000}),status:'completed'},
+        ...(group ? {namespace:group.name} : {}),arguments:JSON.stringify({cmd:desktopActivity.cmd || 'pwd',yield_time_ms:desktopActivity.yieldMs ?? 10000}),status:'completed'},
     ];
     for (const [output_index,entry] of items.entries()) {
       emit('response.output_item.added',{output_index,item:{...entry,status:'in_progress'}});
@@ -139,6 +140,9 @@ await once(probe, 'listening');
 const port = probe.address().port;
 await new Promise((r) => probe.close(r));
 const base = 'http://127.0.0.1:' + port;
+const skillRoot=join(home,'skills','mobile-fixture');
+await mkdir(skillRoot,{recursive:true});
+await writeFile(join(skillRoot,'SKILL.md'),'---\nname: mobile-fixture\ndescription: Verify native mobile skill selection.\n---\nReturn the requested fixture response.\n');
 await writeFile(
   join(home, 'config.toml'),
   `model="gpt-5.4"
@@ -153,6 +157,11 @@ default_mode_request_user_input=true
 request_permissions_tool=true
 `
 );
+if(process.argv.includes('--mcp-form')) {
+  const config=join(home,'config.toml'),fixture=fileURLToPath(new URL('./fixtures/codex-form.mjs',import.meta.url));
+  const mcp='\n[mcp_servers.mobile_form]\ncommand='+JSON.stringify(process.execPath)+'\nargs=['+JSON.stringify(fixture)+']\n';
+  await writeFile(config,(await readFile(config,'utf8'))+mcp);
+}
 const children = new Set();
 function desktop() {
   const child = spawn(binary, ['app-server', '--listen', 'stdio://'], {
@@ -365,9 +374,10 @@ async function checkSharedDesktop(phone, browserCheck) {
     sharedStarted = true;
   }
   const source = new CodexRpc(null,null,null,endpoint);
-  const received = [], notices = [], permissions = [];
+  const received = [], notices = [], permissions = [], forms=[];
   source.on('request',(method,p,answer,key) => {
     if (method === 'item/tool/requestUserInput') received.push({p,answer,key});
+    if(method==='mcpServer/elicitation/request') forms.push({p,answer,key});
     if (method === 'item/permissions/requestApproval') permissions.push({p,answer,key});
   });
   source.on('notification',(method,params) => notices.push({method,params}));
@@ -439,6 +449,24 @@ async function checkSharedDesktop(phone, browserCheck) {
       assert.deepEqual((await source.call('thread/queue/list',{threadId:thread.id})).data,[]);
       const rows = (await phone.messages(id)).messages;
       assert.deepEqual(rows.filter(r=>r.role==='user').map(r=>r.text),Array.from({length:i+1},(_,n)=>'同步提问 '+n));
+    }
+
+    if(process.argv.includes('--mcp-form')) {
+      for(const desktopAnswers of [false,true]) {
+        const handler=source.call('mcpServer/tool/call',{threadId:thread.id,server:'mobile_form',tool:'ask',arguments:{}});
+        void handler.catch(()=>{});
+        const native=await until(()=>forms.shift());
+        const card=await until(async()=>(await phone.questions(id)).items.find(c=>c.form));
+        if(desktopAnswers) native.answer({action:'decline',content:null,_meta:null});
+        else if(browserCheck?.form) await browserCheck.form();
+        else await phone.answer(id,card.id,{action:'accept',content:{enabled:false,count:3}});
+        const result=await handler;
+        const reply=JSON.parse(result.content[0].text);
+        assert.equal(reply.action,desktopAnswers?'decline':'accept');
+        if(!desktopAnswers) assert.deepEqual(reply.content,{enabled:false,count:3});
+        await until(async()=>!(await phone.questions(id)).items.some(c=>c.id===card.id));
+      }
+      console.log('A real stdio MCP tool received the form values from the phone; declining on desktop also closed the mobile card.');
     }
     const waitFile = name => 'n=0; while [ ! -f '+name+' ] && [ "$n" -lt 180 ]; do sleep .1; n=$((n+1)); done';
     const lastCommand = ['printf "early-marker\\n"', 'sleep 1', 'printf "middle-marker\\n"',
@@ -835,6 +863,24 @@ try {
       await page.reload();
       await page.getByText('来自手机页面', { exact: true }).first().waitFor();
       if (!stable) {
+        await page.locator('#plus').tap();
+        await page.getByRole('button',{name:'选择技能'}).tap();
+        await page.locator('#sheet-list button').filter({hasText:'mobile-fixture'}).tap();
+        await page.locator('#codex-skills button').filter({hasText:'$mobile-fixture'}).tap();
+        await page.locator('#plus').tap();
+        await page.getByRole('button',{name:'工作区与会话工具'}).tap();
+        await page.getByRole('button',{name:'回复时发送消息'}).tap();
+        await page.getByRole('button',{name:'引导当前回复',exact:true}).tap();
+        await page.locator('#plus').tap();
+        await page.getByRole('button',{name:'工作区与会话工具'}).tap();
+        await page.getByRole('button',{name:'回复时发送消息'}).tap();
+        assert.equal(await page.getByRole('button',{name:'引导当前回复',exact:true}).getAttribute('aria-pressed'),'true');
+        await page.getByRole('button',{name:'排队，下一轮发送'}).tap();
+        // Open and dismiss history options on a delivered user message.
+        await page.locator('#messages').getByRole('button',{name:'编辑消息',exact:true}).last().tap();
+        await page.getByRole('button',{name:'在新分支中编辑'}).waitFor();
+        await page.locator('#sheet-close').tap();
+        console.log('iPhone WebKit selected and removed a native skill, switched follow-up behavior and opened historical editing.');
         await page.getByRole('button',{name:'从这一轮创建分支'}).first().waitFor();
         await page.locator('#open-more').tap();
         await page.getByRole('button',{name:'Codex 会话工具'}).tap();
@@ -857,7 +903,7 @@ try {
         await page.locator('#messages .user').getByText('桌面历史测试', { exact: true }).waitFor();
         const attached = page.locator('.user-group').filter({has:page.getByText('桌面历史测试',{exact:true})});
         const thumb = attached.getByRole('button',{name:'查看大图'});
-        await thumb.scrollIntoViewIfNeeded();
+        await attached.locator('.photo-thumb').first().scrollIntoViewIfNeeded();
         await thumb.tap();
         await page.waitForFunction(() => document.getElementById('viewer-img').naturalWidth === 2);
         await page.locator('#viewer').tap({position:{x:12,y:12}});
@@ -881,6 +927,12 @@ try {
           await page.locator('#messages .user').getByText('同步提问 0',{exact:true}).waitFor();
         },
         question:() => page.locator('#questions input[value="手机选乙"]').waitFor(),
+        async form() {
+          const card=page.locator('#questions form').filter({hasText:'测试表单'});
+          await card.getByLabel('数量').fill('3');
+          await card.getByLabel('启用').selectOption('false');
+          await card.getByRole('button',{name:'提交表单'}).tap();
+        },
         closed:() => page.locator('#questions form').waitFor({state:'hidden'}),
         async enqueue(text) {
           await page.locator('#queue').getByText(/桌面排队/).first().waitFor();
@@ -1005,9 +1057,9 @@ try {
     );
     console.log('One phone shell switched between isolated Harness and Codex gateways.');
   }
-  if (!process.argv.includes('--browser')) await checkDesktopHistory(phone);
+  if (!process.argv.includes('--browser') && !process.argv.includes('--conversation-tools')) await checkDesktopHistory(phone);
   console.log('Desktop project, history paging, same-thread follow-up, writer handoff, deduplication and archive checks passed.');
-  if (!process.argv.includes('--browser') && !process.argv.includes('--capabilities')) await checkSharedDesktop(phone);
+  if (!process.argv.includes('--browser') && !process.argv.includes('--capabilities') && !process.argv.includes('--conversation-tools')) await checkSharedDesktop(phone);
   partialReply = Promise.withResolvers();
   try {
     await phone.send(chat.id,'手机发起一轮',crypto.randomUUID());
@@ -1015,6 +1067,24 @@ try {
     const active = await phone.messages(chat.id);
     assert.deepEqual(active.queue.map(q=>q.text),['手机排队甲','手机排队乙','手机引导']);
     const guide = active.queue[2];
+    if(process.argv.includes('--capabilities') || process.argv.includes('--conversation-tools')) {
+      const sideMid=crypto.randomUUID();
+      await phone.send(chat.id,'只在侧边执行',sideMid);
+      const sideRow=(await phone.messages(chat.id)).queue.find(r=>r.text==='只在侧边执行');
+      const op={session:chat.id,itemId:sideRow.id,revision:sideRow.revision};
+      const side=await phone.call('codex/side-transfer',op);
+      assert.equal((await phone.call('codex/side-transfer',op)).session,side.session);
+      const related=await phone.call('codex/children',{session:chat.id});
+      const child=related.items.find(t=>t.relation==='side');
+      assert.ok(child);
+      assert.equal((await phone.call('codex/side-open',{session:chat.id,child:child.id})).session,side.session);
+      const sidePage=await phone.messages(side.session);
+      assert.equal(sidePage.messages.filter(m=>m.text==='只在侧边执行').length,1);
+      const main=await phone.messages(chat.id);
+      assert.ok(main.busy);assert.ok(!main.queue.some(m=>m.id===sideRow.id));
+      assert.ok(!main.messages.some(m=>m.text==='只在侧边执行'));
+      console.log('Native attached side chat ran queued message once while parent kept streaming.');
+    }
     await phone.queue(chat.id,active.queue[1].id,{kind:'move',offset:-1,neighbor:active.queue[0].id,revision:active.queue[1].revision});
     assert.deepEqual((await phone.messages(chat.id)).queue.map(q=>q.text),['手机排队乙','手机排队甲','手机引导']);
     await phone.queue(chat.id,guide.id,{kind:'steer',revision:guide.revision,turnId:guide.turnId});
@@ -1031,6 +1101,20 @@ try {
   if(!process.argv.includes('--browser')) {
     const {checkCodexCapabilities}=await import('./codex-capabilities-e2e.js');
     await checkCodexCapabilities(phone,{root,cwd,chat,signal:deadline});
+    if(process.argv.includes('--capabilities') || process.argv.includes('--conversation-tools')) {
+      desktopActivity={stage:'start',ready:Promise.withResolvers(),release:Promise.withResolvers(),cmd:process.platform==='win32'?'ping -n 46 127.0.0.1':'sleep 45',yieldMs:100};
+      try {
+        await phone.send(chat.id,'后台终端验证',crypto.randomUUID());
+        await Promise.race([desktopActivity.ready.promise,delay(15000).then(()=>{throw new Error('未启动终端夹具');})]);
+        const list=()=>phone.call('codex/terminals',{session:chat.id});
+        const t=(await list()).items.find(t=>t.command.includes(process.platform==='win32'?'ping':'sleep'));
+        assert.ok(t,'后台终端应包含本轮进程');
+        await phone.call('codex/terminate',{session:chat.id,processId:t.processId,itemId:t.itemId});
+        for(let i=0;i<20 && (await list()).items.some(v=>v.processId===t.processId);i++) await delay(100);
+        assert.ok(!(await list()).items.some(v=>v.processId===t.processId));
+        console.log('Listed and terminated the specific native background terminal with the parent turn still alive.');
+      } finally {desktopActivity.release.resolve();desktopActivity=undefined;}
+    }
   }
   const revoked = await fetch(base + '/m/panel/revoke', {
     method: 'POST',

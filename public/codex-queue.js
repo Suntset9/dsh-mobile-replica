@@ -25,7 +25,7 @@ function button(label, symbol, text) {
   if (text) b.append(text);
   return b;
 }
-function queueRow(item, change, neighbors, expanded, take) {
+function queueRow(item, change, neighbors, expanded, take,extra) {
   const row = document.createElement('div');
   const bar = document.createElement('div');
   bar.className = 'cq-bar';
@@ -72,6 +72,11 @@ function queueRow(item, change, neighbors, expanded, take) {
       };
       details.append(edit);
     }
+    if(extra && !item.pendingGuide) {
+      const side=button('在侧边聊天中打开',null,'在侧边聊天中打开');
+      side.onclick=()=>extra.side(item);details.append(side);
+      const mode=button('更改排队方式',null,'更改排队方式');mode.onclick=extra.mode;details.append(mode);
+    }
     for (const [index, neighbor] of neighbors.entries()) {
       if (!neighbor || neighbor.pendingGuide || item.pendingGuide) continue;
       const label = index === 0 ? '上移' : '下移';
@@ -89,7 +94,7 @@ function queueRow(item, change, neighbors, expanded, take) {
   return row;
 }
 
-export function renderCodexQueue(container, items, change, take) {
+export function renderCodexQueue(container, items, change, take,extra) {
   let mount = mounts.get(container);
   if (!items.length || !items.every(item => item.engine === 'codex')) {
     if (mount) {
@@ -118,10 +123,10 @@ export function renderCodexQueue(container, items, change, take) {
   for (const [position,item] of items.entries()) {
     let entry = mount.rows.get(item.id);
     const neighbors = item.allowReorder ? [items[position - 1], items[position + 1]] : [];
-    const signature = JSON.stringify([item, !!take, neighbors.map(n => n && [n.id, n.pendingGuide])]);
+    const signature = JSON.stringify([item, !!extra, !!take, neighbors.map(n => n && [n.id, n.pendingGuide])]);
     if (!entry || entry.signature !== signature) {
       const expanded = entry?.node.querySelector('[aria-expanded]')?.getAttribute('aria-expanded') === 'true';
-      const node = queueRow(item,change,neighbors,expanded,take);
+      const node = queueRow(item,change,neighbors,expanded,take,extra);
       entry?.node.replaceWith(node);
       entry = {node,signature};
     }

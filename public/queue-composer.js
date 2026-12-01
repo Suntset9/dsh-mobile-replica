@@ -118,6 +118,17 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       catch (error) { s.head = previous; if (slot === s) { paint(); onError(error); } return; }
       await retrieve(s);
     },
+    async adopt(owner,chat,draft) {
+      if(slot?.owner!==owner || slot.chat!==chat) await this.select(owner,chat);
+      const s=slot;
+      if(!s || s.owner!==owner || s.chat!==chat) return;
+      await s.loaded;
+      if(slot!==s || s.pending || s.head?.phase==='taking') throw new Error('请先完成当前草稿的取回');
+      const contents=read();
+      const previous=s.head || (contents.text || contents.photos.length ? contents : null);
+      s.head={id:draft.id,row:draft.row,phase:'ready',text:draft.text,attachments:draft.attachments,photos:[],omit:[],previous};
+      await save(s);show(s);
+    },
     remember() {
       const s = slot;
       if (!s?.head || s.loading || s.pending || s.head.phase === 'taking') return;

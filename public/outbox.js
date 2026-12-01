@@ -121,5 +121,5 @@ export async function deliverQueued(client, row) {
     if (row.mode === 'steer')
       throw Object.assign(new Error('插话的原轮次可能已经结束，请核对后重新操作'), { status: 409 });
   }
-  return client.send(row.session, row.text, row.messageId, row.images, row.modelSelection, row.mode, ...(row.queueDraft ? [row.queueDraft] : []));
+  return client.send(row.session, row.text, row.messageId, row.images, row.modelSelection, row.mode, ...(row.skills?.length || row.expectedTurn ? [row.queueDraft,row.skills,row.expectedTurn] : row.queueDraft ? [row.queueDraft] : []));
 }

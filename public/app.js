@@ -63,8 +63,47 @@ const modePicker = composerModes({client,chat:()=>current,createDraft:()=>create
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
 const timeline = messageScroll($('thread'), $('latest'));
 const { show: openSheet, whileCurrent: onSheet, dismiss: closeSheet } = actionSheet($('sheet'), $('sheet-title'), $('sheet-list'), $('sheet-back'), $('sheet-close'), failed);
+let activeCodexTurn=null, nextMode=null, keepUnread='';
+const draftSkills=new Map();
+const scopeKey=(id=current?.id)=>JSON.stringify([ownerOf(client.device),id]);
+const modeKey=()=> 'codex-follow-up:'+ownerOf(client.device);
+function responseMode() { return localStorage.getItem(modeKey())==='steer'?'steer':'queue'; }
+function chooseResponseMode() {
+  openSheet('回复时发送消息',[['queue','排队，下一轮发送'],['steer','引导当前回复']].map(([value,label])=>({
+    label,selected:responseMode()===value,run:()=>{localStorage.setItem(modeKey(),value);controls();}
+  })));
+}
+function skillDraft() {
+  const key=scopeKey();
+  if(!draftSkills.has(key)) {
+    try { draftSkills.set(key,JSON.parse(sessionStorage.getItem('codex-skills:'+key) || '[]')); }
+    catch {draftSkills.set(key,[]);}
+  }
+  return draftSkills.get(key);
+}
+function setSkillDraft(rows,key=scopeKey()) {
+  draftSkills.set(key,rows);
+  if(rows.length) sessionStorage.setItem('codex-skills:'+key,JSON.stringify(rows));else sessionStorage.removeItem('codex-skills:'+key);
+  if(key===scopeKey()){paintSkills();controls();}
+}
+function paintSkills() {
+  const tray=$('codex-skills'), rows=client.engine==='codex'?skillDraft():[];
+  tray.replaceChildren();tray.hidden=!rows.length;
+  for(const s of rows) {
+    const b=document.createElement('button');b.className='quiet small';b.type='button';b.textContent='$'+s.name+' ×';
+    b.setAttribute('aria-label','移除技能 '+s.name);b.onclick=()=>setSkillDraft(rows.filter(r=>r.key!==s.key));tray.append(b);
+  }
+}
+function openNativeSide(session,title,parent) {
+  closeSheet();if($('drawer').open) $('drawer').close();
+  select({id:session,title:title || '侧边聊天',cwd:parent.cwd,desktopChat:session.startsWith('session-codex-'),sideParent:{id:parent.id,title:parent.title,cwd:parent.cwd,desktopChat:parent.desktopChat}});
+}
 const nativeTools = codexTools({client,chat:()=>current,sheet:openSheet,onSheet,notice,
-  projects:()=>state.workspaces,refresh:async()=>{await loadWorkspaces();await refreshList();},
+  openSide:openNativeSide,queueMode:chooseResponseMode,chooseSkill(s) {
+    if(!current) select(pendingChat(state.workspace));
+    const old=skillDraft();if(!old.some(r=>r.key===s.key)) setSkillDraft([...old,{key:s.key,name:s.name}]);
+    closeSheet();$('text').focus();
+  },projects:()=>state.workspaces,refresh:async()=>{await loadWorkspaces();await refreshList();},
   async findItem(id,load=false) {
     const selector='[data-codex-item="'+CSS.escape(id)+'"]',window=historyWindow;
     let item=$('messages').querySelector(selector);
@@ -346,7 +385,7 @@ function controls() {
   $('text').placeholder = readOnly && current?.archived ? '取消归档后可继续对话' :
     readOnly ? '桌面会话历史仅供查看' : '发消息…';
   $('model-chip').disabled = readOnly || (current?.desktopChat && !available('session/select-model'));
-  const hasInput = !!($('text').value.trim() || pendingPhotos.length || queueEditor.attached);
+  const hasInput = !!($('text').value.trim() || pendingPhotos.length || queueEditor.attached || (client.engine==='codex' && skillDraft().length));
   send.disabled = readOnly || queueEditor.locked || sending || !!photoBatch || !client.device?.id || !hasInput;
   const codex = client.engine === 'codex';
   const canStop = busy && current && (!current.desktopChat || available('session/stop'));
@@ -462,6 +501,21 @@ function stepRow(message) {
     if (message.callId) {
       const more=document.createElement('button'); more.type='button'; more.className='quiet small'; more.textContent='完整参数与结果';
       more.onclick=()=>ops.step(message.callId).catch(failed);row.append(more);
+    }
+    if(message.search) {
+      detail.textContent=message.search.query;
+      for(const hit of message.search.links) {
+        let url;try {url=new URL(hit.url);} catch {continue;}
+        if(!['https:','http:'].includes(url.protocol)) continue;
+        const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=hit.title;
+        detail.append(document.createElement('br'),link);
+        if(hit.snippet) detail.append(document.createTextNode(' · '+hit.snippet));
+      }
+      if(!message.search.links.length) detail.append(document.createTextNode(' · 没有返回来源链接'));
+    }
+    if(message.childActivity) {
+      const show=document.createElement('button');show.type='button';show.className='quiet small';show.textContent='查看子任务';
+      show.onclick=()=>nativeTools.children().catch(failed);row.append(show);
     }
     head.addEventListener('click', () => { detail.hidden = !detail.hidden; row.classList.toggle('open', !detail.hidden); });
     row.prepend(head, detail);
@@ -588,7 +642,7 @@ function addMessage(message, cached = false) {
   if (message.role === 'tool') { stepRow(message); return; }
   if (message.role === 'image') {
     if (message.sender !== 'assistant') { closeRun(); resetThink(); }
-    imageBubble(message); return;
+    imageBubble(message.generated ? {...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,generated:true}} : message); return;
   }
   if (message.role === 'thinking') {
     if (!message.text) return;
@@ -606,7 +660,7 @@ function addMessage(message, cached = false) {
     resetThink();
     return;
   }
-  if (!message.text || !['assistant', 'user'].includes(message.role)) return;
+  if ((!message.text && !message.skills?.length && !message.images?.length) || !['assistant', 'user'].includes(message.role)) return;
   // 中间的助手说明保留在时间线上，同一轮的工具和思考继续写进原来的折叠区。
   if (message.role === 'user') { closeRun(); resetThink(); }
   const row = document.createElement('div');
@@ -632,9 +686,40 @@ function addMessage(message, cached = false) {
     const body = document.createElement('span'); body.textContent = message.text;
     row.append(body);
   }
+  for(const name of message.skills || []) {
+    const chip=document.createElement('small');chip.className='native-skill';chip.textContent='$'+name;row.append(chip);
+  }
   const group = groupFor(message, message.role); group.append(row);
   if (Number.isSafeInteger(message.seq)) row.dataset.seq = message.seq;
   toolbars.attach(group, message);
+  if(nativeTools.supported('codex/history-edit') && !current?.readOnly && message.turnId && message.itemId &&
+     (message.role==='user' || (message.role==='assistant' && message.phase!=='commentary'))) {
+    const c=current,b=document.createElement('button');b.className='quiet small codex-history-edit';b.type='button';
+    b.textContent=message.role==='user'?'编辑消息':'重新回答';b.setAttribute('aria-label',b.textContent);
+    b.onclick=()=>historyChoices(c,message,b.textContent);row.after(b);
+  }
+}
+function historyChoices(c,m,title) {
+  const owner=ownerOf(client.device);
+  const edit=async kind=>{
+    if(c!==current || owner!==ownerOf(client.device)) return;
+    const key='codex-history:'+JSON.stringify([owner,c.id,m.turnId,m.itemId,kind]);
+    const requestId=sessionStorage.getItem(key) || crypto.randomUUID();sessionStorage.setItem(key,requestId);
+    const draft=await onSheet(client.call('codex/history-edit',{session:c.id,turnId:m.turnId,itemId:m.itemId,kind,requestId}));
+    if(c!==current || owner!==ownerOf(client.device))return;
+    closeSheet();
+    if(draft.session!==c.id) select({id:draft.session,cwd:c.cwd,title:'编辑分支',desktopChat:draft.session.startsWith('session-codex-')});
+    else select(c);
+    await queueEditor.adopt(owner,draft.session,draft);
+    sessionStorage.removeItem(key);
+    $('text').focus({preventScroll:true});notice('原始输入已取回，核对后点发送');
+  };
+  openSheet(title,[
+    {label:'在新分支中编辑',hint:'保留原会话',run:()=>edit('fork')},
+    {label:'回退当前会话',run:()=>openSheet('回退到这条消息之前？',[
+      {label:'确认回退并编辑',hint:'将移除这轮及之后的会话记录，磁盘文件不回退。',run:()=>edit('revert')}
+    ])}
+  ]);
 }
 function renderHistory(messages, active, cached = false) {
   const list = $('messages');
@@ -670,9 +755,10 @@ async function showSavedHistory(chat) {
 }
 let readTimer;
 function paint(frame) {
+  if(['snapshot','working'].includes(frame.type)) activeCodexTurn=frame.busy ? frame.activeTurnId || (frame.type==='working'?activeCodexTurn:null) : null;
   if (current && Number.isFinite(frame.readAt) && !document.hidden) {
     const c=current,at=frame.readAt;
-    clearTimeout(readTimer);readTimer=setTimeout(()=>{if (c===current && !document.hidden) void client.call('session/read',{session:c.id,at}).catch(()=>{});},350);
+    clearTimeout(readTimer);readTimer=setTimeout(()=>{if (c===current && keepUnread!==scopeKey(c.id) && !document.hidden) void client.call('session/read',{session:c.id,at}).catch(()=>{});},350);
   }
   const draft = $('draft');
   switch (frame.type) {
@@ -888,6 +974,7 @@ window.addEventListener('pagehide',()=>{
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
 });
 function select(chat) {
+  keepUnread='';activeCodexTurn=null;nextMode=null;
   const managed = queueEditor.managesDraft;
   queueEditor.detach();
   document.getElementById('child-view')?.close();
@@ -908,7 +995,7 @@ function select(chat) {
       } else { localDrafts.delete(current.id); drafts.delete(current.id); }
     }
   }
-  stream?.abort(); current = chat; state.model = null; state.effort = ''; state.explicit = null; paintModel(); renderApprovals([]); void delivery.paint(); busy = false; turnStarted = 0; controls();
+  stream?.abort(); current = chat;paintSkills(); state.model = null; state.effort = ''; state.explicit = null; paintModel(); renderApprovals([]); void delivery.paint(); busy = false; turnStarted = 0; controls();
   historyWindow = new HistoryWindow(); loadingPage = null; $('history-hint').hidden = true;
   void showSavedHistory(chat).catch(() => {});
   questionView.show([]); paintQueue([]); $('older').disabled = false; $('older').hidden = true; $('stop').hidden = true;
@@ -1261,7 +1348,7 @@ async function changeChatFlag(chat, flag) {
 }
 function chatRow(chat, showProject = false) {
   const active = current?.id === chat.id;
-  const unread = !active && chat.readAt && chat.updatedAt > chat.readAt;
+  const unread = !active && (chat.nativeUnread ?? (chat.readAt && chat.updatedAt > chat.readAt));
   const row = document.createElement('div');
   row.className = 'chat-row'; row.dataset.chat = chat.id;
   row.classList.toggle('on', active); row.classList.toggle('unread', Boolean(unread)); row.classList.toggle('running', !!chat.running);
@@ -1401,15 +1488,21 @@ function drawChats() {
   renderInto($('focus-list'), pins, '');
   if (searching) { searchChats(); return; }
   const base = chats.filter(chat => archived ? chat.archived : !chat.archived && !chat.pinned);
+  const sections=new Map();
   const list = $('chats'); list.replaceChildren();
   const projects = state.workspaces.map(w => ({ ...w, rows: [] })), other = { name: '其他会话', rows: [] };
   for (const chat of ordered(base)) {
+    if(client.engine==='codex' && chat.section && chat.section.name!=='Pinned') {
+      const {id,name}=chat.section;
+      if(!sections.has(id)) sections.set(id,{id:'section-'+id,name,rows:[]});
+      sections.get(id).rows.push(chat);
+    }
     const group = projects.find(w => w.sessionIds?.includes(chat.id)) || projects.find(w => w.path === chat.cwd) || other;
     group.rows.push(chat);
     const recent = chat.desktopChat && projects.find(w => w.recent);
     if (recent && recent !== group) recent.rows.push(chat);
   }
-  for (const project of [...projects, other]) {
+  for (const project of [...sections.values(),...projects, other]) {
     if (!project.rows.length && (archived || !project.path)) continue;
     const name = project.path ? workspaceTitle(project) : project.name;
     const key = JSON.stringify([state.tab, project.id || project.path || null]);
@@ -1453,6 +1546,16 @@ function drawChats() {
 function sessionMenu(chat) {
   const isCurrent = current?.id === chat.id;
   openSheet(chat.title || '当前会话', [
+    ...(chat.sideParent?[{label:'回到主会话',run:()=>{closeSheet();select(chat.sideParent);}}]:[]),
+    ...(nativeTools.supported('codex/read-state') && !chat.newChat?[{label:chat.nativeUnread?'标为已读':'标为未读',run:async()=>{
+      const read=!!chat.nativeUnread,host=client.device;
+      if(isCurrent&&!read){keepUnread=scopeKey(chat.id);clearTimeout(readTimer);}
+      try {
+        const r=await client.call('codex/read-state',{session:chat.id,read});
+        if(r.supported===false) throw new Error('这条会话还没有桌面阅读状态');
+        if(host===client.device) {chat.nativeUnread=!read;await refreshList();}
+      } catch(e){if(isCurrent) keepUnread='';throw e;}
+    }}]:[]),
     ...(isCurrent ? [{ label: '重命名对话', leave: true, run: () => { if ($('drawer').open) $('drawer').close(); editTitle(); } }] : []),
     { label: chat.pinned ? '取消置顶' : '置顶', run: () => changeChatFlag(chat, 'pinned') },
     ...(nativeTools.supported('session/fork') ? [{label:'复制出分支',run:()=>openBranch(chat)}] : []),
@@ -1668,11 +1771,14 @@ $('composer').onsubmit = async event => {
   event.preventDefault();
   if (current?.readOnly) return;
   const input = $('text').value, text = input.trim();
-  if ((!text && !pendingPhotos.length && !queueEditor.attached) || sending || queueEditor.locked || photoBatch || !client.device?.id) return;
+  const skillKey=scopeKey(),skills=client.engine==='codex'?skillDraft().map(s=>s.key):[];
+  if ((!text && !pendingPhotos.length && !queueEditor.attached && !skills.length) || sending || queueEditor.locked || photoBatch || !client.device?.id) return;
   if (new TextEncoder().encode(input).length > 24000) { notice('消息过长，请缩短后发送'); return; }
   const edit = queueEditor.checkout();
   const legacySteer = client.engine === 'codex' && client.info && !client.info.capabilities?.nativeQueue && busy && !current?.desktopChat;
-  const mode = event.submitter?.id === 'steer' || legacySteer ? 'steer' : 'queue';
+  const guide=client.engine==='codex' && busy && nativeTools.supported('codex/side-transfer') && (nextMode || responseMode())==='steer';
+  if(guide && !activeCodexTurn){notice('当前轮次暂不可引导，可在会话工具中改为排队');return;}
+  const mode = event.submitter?.id === 'steer' || legacySteer || guide ? 'steer' : 'queue';
   const images = pendingPhotos.map(({ mediaType, data }) => ({ mediaType, data }));
   const command = client.engine !== 'codex' && !images.length && text.startsWith('/');
   if ((mode === 'steer' || command) && (!navigator.onLine || !client.info)) { notice('插话和命令需要连接电脑，内容已保留'); return; }
@@ -1686,9 +1792,9 @@ $('composer').onsubmit = async event => {
     const messageId = edit?.ref?.id || crypto.randomUUID(), selection = modelSelection();
     lastEnqueue = Math.max(Date.now(), lastEnqueue + 1);
     await delivery.put({ owner, session: chat.id, cwd: chat.cwd, newChat: chat.newChat, created: lastEnqueue,
-      messageId, mode, command, text:edit?.ref ? input : text, images, modelSelection: selection, ...(edit?.ref ? {queueDraft:edit.ref} : {}),
+      messageId, mode, command, ...(guide?{expectedTurn:activeCodexTurn}:{}),...(skills.length?{skills}:{}),text:edit?.ref ? input : text, images, modelSelection: selection, ...(edit?.ref ? {queueDraft:edit.ref} : {}),
       ...(chat.newChat && chat.initialModes ? {initialModes:{...chat.initialModes}} : {}) },edit);
-    edit?.finish();
+    edit?.finish();if(owner===ownerOf(client.device) && chat.id===current?.id)nextMode=null;if(skills.length)setSkillDraft([],skillKey);
     if (owner !== ownerOf(client.device)) return;
     if(chat.newChat){chat.queued=true;modePicker.syncAgent();void identity('delete',null,draftKey(chat)).catch(()=>{});}
     if (!current) select(chat);
@@ -1732,6 +1838,14 @@ function paintQueue(items) {
     if (!visible()) return;
     const latest = await client.messages(session,{limit:1}).catch(() => null);
     if (visible() && queuePaint === before && latest?.queue) paintQueue(latest.queue);
+  } : undefined,nativeTools.supported('codex/side-transfer') ? {
+    mode:chooseResponseMode,side:async item=>{
+      if(!visible()) return;
+      const parent=current;
+      try {const result=await client.call('codex/side-transfer',{session,itemId:item.id,revision:item.revision});
+        if(visible()) openNativeSide(result.session,item.text?.slice(0,60),parent);
+      }catch(e){if(visible()) await failed(e);}
+    },
   } : undefined);
 }
 
@@ -2214,6 +2328,10 @@ $('plus').onclick = () => {
     { group: '添加', leave: true, label: '发图片', hint: '相册或相机', run: () => $('image').click() },
     { group: '添加', icon: '@', label: '引用工作区文件', hint: '插入 @路径', run: () => browse('.') },
     ...(available('upload/begin')?[{ group: '添加', leave: true, label: '上传文件到工作区', run: () => uploadingFile ? notice('正在上传，请稍候') : $('file').click() }]:[]),
+    ...(busy && nativeTools.supported('codex/side-transfer')?[{group:'发送方式',label:(nextMode || responseMode())==='queue'?'仅这条引导当前回复':'仅这条排到下一轮',run:()=>{
+      nextMode=(nextMode || responseMode())==='queue'?'steer':'queue';notice(nextMode==='steer'?'下次发送会引导当前回复':'下次发送将进入队列');
+    }}]:[]),
+    ...(nativeTools.supported('codex/skills')?[{group:'添加',label:'选择技能',run:()=>{if(!current)select(pendingChat(state.workspace));return nativeTools.skills();}}]:[]),
     { group:'工具', label:'工作区与会话工具', run:toolsMenu },
     ...(client.engine==='codex'?[]:[{ group:'指令', icon:'/', label:'命令面板', run:()=>ops.commands() }]),
     { group:'指令', label:'模型与思考等级', leave:true, run:modelPopup.open },
