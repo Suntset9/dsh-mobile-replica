@@ -17,7 +17,7 @@ export function messageScroll(thread, latest) {
   latest.onclick = () => { toLatest(); thread.focus({ preventScroll: true }); };
   const observer = new ResizeObserver(update);
   for (const el of [thread, ...thread.children]) observer.observe(el);
-  return { update, toLatest, reset() { following = true; latest.hidden = true; } };
+  return { update, toLatest, hold() { following = false; }, reset() { following = true; latest.hidden = true; } };
 }
 
 // The visual viewport shrinks above the iOS keyboard. Preserve normal pinch zoom and safe areas.

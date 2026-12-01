@@ -326,7 +326,7 @@ test('mobile turns stream public summaries, commentary and tool state and coales
   const event = (method,params) => rpc.emit('notification',method,{threadId:'native',turnId:'first',...params});
   const step = {id:'tool',type:'mcpToolCall',tool:'list_projects',status:'inProgress',
     arguments:{secret:'PRIVATE_TOOL_INPUT'},result:{value:'PRIVATE_TOOL_RESULT'}};
-  event('turn/started',{turn:{id:'first'}});
+  event('turn/started',{turn:{id:'first',startedAt:1000}});
   event('item/reasoning/textDelta',{itemId:'r',delta:'PRIVATE_REASONING'});
   event('item/reasoning/summaryTextDelta',{itemId:'r',summaryIndex:0,delta:'核对项目'});
   event('item/reasoning/summaryTextDelta',{itemId:'r',summaryIndex:1,delta:'检查分组'});
@@ -338,7 +338,7 @@ test('mobile turns stream public summaries, commentary and tool state and coales
   const complete = {...step,status:'completed'};
   event('item/completed',{item:complete});
   const answer = {id:'final',type:'agentMessage',text:'已完成。'};
-  event('turn/completed',{turn:{id:'first',status:'completed',items:[summary,progress,complete,answer]}});
+  event('turn/completed',{turn:{id:'first',status:'completed',startedAt:1000,completedAt:1009,durationMs:9025,items:[summary,progress,complete,answer]}});
   const frames = [];
   for await (const frame of stream) {
     frames.push(frame);
@@ -347,7 +347,9 @@ test('mobile turns stream public summaries, commentary and tool state and coales
   controller.abort();
   assert.equal(frames.filter(f=>f.type==='thinking').map(f=>f.text).join(''),'核对项目\n\n检查分组');
   assert.ok(frames.some(f=>f.role==='tool' && f.name==='列出项目' && f.phase==='start'));
-  const messages = (await host.history(chat)).messages;
+  const {messages,turnActivity} = await host.history(chat);
+  assert.deepEqual(turnActivity,[{id:'first',status:'completed',startedAt:1000000,completedAt:1009000,durationMs:9025}]);
+  assert.deepEqual(frames.at(-1).turnActivity,turnActivity);
   assert.deepEqual(messages.map(r=>[r.role,r.phase]),[['thinking',undefined],['assistant','commentary'],['tool','end'],['assistant',undefined]]);
   assert.doesNotMatch(JSON.stringify([frames,messages]),/PRIVATE_/);
   event('turn/completed',{turn:{id:'second',status:'completed',items:[{...answer,text:'另一次回复'}]}});
@@ -378,10 +380,11 @@ test('desktop activity refreshes before the final even when metadata is unchange
     assert.deepEqual([step.type,step.role,step.phase],['message','tool','start']);
     timeline.at(-1).item.status = 'completed';
     timeline.push(nativeRow(51,{id:'a',type:'agentMessage',phase:'final_answer',text:'回复'}),
-      {position:59,type:'turnCompleted',turnId:'t'});
+      {position:59,type:'turnCompleted',turnId:'t',status:'completed',startedAt:10,completedAt:41,durationMs:31400});
     const fresh = (await stream.next()).value;
     assert.deepEqual(fresh.messages.map(m=>[m.seq,m.phase]),[[12,undefined],[38,'end'],[51,undefined]]);
     assert.equal(fresh.busy,false);
+    assert.deepEqual(fresh.turnActivity,[{id:'t',status:'completed',startedAt:10000,completedAt:41000,durationMs:31400}]);
     const page = await host.history(id,{limit:1});
     const older = await host.history(id,{beforeSeq:page.beforeSeq,throughSeq:page.cursor,limit:1});
     assert.deepEqual([page.messages[0].seq,older.messages[0].seq],[51,38]);

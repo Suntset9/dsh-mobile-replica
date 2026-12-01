@@ -2,10 +2,11 @@
 const maxSessions = 24, maxRows = 600, maxChars = 512 * 1024;
 const prefix = owner => 'offline-history:' + owner + ':';
 
-export function cachedBody(previous, rows, ranges) {
+export function cachedBody(previous, rows, ranges, codex = false) {
   const retained = previous.filter(row => !ranges.some(r => r.start <= row.seq && row.seq <= r.end));
   const incoming = rows.filter(row => Number.isSafeInteger(row.seq) && row.text && ['user','assistant'].includes(row.role))
-    .map(({seq, role, text}) => ({seq, role, text}));
+    .map(({seq, role, text, turnId, itemId, phase, persistent}) => ({seq, role, text,
+      ...(codex && turnId ? {turnId,itemId,...(phase ? {phase} : {}),...(persistent ? {persistent} : {})} : {})}));
   const merged = [...retained, ...incoming].sort((a,b) => a.seq - b.seq).slice(-maxRows);
   let room = maxChars;
   const result = [];
@@ -18,7 +19,7 @@ export function cachedBody(previous, rows, ranges) {
   return result.reverse();
 }
 
-export function saveHistory(db, owner, session, window) {
+export function saveHistory(db, owner, session, window, codex = false) {
   if (!owner || !session || !window.ranges.length) return;
   const base = prefix(owner), index = base + '$recent', key = base + session;
   const rows = window.rows, ranges = window.ranges.map(r => ({...r}));
@@ -27,7 +28,7 @@ export function saveHistory(db, owner, session, window) {
   const prior = store.get(key), recent = store.get(index);
   recent.onsuccess = () => {
     const order = [session, ...(recent.result || []).filter(id => id !== session)];
-    store.put(cachedBody(prior.result || [], rows, ranges), key);
+    store.put(cachedBody(prior.result || [], rows, ranges, codex), key);
     store.put(order.slice(0, maxSessions), index);
     for (const id of order.slice(maxSessions)) store.delete(base + id);
   };

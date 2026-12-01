@@ -8,6 +8,7 @@ import { operations } from './operations.js?v=0.21.5';
 import { codexTools } from './codex-tools.js';
 import { queueComposer } from './queue-composer.js';
 import { codexUserText } from './codex-message.js';
+import { codexTranscript } from './codex-transcript.js';
 import { openMobileDb, outbox, ownerOf } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.22.0';
@@ -62,6 +63,10 @@ const modePicker = composerModes({client,chat:()=>current,createDraft:()=>create
   hasTurn:()=>busy || historyWindow.rows.some(row=>row.role==='user' || row.role==='assistant'),
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
 const timeline = messageScroll($('thread'), $('latest'));
+const transcript = codexTranscript($('messages'), {
+  markdown, renderComment:renderAssistantBody, reading:timeline.hold,
+  inspectCommand:id=>ops.step(id).catch(failed), showChildren:()=>nativeTools.children().catch(failed),
+});
 const { show: openSheet, whileCurrent: onSheet, dismiss: closeSheet } = actionSheet($('sheet'), $('sheet-title'), $('sheet-list'), $('sheet-back'), $('sheet-close'), failed);
 let activeCodexTurn=null, nextMode=null, keepUnread='';
 const draftSkills=new Map();
@@ -114,7 +119,7 @@ const nativeTools = codexTools({client,chat:()=>current,sheet:openSheet,onSheet,
       if(before===window.older?.beforeSeq)break;
     }
     if(!item)return false;
-    closeSheet();item.scrollIntoView({block:'center'});return true;
+    closeSheet();timeline.hold();transcript.reveal(item);item.scrollIntoView({block:'center'});return true;
   },
 });
 const available = action => client.engine !== 'codex' || nativeTools.supported(action);
@@ -340,7 +345,7 @@ function resetCurrentComputer() {
   state.workspace = null; state.workspaces = []; state.defaultId = null;
   renderApprovals([]); ops.clearImages();
   sessionStorage.removeItem('replica-pending'); sessionStorage.removeItem('replica-session');
-  $('messages').replaceChildren(); clearDraft(); $('text').value = '';
+  transcript.select(''); $('messages').replaceChildren(); clearDraft(); $('text').value = '';
   $('cancel-pair').hidden = true;
   if ($('drawer').open) $('drawer').close();
   view(false); status('');
@@ -417,7 +422,7 @@ function markUnconfirmed() {
 }
 
 // 流式正文：整段重绘 Markdown 太贵，攒到下一帧再画一次。
-let draftText = '';
+let draftText = '', draftPhase = null;
 let draftFrame = 0;
 let draftTimer = 0;
 function paintDraft() {
@@ -426,7 +431,9 @@ function paintDraft() {
     draftTimer = 0;
     draftFrame = requestAnimationFrame(() => {
       draftFrame = 0;
-      markdown.render($('draft-body'), draftText, 'draft');
+      const inline = client.engine === 'codex' && transcript.draft(draftText,draftPhase,activeCodexTurn);
+      $('draft').hidden = !draftText || inline;
+      if (!inline) markdown.render($('draft-body'), draftText, 'draft');
       timeline.update();
     });
   }
@@ -434,7 +441,7 @@ function paintDraft() {
   if (draftText.length > 20000) draftTimer = setTimeout(scheduleFrame, 180);
   else scheduleFrame();
 }
-// 一轮对话只允许一个执行链盒子：思考与步骤都往同一个 run-body 里塞。
+// DeepSeek 一轮对话只允许一个执行链盒子：思考与步骤都往同一个 run-body 里塞。
 // 之前靠「事后扫描相邻节点」折叠，一旦流式顺序是 文本→步骤→文本→步骤，
 // 就会在中间断开，页面上留下散落的 ✓ 行和思考块。改成「往同一个桶里追加」，
 // 顺序怎么交错都不会散。
@@ -476,7 +483,8 @@ function liveThink(text) {
 }
 function resetThink() { thinkText = ''; thinkBox = null; markdown.forget('live-thinking'); }
 function clearDraft() {
-  draftText = '';
+  draftText = ''; draftPhase = null;
+  if (client.engine === 'codex') transcript.draft('',null,null);
   clearTimeout(draftTimer); draftTimer = 0;
   cancelAnimationFrame(draftFrame); draftFrame = 0;
   markdown.forget('draft');
@@ -633,8 +641,21 @@ async function openBranch(chat, atSeq, turnId) {
     $('title').textContent = current.title;
   }
 }
+function renderAssistantBody(body,message,cached) {
+  markdown.render(body, message.text, 'assistant:' + message.seq);
+  for (const m of message.text.matchAll(/!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)/g)) {
+    const path=m[2]||m[3];
+    if (!current?.cwd || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path) || !/\.(?:png|jpe?g|gif|webp)$/i.test(path)) continue;
+    const el=document.createElement('button'); el.type='button';el.className='local-image';el.textContent=m[1]||'查看图片';body.append(el);
+    const cwd=current.cwd;el.onclick=()=>ops.inlineImage(el,path,cwd).catch(failed);
+    if (!cached) queueMicrotask(()=>{if(el.isConnected)void ops.inlineImage(el,path,cwd).catch(()=>{});});
+  }
+}
 function addMessage(message, cached = false) {
-  if (client.engine === 'codex' && message.role === 'user') message = {...message, text:codexUserText(message.text)};
+  if (client.engine === 'codex') {
+    if (transcript.add(message,cached)) return;
+    if (message.role === 'user') message = {...message, text:codexUserText(message.text)};
+  }
   if(message.role==='user' && message.images?.length && nativeTools.supported('codex/image')) {
     closeRun();resetThink();
     for(const {index} of message.images)imageBubble({...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,index}});
@@ -651,7 +672,7 @@ function addMessage(message, cached = false) {
     box.className = 'think';
     if (Number.isSafeInteger(message.seq)) box.dataset.seq = message.seq;
     const summary = document.createElement('summary');
-    summary.textContent = client.engine === 'codex' ? '思考摘要' : '思考过程';
+    summary.textContent = '思考过程';
     const body = document.createElement('div');
     body.className = 'md';
     markdown.render(body, message.text, 'thinking:' + message.seq);
@@ -672,15 +693,8 @@ function addMessage(message, cached = false) {
     // 助手回复按 Markdown 渲染；用户自己的话保持纯文本，所见即所发。
     const body = document.createElement('div');
     body.className = 'md';
-    markdown.render(body, message.text, 'assistant:' + message.seq);
+    renderAssistantBody(body,message,cached);
     row.append(body);
-    for (const m of message.text.matchAll(/!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)/g)) {
-      const path=m[2]||m[3];
-      if (!current?.cwd || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path) || !/\.(?:png|jpe?g|gif|webp)$/i.test(path)) continue;
-      const el=document.createElement('button'); el.type='button';el.className='local-image';el.textContent=m[1]||'查看图片';body.append(el);
-      const cwd=current.cwd;el.onclick=()=>ops.inlineImage(el,path,cwd).catch(failed);
-      if (!cached) queueMicrotask(()=>{if(el.isConnected)void ops.inlineImage(el,path,cwd).catch(()=>{});});
-    }
     if (!cached && document.hidden && message.phase !== 'commentary') markUnread();
   } else {
     const body = document.createElement('span'); body.textContent = message.text;
@@ -729,7 +743,12 @@ function renderHistory(messages, active, cached = false) {
   galleryObserver.disconnect(); messageGroups.clear(); toolbars.clear();
   list.replaceChildren();
   stepRows.clear(); resetThink(); openRun = null;
+  if (client.engine === 'codex') {
+    transcript.resetRows();
+    transcript.update(null,active ? activeCodexTurn || messages.at(-1)?.turnId : null);
+  }
   messages.forEach(message => addMessage(message, cached));
+  if (client.engine==='codex' && historyWindow.older && !cached) transcript.earlier(loadOlder);
   for (const el of list.querySelectorAll('.run [data-seq]')) {
     if (openRuns.has(el.dataset.seq)) el.closest('.run').open = true;
     if (!openSteps.has(el.dataset.seq)) continue;
@@ -742,7 +761,7 @@ function renderHistory(messages, active, cached = false) {
 }
 function cacheCurrentHistory() {
   if (!db || !current || current.newChat) return;
-  try { saveHistory(db, ownerOf(client.device), current.id, historyWindow); }
+  try { saveHistory(db, ownerOf(client.device), current.id, historyWindow, client.engine === 'codex'); }
   catch { /* Browsing and delivery still work when browser storage is unavailable. */ }
 }
 async function showSavedHistory(chat) {
@@ -756,6 +775,8 @@ async function showSavedHistory(chat) {
 let readTimer;
 function paint(frame) {
   if(['snapshot','working'].includes(frame.type)) activeCodexTurn=frame.busy ? frame.activeTurnId || (frame.type==='working'?activeCodexTurn:null) : null;
+  if (client.engine === 'codex' && (frame.turnActivity || frame.type === 'working'))
+    transcript.update(frame.turnActivity,activeCodexTurn);
   if (current && Number.isFinite(frame.readAt) && !document.hidden) {
     const c=current,at=frame.readAt;
     clearTimeout(readTimer);readTimer=setTimeout(()=>{if (c===current && keepUnread!==scopeKey(c.id) && !document.hidden) void client.call('session/read',{session:c.id,at}).catch(()=>{});},350);
@@ -769,17 +790,17 @@ function paint(frame) {
       cacheCurrentHistory();
       renderHistory(historyWindow.rows, frame.busy);
       paintQueue(frame.queue || []);
-      draftText = frame.draft || ''; paintDraft(); busy = frame.busy;
+      draftText = frame.draft || ''; draftPhase = frame.draftPhase; paintDraft(); busy = frame.busy;
       if (frame.error) notice(frame.error);
       $('older').hidden = !historyWindow.older;
       if (frame.stop && !frame.stop.confirmed) markUnconfirmed();
       break;
     case 'questions-changed': void pollQuestions(); break;
     case 'message':
-      if (frame.replaceStep && stepRows.has(frame.callId)) {
+      if (frame.replaceStep && (client.engine === 'codex' ? transcript.hasTool(frame) : stepRows.has(frame.callId))) {
         const saved = historyWindow.groups.get(frame.seq)?.find(row => row?.callId === frame.callId);
         if (saved) saved.brief = frame.brief;
-        stepRow(frame);
+        if (client.engine === 'codex') transcript.add(frame); else stepRow(frame);
         break;
       }
       if (!historyWindow.addLive(frame)) break;
@@ -793,8 +814,8 @@ function paint(frame) {
     case 'feedback-changed': toolbars.schedule(); break;
     case 'model-changed': void loadModels(); break;
     case 'queue': paintQueue(frame.items); break;
-    case 'delta': draftText += frame.text; paintDraft(); break;
-    case 'draft': draftText = frame.text; paintDraft(); break;
+    case 'delta': draftText += frame.text; draftPhase=frame.draftPhase; paintDraft(); break;
+    case 'draft': draftText = frame.text; draftPhase=frame.draftPhase; paintDraft(); break;
     case 'working':
       if(!frame.busy) { void syncStats(); toolbars.schedule(); }
       if (!frame.busy && client.engine === 'codex') void pollQuestions();
@@ -803,11 +824,11 @@ function paint(frame) {
       if (!busy) { clearDraft(); closeRun(); resetThink(); turnStarted = 0; paintStats(); }
       if (frame.error) notice(frame.error);
       break;
-    case 'thinking': liveThink(frame.text); break;
+    case 'thinking': if(client.engine === 'codex') transcript.thinking(frame); else liveThink(frame.text); break;
     case 'tool-live': status('正在调用 ' + frame.name, true); break;
     case 'error': notice(frame.text); break;
   }
-  draft.hidden = !draftText;
+  draft.hidden = !draftText || (client.engine==='codex' && draftPhase==='commentary');
   if (!$('agent-chip').hidden) modePicker.syncAgent();
   $('empty').hidden = Boolean($('messages').childElementCount || draftText || busy);
   status(!navigator.onLine ? '离线 · 等待重新连接' : busy ? (client.engine === 'codex' ? 'Codex 正在回复' : 'DSH 正在回复') : '已连接', navigator.onLine);
@@ -975,6 +996,7 @@ window.addEventListener('pagehide',()=>{
 });
 function select(chat) {
   keepUnread='';activeCodexTurn=null;nextMode=null;
+  transcript.select(JSON.stringify([ownerOf(client.device),chat?.id]));
   const managed = queueEditor.managesDraft;
   queueEditor.detach();
   document.getElementById('child-view')?.close();
@@ -1863,6 +1885,7 @@ async function loadOlder() {
     }
     const thread = $('thread'), before = thread.scrollHeight, top = thread.scrollTop;
     window.addPage(result, position.beforeSeq);
+    if (client.engine === 'codex') transcript.update(result.turnActivity);
     cacheCurrentHistory();
     renderHistory(window.rows, busy);
     button.hidden = !window.older;

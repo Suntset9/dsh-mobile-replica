@@ -1,8 +1,8 @@
-const cacheName = 'replica-shell-0.24.5-codex.3.0';
-importScripts('/m/push-events.js?v=0.24.5-codex.3.0');
+const cacheName = 'replica-shell-0.24.5-codex.3.1';
+importScripts('/m/push-events.js?v=0.24.5-codex.3.1');
 const files = ['/m/', '/m/app.js', '/m/notification-path.js', '/m/text-input.js', '/m/child-view.js', '/m/client.js', '/m/markdown.js',
   '/m/markdown-controls.js', '/m/model-picker.js', '/m/session-modes.js', '/m/effort-slider.js', '/m/message-tools.js', '/m/mobile-ui.js', '/m/workspace-picker.js', '/m/operations.js', '/m/review-tools.js', '/m/references.js', '/m/more-tools.js', '/m/archive.js', '/m/outbox.js', '/m/phone-delivery.js', '/m/notification-open.js', '/m/history.js', '/m/offline-history.js', '/m/share-import.js', '/m/sidebar-folds.js', '/m/interactions.js', '/m/heal.js', '/m/bridge.js', '/m/protocol.js', '/m/computer-routes.js', '/m/socket-stream.js', '/m/pair-camera.js', '/m/qr-reader.js', '/m/style.css', '/m/app.webmanifest', '/m/icon-192.png', '/m/icon-512.png',
-  '/m/whale.svg', '/m/chatgpt-app.png', '/m/apple-touch-icon.png', '/m/whale-badge.png', '/m/paired-computers.js', '/m/push-registration.js', '/m/push-worker.js', '/m/push-events.js', '/m/codex-thread-tools.js', '/m/codex-form.js', '/m/codex-queue.js', '/m/queue-composer.js', '/m/codex-queue.css','/m/codex-tools.js', '/m/codex-message.js'];
+  '/m/whale.svg', '/m/chatgpt-app.png', '/m/apple-touch-icon.png', '/m/whale-badge.png', '/m/paired-computers.js', '/m/push-registration.js', '/m/push-worker.js', '/m/push-events.js', '/m/codex-thread-tools.js', '/m/codex-form.js', '/m/codex-queue.js', '/m/queue-composer.js', '/m/codex-queue.css','/m/codex-tools.js', '/m/codex-message.js', '/m/codex-transcript.js'];
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(cacheName);
   await cache.addAll(files.map(file => new Request(file,{cache:'reload',signal:AbortSignal.timeout(15000)})));

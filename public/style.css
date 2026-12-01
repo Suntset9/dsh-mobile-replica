@@ -655,3 +655,32 @@ html[data-theme="dark"] #effort-card { --muted: #b9b9be; }
 .interaction-card > label { display:grid; gap:.3rem; margin-block:.75rem }
 .interaction-card > label :is(input,select) { min-height:2.5rem; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:.55rem; padding:.35rem .6rem }
 .codex-history-edit { align-self:flex-start; margin-block:.12rem; font-size:.76rem }
+
+/* Codex's native turn disclosure is inline while work is in progress. */
+.codex-work { margin: 0 0 14px; color: var(--muted); min-width: 0; }
+.codex-work summary { list-style: none; cursor: pointer; }
+.codex-work summary::-webkit-details-marker { display: none; }
+.codex-work-summary { display: flex; align-items: center; width: fit-content; max-width: 100%; min-height: 42px; gap: 8px; font-size: 14px; font-weight: 500; }
+.codex-work[data-mode=live][open] > .codex-work-summary { display: none; }
+.codex-work-summary::after, .codex-work-body details:not([data-plain=true]) > summary::after {
+  content: ""; width: 6px; height: 6px; flex: none; border: solid currentColor; border-width: 1.4px 1.4px 0 0;
+  transform: rotate(45deg); opacity: .75; margin-inline-end: 3px;
+}
+.codex-work[open] > .codex-work-summary::after, .codex-work-body details[open] > summary::after { transform: rotate(135deg); }
+.codex-work summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 5px; }
+.codex-work-body { display: grid; gap: 2px; padding-bottom: 4px; }
+.codex-commentary { color: var(--ink); font-size: 16px; line-height: 1.65; padding-block: 5px 9px; }
+.codex-work-body details { min-width: 0; font-size: 14px; }
+.codex-work-body summary { display: flex; align-items: baseline; gap: 7px; min-height: 34px; padding: 6px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.codex-work-body details:not([data-plain=true]) > summary { min-height: 42px; align-items: center; }
+.codex-work-body details[data-plain=true] > summary { cursor: default; }
+.codex-work-body summary > svg { width: 16px; height: 16px; flex: none; align-self: center; stroke: currentColor; stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.codex-target { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.codex-tool summary > span:first-of-type { flex: none; max-width: 80%; }
+.codex-tool.failed summary { color: var(--warn-ink); }
+.codex-thought > .md, .codex-tool-body { margin: 0 0 8px 7px; padding: 2px 0 4px 15px; border-inline-start: 1px solid var(--line); }
+.codex-output { margin: 0 0 4px; padding: 9px 11px; background: var(--pill); color: var(--ink); border-radius: 8px; font: 12px/1.55 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40dvh; overflow: auto; }
+.codex-sources { overflow-wrap: anywhere; }
+.codex-sources a { color: var(--accent); }
+.codex-earlier { justify-self: start; color: var(--muted); min-height: 42px; }
+.codex-batch-body { padding-inline-start: 15px; margin-inline-start: 7px; border-inline-start: 1px solid var(--line); }

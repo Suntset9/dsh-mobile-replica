@@ -909,18 +909,33 @@ try {
         await page.locator('#viewer').tap({position:{x:12,y:12}});
         await page.locator('#viewer').waitFor({state:'hidden'});
         await page.locator('.assistant .md').filter({ hasText: '海风收到' }).last().waitFor();
-        await page.locator('.assistant .md').getByText('正在核对测试目录。',{exact:true}).waitFor();
-        const run = page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).first();
-        await run.locator(':scope > summary').tap();
-        await run.locator('.think > summary').first().tap();
-        await run.getByText('核对测试目录',{exact:true}).waitFor();
-        await run.getByRole('button',{name:/运行命令.*完成/}).waitFor();
+        if (stable) {
+          await page.locator('.assistant .md').getByText('正在核对测试目录。',{exact:true}).waitFor();
+          const run = page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).first();
+          await run.locator(':scope > summary').tap();
+          await run.locator('.think > summary').first().tap();
+          await run.getByText('核对测试目录',{exact:true}).waitFor();
+        } else {
+          const run = page.locator('.codex-work').filter({hasText:'正在核对测试目录。'}).first();
+          assert.equal(await run.evaluate(el=>el.open),false);
+          assert.match(await run.locator(':scope > summary').innerText(),/^用时 /);
+          await run.locator(':scope > summary').tap();
+          await run.locator('.codex-commentary').getByText('正在核对测试目录。',{exact:true}).waitFor();
+          await run.locator('.codex-thought summary').getByText('核对测试目录',{exact:true}).waitFor();
+          assert.deepEqual(await run.locator('.codex-work-body > *').evaluateAll(nodes=>nodes.slice(0,3).map(el=>el.classList[0])),
+            ['codex-thought','codex-commentary','codex-tool']);
+          assert.equal(await run.locator('.speaker, .turn-tools').count(),0);
+          await run.locator(':scope > summary').tap();
+          assert.equal(await run.getByText('正在核对测试目录。',{exact:true}).isVisible(),false);
+          await page.locator('.assistant .md').filter({hasText:'海风收到'}).last().waitFor();
+        }
         assert.equal(await page.locator('#text').evaluate((el) => el.readOnly), false);
         await page.locator('#questions input[value="手机选乙"]').check();
         await page.locator('#questions').getByRole('button',{name:'提交回答'}).tap();
         await page.locator('#questions form').waitFor({state:'hidden'});
       });
-      const step = page.locator('.step').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last();
+      const step = stable ? page.locator('.step').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last() :
+        page.locator('.codex-tool').filter({hasText:'early-marker'}).last();
       await checkSharedDesktop(phone,{
         async open(id) {
           await page.goto(base+'/m/open/'+id);
@@ -1017,13 +1032,14 @@ try {
           await page.locator('#questions').getByRole('button',{name:'提交回答'}).tap();
         },
         async output(nextOutput) {
-          const run = page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last();
+          const run = stable ? page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last() : page.locator('.codex-work').filter({has:step}).last();
           await run.waitFor();
+          if (!stable) assert.equal(await run.evaluate(el=>el.open),true);
           if (!await run.evaluate(el=>el.open)) await run.locator(':scope > summary').tap();
-          await step.locator('.step-head').tap();
-          await step.locator('.step-detail').waitFor();
+          await step.locator(stable?'.step-head':'summary').tap();
+          await step.locator(stable?'.step-detail':'.codex-output').waitFor();
           await nextOutput();
-          await page.waitForFunction(()=>[...document.querySelectorAll('.step.open .step-detail')].some(
+          await page.waitForFunction(()=>[...document.querySelectorAll('.step.open .step-detail,.codex-tool[open] .codex-output')].some(
             el=>!el.hidden && el.textContent.split('\n').includes('view-marker')));
           await step.getByRole('button',{name:'完整参数与结果'}).tap();
           await page.waitForFunction(()=>document.querySelector('#inspection-text')?.textContent.includes('工作目录') &&
@@ -1031,7 +1047,7 @@ try {
           await page.locator('#inspection-close').tap();
         },
         async final() {
-          const run=page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last();
+          const run=stable ? page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last() : page.locator('.codex-work').filter({has:step}).last();
           if (!await run.evaluate(el=>el.open)) await run.locator(':scope > summary').tap();
           await step.getByRole('button',{name:'完整参数与结果'}).tap();
           await page.waitForFunction(()=>document.querySelector('#inspection-text')?.textContent.split('\n').includes('final-marker'));
