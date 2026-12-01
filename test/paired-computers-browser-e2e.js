@@ -136,14 +136,35 @@ export async function checkPairedComputers(home, other) {
       await page.locator('#messages .bubble.user').getByText(names[i],{exact:true}).first().waitFor();
       const codex = machines[i].client.engine === 'codex';
       const author = codex ? 'Codex' : 'DSH';
-      const mark = codex ? '/m/codex-mark.svg' : '/m/whale.svg';
+      const mark = codex ? '/m/chatgpt-app.png' : '/m/whale.svg';
       const speakers = page.locator('#messages .speaker');
       await speakers.first().waitFor({state:'attached'});
       for (const text of await speakers.allTextContents()) assert.equal(text, author);
       assert.deepEqual(await page.locator('[data-mobile-name]').allTextContents(), [author+' Mobile', author+' Mobile']);
-      const masks = await page.locator('#messages .speaker, #drawer-title .brand-mark, #empty .brand-mark').evaluateAll(
-        elements => elements.map(el => getComputedStyle(el, el.matches('.speaker') ? '::before' : null).maskImage));
-      assert.ok(masks.every(mask => mask.includes(mark)), 'the conversation and drawer use '+mark);
+      // A newly arrived snapshot can replace the cached message nodes during a reconnect.
+      await page.waitForFunction(({codex, mark}) => {
+        const icons = document.querySelectorAll('#messages .speaker, #drawer-title .brand-mark, #empty .brand-mark');
+        return icons.length >= 3 && Array.from(icons).every(el => {
+          const style = getComputedStyle(el, el.matches('.speaker') ? '::before' : null);
+          return codex ? style.backgroundImage.includes(mark) && style.maskImage === 'none'
+            : style.maskImage.includes(mark) && style.backgroundImage === 'none';
+        });
+      }, {codex, mark});
+      if (codex) {
+        const size = await page.evaluate(async url => {
+          await navigator.serviceWorker.ready;
+          const cached = await caches.match(url, {ignoreVary:true});
+          if (!cached) throw new Error('Missing cached conversation icon');
+          const source = URL.createObjectURL(await cached.blob());
+          try {
+            const icon = new Image();
+            icon.src = source;
+            await icon.decode();
+            return [icon.naturalWidth, icon.naturalHeight];
+          } finally { URL.revokeObjectURL(source); }
+        }, mark);
+        assert.deepEqual(size, [256, 256]);
+      }
     };
     // The home PWA shell remains available while its previously selected gateway is offline.
     const offlineHome=route=>route.abort('connectionrefused');

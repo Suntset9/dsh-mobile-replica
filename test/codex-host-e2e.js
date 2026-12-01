@@ -759,7 +759,10 @@ try {
           await page.locator('#draft-body').getByText('海风', {exact:true}).waitFor();
           const speaker = page.locator('#draft .speaker');
           assert.equal(await speaker.innerText(), 'Codex');
-          assert.ok(await speaker.evaluate(el => getComputedStyle(el, '::before').maskImage.includes('/m/codex-mark.svg')));
+          assert.ok(await speaker.evaluate(el => {
+            const style = getComputedStyle(el, '::before');
+            return style.maskImage === 'none' && style.backgroundImage.includes('/m/chatgpt-app.png');
+          }));
         }
       } finally { partialReply?.resolve(); partialReply = undefined; }
       await page.waitForFunction(

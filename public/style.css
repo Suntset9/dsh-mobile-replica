@@ -66,11 +66,17 @@ button:active:not(:disabled), summary:active { background-color: var(--pill); }
 .search-icon::before { inset: 1px 4px 4px 1px; border-radius: 50%; border: 1.6px solid currentColor; }
 .search-icon::after { width: 7px; bottom: 2px; right: 0; height: 1.6px; background: currentColor; transform: rotate(45deg); }
 
-body[data-engine="codex"] { --engine-mark: url('/m/codex-mark.svg'); }
 .brand-mark, .speaker::before {
   display: inline-block; flex: none; background-color: currentColor;
-  -webkit-mask: var(--engine-mark, url('/m/whale.svg')) center / contain no-repeat;
-  mask: var(--engine-mark, url('/m/whale.svg')) center / contain no-repeat;
+  -webkit-mask: url('/m/whale.svg') center / contain no-repeat;
+  mask: url('/m/whale.svg') center / contain no-repeat;
+}
+body[data-engine="codex"] .brand-mark,
+body[data-engine="codex"] .speaker::before {
+  /* The ChatGPT macOS app icon has transparent padding around the white tile. */
+  background: url('/m/chatgpt-app.png') center / 120% no-repeat;
+  -webkit-mask: none;
+  mask: none;
 }
 
 /* 配对页 */
