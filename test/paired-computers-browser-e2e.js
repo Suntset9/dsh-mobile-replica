@@ -4,19 +4,21 @@ import { once } from 'node:events';
 import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import QRCode from 'qrcode';
 import { createLanHandler } from '../lib/lan-proxy.js';
 import { withPhoneHost } from './phone-host-fixture.js';
 
 const pw = await import(process.env.REPLICA_PLAYWRIGHT_PATH || 'playwright');
 const engine = process.env.REPLICA_BROWSER_ENGINE || 'chromium';
-await withPhoneHost(home => withPhoneHost(async other => {
+export async function checkPairedComputers(home, other) {
   const machines = [home, other], names = ['家里的会话', '副机的会话'];
+  const previousCounts = machines.map(host => host.store.devices().length);
   const cert = join(home.root, 'cert.pem'), key = join(home.root, 'key.pem');
   execFileSync('openssl', ['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert], {stdio:'ignore'});
   const tls = {cert:await readFile(cert), key:await readFile(key)};
   const originalData = process.env.REPLICA_DATA, servers = [], origins = [], sessions = [];
-  let browser;
+  let browser, page;
   try {
     process.env.REPLICA_DATA = home.root;
     for (const [i, host] of machines.entries()) {
@@ -35,7 +37,7 @@ await withPhoneHost(home => withPhoneHost(async other => {
     for (const host of machines) await writeFile(join(host.root,'mobile-services.json'),JSON.stringify(routes));
     browser = await pw[engine].launch({headless:true, ...(engine==='chromium' && process.env.REPLICA_BROWSER_PATH ? {executablePath:process.env.REPLICA_BROWSER_PATH,args:['--ignore-certificate-errors']} : {})});
     const ctx = await browser.newContext({...pw.devices['iPhone 13'],defaultBrowserType:undefined,ignoreHTTPSErrors:true});
-    let page = await ctx.newPage();
+    page = await ctx.newPage();
     const shell = origins[0]+'/m/';
     await page.goto(shell);
     await page.locator('#code').fill(home.store.invite()); await page.locator('#connect').tap();
@@ -87,7 +89,7 @@ await withPhoneHost(home => withPhoneHost(async other => {
     await alternate.tap();
     await page.locator('#chats .chat-main').filter({hasText:names[1]}).waitFor();
     assert.equal(page.url(),shell);
-    assert.equal(home.store.devices().length,2); assert.equal(other.store.devices().length,2);
+    for (const [i, host] of machines.entries()) assert.equal(host.store.devices().length, previousCounts[i]+1);
     // Match the iPhone flow: scan the home computer while viewing the other one.
     await page.locator('#drawer-computer-picker').tap();
     await page.getByRole('button',{name:/再连一台电脑/}).tap();
@@ -157,9 +159,20 @@ await withPhoneHost(home => withPhoneHost(async other => {
     await selected(0);
     console.log('PASS '+engine+' cold and live cross-computer notification opens reached the matching conversation and message');
     console.log('PASS '+engine+' kept both computers through legacy migration, in-app QR pairing, an old list overwrite, a late 401, reopening and two-way switching');
+  } catch (error) {
+    if (page && !page.isClosed()) console.error(await page.evaluate(() => ({
+      title:document.getElementById('title')?.textContent,
+      chats:document.getElementById('chats')?.innerText,
+      drawer:document.getElementById('drawer')?.open,
+      status:document.getElementById('status')?.textContent,
+    })).catch(()=>null));
+    throw error;
   } finally {
     await browser?.close();
     await Promise.all(servers.map(server=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})));
     if (originalData === undefined) delete process.env.REPLICA_DATA; else process.env.REPLICA_DATA=originalData;
   }
-}));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  await withPhoneHost(home => withPhoneHost(other => checkPairedComputers(home, other)));

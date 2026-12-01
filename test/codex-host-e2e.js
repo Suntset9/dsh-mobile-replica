@@ -1,0 +1,952 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import { spawn, execFile } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { MobileClient } from '../public/client.js';
+import { findCodex } from '../lib/codex/desktop.js';
+
+const root = await realpath(await mkdtemp(join(tmpdir(), 'codex-mobile-e2e-')));
+const home = join(root, 'profile'),
+  data = join(root, 'gateway'),
+  cwd = join(root, 'project');
+await Promise.all([mkdir(home), mkdir(cwd)]);
+const binary = await findCodex();
+const windowsTransport=process.platform==='win32' || process.argv.includes('--windows-transport');
+const env = { ...process.env, CODEX_HOME: home, DSH_HOME: join(root, 'unused-harness') };
+const deadline = AbortSignal.timeout(process.argv.includes('--switch') ? 240000 : 180000);
+let calls = 0;
+let askOnNextTurn = false, sawAnswer = false;
+let requestPermission, permissionFeedback;
+const modelAnswers = new Map();
+let desktopActivity, partialReply, proposedPlan, sharedStarted = false;
+const model = http.createServer(async (req, res) => {
+  if (req.url.endsWith('/responses/compact')) {
+    for await (const _ of req) { /* consume input first */ }
+    return res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({
+      id:'fixture-compact', object:'response.compaction', created_at:1,
+      output:[{type:'compaction',encrypted_content:'fixture-summary'}],
+    }));
+  }
+  if (!req.url.endsWith('/responses')) return res.writeHead(404).end();
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const payload = JSON.parse(Buffer.concat(chunks).toString());
+  if (payload.input.some(item => item.type === 'function_call_output' &&
+      JSON.stringify(item.output).includes('手机选乙'))) sawAnswer = true;
+  for (const item of payload.input.filter(i=>i.type==='function_call_output' && i.call_id?.startsWith('call_fixture_'))) {
+    const parsed = JSON.parse(typeof item.output === 'string' ? item.output : item.output[0].text);
+    modelAnswers.set(item.call_id,parsed.answers.choice.answers);
+  }
+  for (const item of payload.input.filter(i=>i.type==='function_call_output' && i.call_id?.startsWith('call_perm_')))
+    permissionFeedback = typeof item.output === 'string' ? item.output : JSON.stringify(item.output);
+  calls++;
+  const id = 'resp_' + calls,
+    item = { id: 'msg_' + calls, type: 'message', role: 'assistant', content: [] };
+  const parts = proposedPlan ? ['<proposed_plan>\n', proposedPlan, '\n</proposed_plan>'] : ['海风', '收到'];
+  proposedPlan = undefined;
+  const output = parts.join('');
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  const emit = (type, data) =>
+    res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...data }) + '\n\n');
+  emit('response.created', { response: { id, status: 'in_progress', output: [] } });
+  if (desktopActivity?.stage === 'start') {
+    desktopActivity.stage = 'tool';
+    const name = 'exec_command';
+    const group = payload.tools.find(t => t.tools?.some(f => f.name === name));
+    assert.ok(group || payload.tools.some(t => t.name === name));
+    const items = [
+      {type:'reasoning',id:'rs_' + calls,summary:[{type:'summary_text',text:'核对测试目录'}]},
+      {...item,phase:'commentary',status:'completed',content:[{type:'output_text',text:'正在核对测试目录。',annotations:[]}]},
+      {type:'function_call',id:'fc_' + calls,call_id:'call_pwd_' + calls,name,
+        ...(group ? {namespace:group.name} : {}),arguments:JSON.stringify({cmd:desktopActivity.cmd || 'pwd',yield_time_ms:10000}),status:'completed'},
+    ];
+    for (const [output_index,entry] of items.entries()) {
+      emit('response.output_item.added',{output_index,item:{...entry,status:'in_progress'}});
+      emit('response.output_item.done',{output_index,item:entry});
+    }
+    emit('response.completed',{response:{id,status:'completed',output:items}});
+    res.end();
+    return;
+  }
+  if (desktopActivity?.stage === 'tool') {
+    desktopActivity.stage = 'final';
+    desktopActivity.ready.resolve();
+    await desktopActivity.release.promise;
+  }
+  if (askOnNextTurn) {
+    const name = 'request_user_input';
+    askOnNextTurn = false;
+    const group = payload.tools.find(t => t.tools?.some(f => f.name === name));
+    assert.ok(group || payload.tools.some(t => t.name === name), 'the native tool must be offered');
+    const q = {id:'choice',header:'验收',question:'请选择验收选项',
+      options:['手机选甲','手机选乙'].map(label => ({label,description:label}))};
+    const call = {type:'function_call',id:'fc_' + calls,call_id:'call_fixture_' + calls,name,
+      ...(group ? {namespace:group.name} : {}), arguments:JSON.stringify({questions:[q]}),status:'completed'};
+    emit('response.output_item.added',{output_index:0,item:{...call,arguments:'',status:'in_progress'}});
+    emit('response.output_item.done',{output_index:0,item:call});
+    emit('response.completed',{response:{id,status:'completed',output:[call]}});
+    res.end();
+    return;
+  }
+  if (requestPermission && Array.isArray(payload.tools) && payload.tools.length) {
+    const name = 'request_permissions';
+    const group = payload.tools.find(t => t.tools?.some(f => f.name === name));
+    assert.ok(group || payload.tools.some(t => t.name === name),'fixture needs native permission requests');
+    const call = {type:'function_call',id:'fc_perm_' + calls,call_id:'call_perm_'+calls,name,
+      ...(group ? {namespace:group.name} : {}), arguments:JSON.stringify(requestPermission),status:'completed'};
+    requestPermission = undefined;
+    emit('response.output_item.added',{output_index:0,item:{...call,arguments:'',status:'in_progress'}});
+    emit('response.output_item.done',{output_index:0,item:call});
+    emit('response.completed',{response:{id,status:'completed',output:[call]}});
+    res.end();
+    return;
+  }
+  emit('response.output_item.added', { output_index: 0, item });
+  if (partialReply) await delay(700);
+  for (const delta of parts) {
+    await delay(300);
+    emit('response.output_text.delta', { item_id: item.id, output_index: 0, content_index: 0, delta });
+    if (delta === '海风' && partialReply) await partialReply.promise;
+  }
+  const done = {
+    ...item,
+    status: 'completed',
+    content: [{ type: 'output_text', text: output, annotations: [] }],
+  };
+  emit('response.output_item.done', { output_index: 0, item: done });
+  emit('response.completed', {
+    response: {
+      id,
+      status: 'completed',
+      output: [done],
+      usage: { input_tokens: 8, output_tokens: 4, total_tokens: 12 },
+    },
+  });
+  res.end();
+});
+model.listen(0, '127.0.0.1');
+await once(model, 'listening');
+const probe = net.createServer();
+probe.listen(0, '127.0.0.1');
+await once(probe, 'listening');
+const port = probe.address().port;
+await new Promise((r) => probe.close(r));
+const base = 'http://127.0.0.1:' + port;
+await writeFile(
+  join(home, 'config.toml'),
+  `model="gpt-5.4"
+model_provider="fixture"
+[model_providers.fixture]
+name="Loopback"
+base_url="http://127.0.0.1:${model.address().port}/v1"
+wire_api="responses"
+requires_openai_auth=false
+[features]
+default_mode_request_user_input=true
+request_permissions_tool=true
+`
+);
+const children = new Set();
+function desktop() {
+  const child = spawn(binary, ['app-server', '--listen', 'stdio://'], {
+    cwd,
+    env,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  children.add(child);
+  const waits = new Map();
+  const events = new EventEmitter();
+  let next = 0;
+  const lines = createInterface({ input: child.stdout });
+  lines.on('line', (line) => {
+    const r = JSON.parse(line);
+    if (r.id !== undefined && !r.method) waits.get(r.id)?.(r);
+    if (r.method === 'turn/completed') events.emit('completed', r.params);
+  });
+  const write = (o) => child.stdin.write(JSON.stringify(o) + '\n');
+  return {
+    events,
+    async rpc(method, params) {
+      const id = ++next;
+      const p = new Promise((resolve, reject) => {
+        waits.set(id, (r) => {
+          waits.delete(id);
+          r.error ? reject(new Error(r.error.message)) : resolve(r.result);
+        });
+      });
+      write({ id, method, params });
+      return p;
+    },
+    write,
+    async close() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = once(child, 'exit');
+      child.stdin.end();
+      const timer = setTimeout(() => child.kill(), 1500);
+      try {
+        await exited;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  };
+}
+async function online(want = true, signal = deadline) {
+  for (let i = 0; i < 150; i++) {
+    const info = await fetch(base + '/api/m/v1/info', { signal: AbortSignal.timeout(300) })
+      .then((r) => r.json())
+      .catch(() => null);
+    if (!!info?.epoch === want) return info;
+    await delay(100, undefined, { signal });
+  }
+  throw new Error(want ? 'Codex 网关未启动' : '最后一个桌面连接退出后网关仍在运行');
+}
+const install = () =>
+  promisify(execFile)(
+    process.execPath,
+    [
+      join(process.env.CODEX_TEST_INSTALL_DIR || '.', 'scripts', 'install-codex.js'),
+      '--data',
+      data,
+      '--workspace',
+      cwd,
+      '--codex',
+      binary,
+      '--port',
+      String(port),
+      '--local-only',
+      '--history',
+      'desktop',
+    ],
+    { env, timeout: 15000 }
+  );
+async function startSession() {
+  const client = desktop();
+  await client.rpc('initialize', { clientInfo: { name: 'test_plugin_session', version: '1' } });
+  client.write({ method: 'initialized' });
+  await client.rpc('thread/start', { cwd, approvalPolicy: 'on-request', sandbox: 'read-only' });
+  return client;
+}
+
+async function checkDesktopHistory(phone, checkView) {
+  const otherCwd = join(root, 'desktop-project');
+  await mkdir(otherCwd);
+  const source = desktop();
+  try {
+    await source.rpc('initialize', { clientInfo: { name: 'codex_desktop', version: '1' }, capabilities:{experimentalApi:true} });
+    source.write({ method: 'initialized' });
+    const { project } = await source.rpc('project/create', {name:'桌面测试项目',roots:[{path:otherCwd}],idempotencyKey:crypto.randomUUID()});
+    const { thread } = await source.rpc('thread/start', {projectId:project.id, historyMode:'paginated', cwd: otherCwd, approvalPolicy: 'on-request', sandbox: 'read-only' });
+    desktopActivity = {stage:'start',ready:Promise.withResolvers(),release:Promise.withResolvers()};
+    const completed = once(source.events, 'completed', { signal: deadline });
+    await source.rpc('turn/start', { threadId: thread.id, input: [{ type: 'text', text: '桌面历史测试' }] });
+    const id = 'session-codex-' + thread.id;
+    await Promise.race([desktopActivity.ready.promise, completed.then(() => assert.fail('turn ended before the desktop activity fixture'))]);
+    const stop = new AbortController();
+    const stream = phone.events(id, AbortSignal.any([deadline,stop.signal]));
+    try {
+      const visible = [];
+      let sawActivity = false;
+      for await (const frame of stream) {
+        if (frame.type === 'snapshot') visible.splice(0,visible.length,...frame.messages);
+        if (frame.type === 'message') visible.push(frame);
+        assert.ok(!visible.some(row => row.text === '海风收到'));
+        if (visible.some(row => row.phase === 'commentary' && row.text === '正在核对测试目录。') &&
+            visible.some(row => row.role === 'thinking' && row.text === '核对测试目录') &&
+            visible.some(row => row.role === 'tool' && row.name === '运行命令' && row.phase === 'end')) {
+          sawActivity = true;
+          break;
+        }
+      }
+      assert.ok(sawActivity, 'phone must receive summary, progress and tool completion before final is released');
+    } finally {
+      stop.abort();
+      desktopActivity.release.resolve();
+    }
+    const [event] = await completed;
+    assert.equal(event.threadId, thread.id);
+    assert.equal(event.turn.status, 'completed');
+    const chat = (await phone.call('sessions')).chats.find((item) => item.id === id);
+    assert.ok(chat?.desktopChat && !chat.readOnly);
+    assert.equal(chat.cwd, otherCwd);
+    const workspaces = await phone.workspaces();
+    assert.deepEqual(new Set(workspaces.roots), new Set([cwd,otherCwd]));
+    assert.ok(workspaces.items.some((w) => w.id === project.id && w.sessionIds.includes(id)));
+    assert.ok(workspaces.items.some((w) => w.name === '最近' && w.sessionIds.includes(id)));
+    const last = await phone.messages(id, { limit: 1 });
+    assert.equal(last.messages[0].text, '海风收到');
+    const older = await phone.messages(id, { beforeSeq: last.beforeSeq, throughSeq: last.cursor, limit: 1 });
+    assert.ok(older.messages.length);
+    assert.deepEqual((await phone.questions(id)).items,[]);
+    await assert.rejects(phone.answer(id,'async/call_old',[{id:'old',selected:[]}]),{status:409});
+    assert.deepEqual((await source.rpc('thread/queue/list',{threadId:thread.id})).data,[]);
+    const mid = crypto.randomUUID();
+    await Promise.all([phone.send(id,'手机接着聊',mid), phone.send(id,'手机接着聊',mid)]);
+    const queued = await source.rpc('thread/queue/list',{threadId:thread.id});
+    assert.equal(queued.data.filter(r => r.clientUserMessageId === mid).length,1);
+    await source.rpc('thread/unsubscribe',{threadId:thread.id});
+    for (;;) {
+      const history = await phone.messages(id);
+      if (history.messages.some(r=>r.text==='手机接着聊') && history.messages.at(-1).role === 'assistant') break;
+      await delay(200, undefined, {signal:deadline});
+    }
+    await source.close();
+    askOnNextTurn = true;
+    await phone.send(id,'请让我选择',crypto.randomUUID());
+    let prompt;
+    while (!(prompt = (await phone.questions(id)).items[0])) await delay(200, undefined, { signal:deadline });
+    const question = prompt.questions[0];
+    assert.deepEqual(question.options.map(o=>o.label),['手机选甲','手机选乙']);
+    if (checkView) await checkView(id);
+    else await phone.answer(id,prompt.id,[{id:question.id,selected:['手机选乙']}]);
+    assert.deepEqual((await phone.questions(id)).items,[]);
+    for (;;) {
+      const history = await phone.messages(id);
+      if (sawAnswer && history.messages.some(r=>r.text==='手机接着聊') && history.messages.at(-1).role === 'assistant') {
+        assert.equal(history.messages.filter(r=>r.text==='手机接着聊').length,1);
+        break;
+      }
+      await delay(300, undefined, {signal:deadline});
+    }
+    assert.equal((await phone.delivery(id,mid)).state,'accepted');
+    assert.equal((await phone.call('sessions')).chats.find(c=>c.id===id)?.title,chat.title);
+    const archiveClient = desktop();
+    try {
+      await archiveClient.rpc('initialize',{clientInfo:{name:'codex_desktop',version:'1'}});
+      archiveClient.write({method:'initialized'});
+      for (;;) {
+        try { await archiveClient.rpc('thread/archive', {threadId:thread.id}); break; }
+        catch (e) { if (!/active writer/.test(e.message)) throw e; }
+        await delay(250, undefined, {signal:deadline});
+      }
+    } finally { await archiveClient.close(); }
+    const archived = (await phone.call('sessions')).chats.find((item) => item.id === id);
+    assert.equal(archived?.archived, true);
+    await assert.rejects(phone.send(id, '归档保护', crypto.randomUUID()), {status:409});
+    await phone.archive(id, false);
+    await phone.rename(id, '从手机改名的桌面会话');
+    await phone.pin(id);
+    const changed = (await phone.call('sessions')).chats.find(c => c.id === id);
+    assert.equal(changed.title, '从手机改名的桌面会话');
+    assert.equal(changed.archived, false);
+    assert.equal(changed.pinned, true);
+    await phone.pin(id, false);
+    await phone.archive(id);
+    assert.equal((await phone.call('sessions')).chats.find(c => c.id === id).archived, true);
+  } finally { desktopActivity?.release.resolve(); desktopActivity = null; await source.close(); }
+}
+
+async function checkSharedDesktop(phone, browserCheck) {
+  const { CodexRpc } = await import('../lib/codex/rpc.js');
+  const { controlSocket } = await import('../lib/codex/desktop-live.js');
+  let endpoint=controlSocket(home);
+  if(windowsTransport) {
+    const {desktopEndpoint}=await import('../lib/codex/windows-bridge.js');
+    endpoint={url:desktopEndpoint(JSON.parse(await readFile(join(data,'gateway.json'),'utf8')))};
+  } else {
+    await promisify(execFile)(binary,['app-server','daemon','start'],{env,timeout:20000});
+    sharedStarted = true;
+  }
+  const source = new CodexRpc(null,null,null,endpoint);
+  const received = [], notices = [], permissions = [];
+  source.on('request',(method,p,answer,key) => {
+    if (method === 'item/tool/requestUserInput') received.push({p,answer,key});
+    if (method === 'item/permissions/requestApproval') permissions.push({p,answer,key});
+  });
+  source.on('notification',(method,params) => notices.push({method,params}));
+  async function until(read) {
+    for (let attempt=0; attempt<100; attempt++) {
+      const value = await read();
+      if (value) return value;
+      await delay(100,undefined,{signal:deadline});
+    }
+    throw Error('共享桌面状态等待超时');
+  }
+  async function checkPermissions() {
+    const {thread} = await source.call('thread/start',{
+      cwd, historyMode:'paginated', approvalPolicy:'on-request', sandbox:'read-only',
+    });
+    const id = 'session-codex-' + thread.id;
+    await mkdir(join(root,'editable-permission'),{recursive:true});
+    for (const viaPhone of [true,false]) {
+      permissionFeedback = undefined;
+      requestPermission = {reason:'隔离目录权限验收',permissions:viaPhone
+        ? {file_system:{write:[join(root,'editable-permission')]}} : {network:{enabled:true}}};
+      const {turn} = await source.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'验收原生权限卡'}]});
+      const native = await until(() => {
+        const req = permissions.find(p=>p.p.turnId === turn.id);
+        if (!req && notices.some(n=>n.method==='turn/completed' && n.params.turn.id===turn.id))
+          assert.fail('Missing native permission card: ' + (permissionFeedback || 'no permission response'));
+        return req;
+      });
+      const card = await until(async () => (await phone.approvals(id)).items[0]);
+      assert.equal(card.allowSession,true);
+      assert.match(card.reason,viaPhone ? /editable-permission/ : /network/);
+      if (viaPhone) await phone.respond(card.id,'allowed-session',id);
+      else native.answer({permissions:{},scope:'turn'});
+      await until(() => notices.some(n=>n.method==='serverRequest/resolved' && n.params.requestId===native.key));
+      await until(async () => !(await phone.approvals(id)).items.length);
+      await until(() => notices.some(n=>n.method==='turn/completed' && n.params.turn.id===turn.id));
+    }
+  }
+  try {
+    const {thread} = await source.call('thread/start',{cwd,historyMode:'paginated',approvalPolicy:'on-request',sandbox:'read-only'});
+    const id = 'session-codex-' + thread.id;
+    for (const [i,endpoint] of ['phone','desktop','skip','desktop-skip','race'].entries()) {
+      askOnNextTurn = true;
+      const {turn} = await source.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'同步提问 '+i}]});
+      const native = await until(() => received.find(r=>r.p.turnId === turn.id));
+      const card = await until(async () => (await phone.questions(id)).items[0]);
+      const empty = endpoint.includes('skip');
+      const selection = empty ? [] : ['手机选乙'];
+      if (browserCheck && i < 4) {
+        if (!i) await browserCheck.open(id);
+        await browserCheck.question();
+      }
+      if (endpoint === 'race') {
+        const mobile = phone.answer(id,card.id,[{id:'choice',selected:['手机选甲']}]);
+        native.answer({answers:{choice:{answers:['手机选乙']}}});
+        await mobile.catch(e => assert.equal(e.status,409));
+      } else if (endpoint === 'phone' || endpoint === 'skip') {
+        if (browserCheck) await browserCheck.answer(empty);
+        else await phone.answer(id,card.id,[{id:'choice',selected:selection}]);
+      } else native.answer({answers:{choice:{answers:selection}}});
+      await until(() => notices.some(n=>n.method==='serverRequest/resolved' && n.params.requestId === native.key));
+      await until(async () => !(await phone.questions(id)).items.length);
+      if (browserCheck && i < 4) await browserCheck.closed();
+      await assert.rejects(phone.answer(id,card.id,[{id:'choice',selected:[]}]),{status:409});
+      await until(() => notices.some(n=>n.method==='turn/completed' && n.params.turn.id===turn.id));
+      const decision = modelAnswers.get(native.p.itemId);
+      if (endpoint === 'race') assert.ok(decision?.length === 1 && ['手机选甲','手机选乙'].includes(decision[0]));
+      else assert.deepEqual(decision,selection);
+      assert.deepEqual((await source.call('thread/queue/list',{threadId:thread.id})).data,[]);
+      const rows = (await phone.messages(id)).messages;
+      assert.deepEqual(rows.filter(r=>r.role==='user').map(r=>r.text),Array.from({length:i+1},(_,n)=>'同步提问 '+n));
+    }
+    const waitFile = name => 'n=0; while [ ! -f '+name+' ] && [ "$n" -lt 180 ]; do sleep .1; n=$((n+1)); done';
+    const lastCommand = ['printf "early-marker\\n"', 'sleep 1', 'printf "middle-marker\\n"',
+      waitFile('show-next'), 'printf "view-marker\\n"', waitFile('finish-command'), 'printf "final-marker\\n"'].join('; ');
+    const nextOutput = () => writeFile(join(cwd,'show-next'),'');
+    const finishCommand = () => writeFile(join(cwd,'finish-command'),'');
+    desktopActivity = {stage:'start',cmd:lastCommand,ready:Promise.withResolvers(),release:Promise.withResolvers()};
+    const stop = new AbortController(), stream = phone.events(id,AbortSignal.any([stop.signal,deadline]));
+    await stream.next();
+    await source.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'共享命令流水'}]});
+    let callId;
+    try {
+      for await (const frame of stream) {
+        const rows = frame.type === 'message' ? [frame] : frame.messages || [];
+        const row = rows.find(r => r.name === '运行命令' && r.callId && r.phase === 'start' &&
+          r.brief?.split('\n').some(line=>line==='middle-marker'));
+        if (!row) {
+          assert.ok(!rows.some(r=>r.name==='运行命令' && r.phase==='end'),'live output arrived after native command completion');
+          continue;
+        }
+        callId = row.callId;
+        const detail = await phone.call('session/step',{session:id,callId});
+        assert.equal(detail.running,true); assert.match(detail.args,/工作目录/);
+        assert.match(detail.output,/middle-marker/); assert.doesNotMatch(detail.output,/final-marker/);
+        if (browserCheck) await browserCheck.output(nextOutput);
+        break;
+      }
+    } finally { stop.abort(); await nextOutput(); await finishCommand(); desktopActivity.release.resolve(); }
+    assert.ok(callId);
+    const final = await until(async () => {
+      const d=await phone.call('session/step',{session:id,callId}); return !d.running && d;
+    });
+    assert.equal(final.output,'early-marker\nmiddle-marker\nview-marker\nfinal-marker\n');
+    if (browserCheck) await browserCheck.final();
+    assert.match(final.args,/退出码  0/);
+    const steps = (await phone.messages(id)).messages.filter(r=>r.callId === callId);
+    assert.equal(steps.length,1);
+    const other = await phone.newSession(cwd,crypto.randomUUID());
+    await assert.rejects(phone.call('session/step',{session:other.id,callId}),{status:404});
+    await until(() => notices.filter(n=>n.method==='turn/completed').length >= 6);
+    partialReply = Promise.withResolvers();
+    const cancel = new AbortController();
+    const feed = phone.events(id,AbortSignal.any([cancel.signal,deadline]));
+    try {
+      await feed.next();
+      const {turn} = await source.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'共享正文增量'}]});
+      for await (const frame of feed) {
+        const text = frame.type === 'snapshot' ? frame.draft : ['delta','draft'].includes(frame.type) ? frame.text : '';
+        if (text === '海风') {
+          assert.ok(!notices.some(n=>n.method==='turn/completed' && n.params.turn.id===turn.id));
+          break;
+        }
+      }
+      partialReply.resolve();
+      await until(() => notices.some(n=>n.method==='turn/completed' && n.params.turn.id===turn.id));
+      assert.equal((await phone.messages(id)).messages.at(-1).text,'海风收到');
+    } finally { cancel.abort(); partialReply.resolve(); partialReply = undefined; }
+    console.log('Shared native desktop: both clients answered and skipped, pending replay and stale rejection, no extra user turn, live command output and final detail verified.');
+    const settings = { model: 'gpt-5.4', reasoning_effort: 'low', developer_instructions: null };
+    const run = (text, mode) => source.call('turn/start', {threadId:thread.id,
+      input:[{type:'text',text}], collaborationMode:{mode, settings}});
+    const turns = async () => (await source.call('thread/turns/list', {
+      threadId:thread.id, sortDirection:'desc', limit:100, itemsView:'full',
+    })).data;
+    for (const action of ['phone-implement','phone-feedback','phone-skip','desktop-implement','desktop-skip']) {
+      const body = '只回复计划验收 ' + action;
+      proposedPlan = body;
+      const {turn} = await run('拟定计划 ' + action, 'plan');
+      await until(() => notices.some(n => n.method === 'turn/completed' && n.params.turn.id === turn.id));
+      const card = await until(async () => (await phone.questions(id)).items.find(q => q.id.startsWith('plan/')));
+      assert.ok(card.questions[0].intent.planText.includes(body));
+      const count = (await turns()).length;
+      const approve = [{id:'decision',selected:['是，实施此计划']}];
+      const feedback = [{id:'decision',selected:['修改计划'],custom:'改为两行'}];
+      if (action === 'phone-implement' && browserCheck) await browserCheck.plan(body);
+      else if (action === 'phone-implement') {
+        const attempts = await Promise.allSettled([phone.answer(id,card.id,approve), phone.answer(id,card.id,approve)]);
+        assert.equal(attempts.filter(x=>x.status === 'fulfilled').length, 1);
+        assert.equal(attempts.find(x=>x.status === 'rejected').reason.status, 409);
+      } else if (action === 'phone-feedback') await phone.answer(id,card.id,feedback);
+      else if (action === 'phone-skip') await phone.answer(id,card.id,[{id:'decision',selected:[]}]);
+      else if (action === 'desktop-implement') await run('Please implement the plan.', 'default');
+      else if (action === 'desktop-skip') await source.call('thread/settings/update',{threadId:thread.id,collaborationMode:{mode:'default',settings}});
+      await until(async () => !(await phone.questions(id)).items.length);
+      if (browserCheck && action === 'phone-implement') await browserCheck.planClosed();
+      await assert.rejects(phone.answer(id,card.id,approve), {status:409});
+      if (!action.endsWith('skip')) await until(async () => {
+        const latest = (await turns())[0];
+        return latest.id !== turn.id && latest.status === 'completed';
+      });
+      const history = await turns();
+      assert.equal(history.length, count + (action.endsWith('skip') ? 0 : 1));
+      if (!action.endsWith('skip')) assert.deepEqual(history[0].items.filter(i=>i.type==='userMessage')
+        .flatMap(i=>i.content.map(c=>c.text.trim())),[action === 'phone-feedback' ? '改为两行' : 'Please implement the plan.']);
+      const state = await source.call('thread/resume',{threadId:thread.id,excludeTurns:true});
+      assert.equal(state.collaborationMode.mode, action === 'phone-feedback' ? 'plan' : 'default');
+    }
+    console.log('Native plans: phone implementation, feedback and skip, desktop implementation and dismissal, stale decisions and original-thread turn counts verified.');
+    partialReply = Promise.withResolvers();
+    try {
+      const {turn} = await run('保持这一轮以核对队列','default');
+      const queued = async () => (await source.call('thread/queue/list',{threadId:thread.id})).data;
+      const fromDesk = crypto.randomUUID();
+      await source.call('thread/queue/add',{threadId:thread.id,clientUserMessageId:fromDesk,input:[{type:'text',text:'桌面排队'}]});
+      let phoneId = crypto.randomUUID();
+      if (browserCheck) {
+        await browserCheck.enqueue('下一轮');
+        phoneId = await until(async () => (await queued()).find(q=>q.input[0].text === '下一轮')?.clientUserMessageId);
+      } else await phone.send(id,'下一轮',phoneId);
+      const before = await until(async () => {
+        const q = (await phone.messages(id)).queue;
+        return q.length === 2 && q[0].turnId === turn.id && q;
+      });
+      assert.deepEqual(before.map(q=>q.text),['桌面排队','下一轮']);
+      assert.deepEqual((await queued()).map(q=>q.clientUserMessageId),[fromDesk,phoneId]);
+      if (browserCheck) await browserCheck.editQueued();
+      else await phone.queue(id,before[0].id,{kind:'edit',revision:before[0].revision,content:[{type:'text',text:'引导这一轮'}]});
+      await until(async () => (await queued())[0]?.input[0].text === '引导这一轮');
+      await assert.rejects(phone.queue(id,before[0].id,{kind:'remove',revision:before[0].revision}),{status:409});
+      const [edited] = (await phone.messages(id)).queue;
+      if (browserCheck) await browserCheck.guideQueued();
+      else await phone.queue(id,edited.id,{kind:'steer',revision:edited.revision,turnId:turn.id});
+      await until(async () => (await queued()).length === 1);
+      await source.call('thread/queue/add',{threadId:thread.id,clientUserMessageId:crypto.randomUUID(),input:[{type:'text',text:'撤回这一条'}]});
+      const remove = (await phone.messages(id)).queue.find(q=>q.text === '撤回这一条');
+      if (browserCheck) await browserCheck.removeQueued();
+      else await phone.queue(id,remove.id,{kind:'remove',revision:remove.revision});
+      await until(async () => (await queued()).every(q=>q.id !== remove.id));
+      partialReply.resolve(); partialReply = undefined;
+      const done = await until(async () => {
+        const rows = await turns();
+        return rows.some(t=>t.status==='completed' && t.items.some(i=>i.clientId === phoneId)) && rows;
+      });
+      const seen = done.flatMap(t=>t.items.filter(i=>i.type==='userMessage').map(i=>({turn:t.id,id:i.clientId,text:i.content[0].text})));
+      assert.deepEqual(seen.filter(i=>i.id === fromDesk),[{turn:turn.id,id:fromDesk,text:'引导这一轮'}]);
+      assert.notEqual(seen.find(i=>i.id === phoneId).turn,turn.id);
+      assert.ok(!seen.some(i=>i.text === '撤回这一条'));
+      assert.deepEqual(await queued(),[]);
+      console.log('Shared native queue: desktop and phone entries, edit, stale action, withdraw, single same-turn steer and automatic next turn verified.');
+    } finally { partialReply?.resolve(); partialReply = undefined; }
+    const offered = (await phone.models(id)).groups[0].models[0];
+    const setting = {provider:'codex', model:offered.id, reasoningEffort:offered.reasoning.defaultEffort};
+    await phone.selectModel(id, setting);
+    const nativeSettings = await source.call('thread/resume',{threadId:thread.id,excludeTurns:true});
+    assert.equal(nativeSettings.model, setting.model);
+    assert.equal(nativeSettings.reasoningEffort, setting.reasoningEffort);
+    partialReply = Promise.withResolvers();
+    try {
+      const {turn} = await source.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'从手机停止本轮'}]});
+      await assert.rejects(phone.archive(id),{status:409});
+      await phone.stop(id);
+      const stopped = await until(() => notices.find(n => n.method === 'turn/completed' && n.params.turn.id === turn.id));
+      assert.equal(stopped.params.turn.status,'interrupted');
+    } finally { partialReply.resolve(); partialReply = undefined; }
+    await phone.archive(id);
+    assert.equal((await phone.call('sessions')).chats.find(c=>c.id===id).archived,true);
+    await checkPermissions();
+    console.log('Native file access was allowed for this session on mobile, and network access declined on desktop; both cards resolved.');
+    console.log('Phone selected the native desktop model and effort and interrupted the same live turn.');
+  } finally {
+    desktopActivity?.release.resolve(); desktopActivity = undefined;
+    source.close();
+    if(!windowsTransport)await promisify(execFile)(binary,['app-server','daemon','stop'],{env,timeout:20000});
+    sharedStarted = false;
+  }
+}
+
+async function checkMacShortcut() {
+  // Exercise the installed .app without opening or closing the user's real Codex window.
+  const shim = join(root, 'desktop-process.cjs');
+  const trace = join(root, 'open-arguments.json');
+  const quit = join(root, 'desktop-exited');
+  const stub = [
+    "if (process.argv[2] === 'launch') {",
+    " const cp = require('node:child_process'), original = cp.spawn;",
+    ' cp.spawn = (exe, args, options) => {',
+    "   if (exe !== '/usr/bin/open') return original(exe, args, options);",
+    "   require('node:fs').writeFileSync(process.env.FIXTURE_OPEN, JSON.stringify(args));",
+    "   return original(process.execPath, ['-e', \"const fs=require('node:fs'); const timer=setInterval(()=>{if(fs.existsSync(process.env.FIXTURE_QUIT)) clearInterval(timer)},50)\"], options);",
+    " }; require('node:module').syncBuiltinESMExports();",
+    '}',
+  ].join('\n');
+  await writeFile(shim, stub);
+  const { desktop: expected } = JSON.parse(await readFile(join(data, 'gateway.json'), 'utf8'));
+  const shortcut = join(data, 'Codex Mobile.app', 'Contents', 'MacOS', 'launch');
+  const launcher = spawn(shortcut, [], {
+    env: {
+      ...env,
+      NODE_OPTIONS: '--require ' + JSON.stringify(shim),
+      FIXTURE_OPEN: trace,
+      FIXTURE_QUIT: quit,
+    },
+    stdio: 'ignore',
+  });
+  children.add(launcher);
+  const exited = once(launcher, 'exit');
+  try {
+    await online();
+    let args;
+    for (let i = 0; i < 80 && !args; i++) {
+      try {
+        args = JSON.parse(await readFile(trace, 'utf8'));
+      } catch {
+        await delay(50);
+      }
+    }
+    assert.deepEqual(args, ['-W','--env','CODEX_APP_SERVER_USE_LOCAL_DAEMON=1','--env','CODEX_HOME='+home,'-a',expected]);
+    sharedStarted = true;
+    assert.equal(calls, 0);
+  } finally {
+    await writeFile(quit, '');
+  }
+  assert.equal((await exited)[0], 0);
+  await online(false);
+  console.log(
+    'Installed Mac shortcut held the gateway on the empty homepage and stopped after the simulated window exited.'
+  );
+}
+
+try {
+  await install();
+  if(windowsTransport) {
+    const file=join(data,'gateway.json'),config=JSON.parse(await readFile(file,'utf8'));
+    await writeFile(file,JSON.stringify({...config,desktopTransport:'websocket'}),{mode:0o600});
+  }
+  if (process.platform === 'darwin' && process.argv.includes('--launcher')) await checkMacShortcut();
+  const first = await startSession();
+  const info = await online();
+  assert.equal(info.engine, 'codex');
+  assert.equal(calls, 0);
+  const second = await startSession();
+  await first.close();
+  assert.equal((await online()).epoch, info.epoch);
+  const pair = () =>
+    fetch(base + '/m/panel/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }).then((r) => r.json());
+  const ticket = await pair();
+  const phone = new MobileClient(base);
+  await phone.pair(ticket.code);
+  await assert.rejects(new MobileClient(base).pair(ticket.code), { status: 401 });
+  assert.deepEqual((await phone.workspaces()).roots, [cwd]);
+  await assert.rejects(phone.newSession(root, crypto.randomUUID()), { status: 403 });
+  const request = crypto.randomUUID(),
+    chat = await phone.newSession(cwd, request);
+  assert.equal((await phone.newSession(cwd, request)).id, chat.id);
+  const abort = new AbortController();
+  const stream = phone.events(chat.id, AbortSignal.any([abort.signal, deadline]));
+  assert.equal((await stream.next()).value.type, 'snapshot');
+  const mid = crypto.randomUUID();
+  await Promise.all([phone.send(chat.id, '手机测试', mid), phone.send(chat.id, '手机测试', mid)]);
+  let deltas = '',
+    final = '';
+  for await (const e of stream) {
+    if (e.type === 'delta') deltas += e.text;
+    if (e.type === 'message' && e.role === 'assistant') final = e.text;
+    if (e.type === 'working' && !e.busy) {
+      if (e.error) throw new Error(e.error);
+      break;
+    }
+  }
+  abort.abort();
+  assert.equal(deltas, '海风收到');
+  assert.equal(final, deltas);
+  assert.equal(calls, 1);
+  assert.deepEqual(
+    (await phone.messages(chat.id)).messages.map((m) => m.text),
+    ['手机测试', deltas]
+  );
+  assert.equal((await phone.delivery(chat.id, mid)).state, 'accepted');
+  await second.close();
+  await online(false);
+  await install();
+  const reopened = await startSession();
+  const after = await online();
+  assert.equal(after.hostId, info.hostId);
+  assert.notEqual(after.epoch, info.epoch);
+  await phone.resume(phone.device);
+  assert.deepEqual(
+    (await phone.messages(chat.id)).messages.map((m) => m.text),
+    ['手机测试', deltas]
+  );
+  await phone.send(chat.id, '手机测试', mid);
+  assert.equal(calls, 1);
+  if (process.argv.includes('--browser')) {
+    const pw = await import(process.env.REPLICA_PLAYWRIGHT_PATH || 'playwright');
+    const engine = process.env.REPLICA_BROWSER_ENGINE || 'chromium';
+    const browser = await pw[engine].launch({
+      headless: true,
+      ...(engine === 'chromium' && process.env.REPLICA_BROWSER_PATH
+        ? { executablePath: process.env.REPLICA_BROWSER_PATH }
+        : {}),
+    });
+    try {
+      const stable = process.env.CODEX_TEST_STABLE_PUBLIC;
+      const context = await browser.newContext({
+        ...pw.devices['iPhone 13'],
+        defaultBrowserType: undefined,
+        ...(stable ? { serviceWorkers: 'block' } : {}),
+      });
+      if (stable) {
+        await context.route(base + '/m/**', async (route) => {
+          const name = new URL(route.request().url()).pathname.slice(3) || 'index.html';
+          if (!/^[a-zA-Z0-9_.-]+$/.test(name)) return route.continue();
+          const file = join(stable, name);
+          try {
+            await readFile(file);
+          } catch {
+            return route.continue();
+          }
+          await route.fulfill({ path: file });
+        });
+      }
+      const page = await context.newPage();
+      await page.goto(base + '/m/');
+      await page.locator('#code').fill((await pair()).code);
+      await page.locator('#connect').tap();
+      await page.locator('#chat').waitFor();
+      if (await page.locator('#drawer').evaluate((el) => el.open)) await page.locator('#close').tap();
+      await page.locator('#messages .user').getByText('手机测试', { exact: true }).waitFor();
+      await page.locator('#text').fill('来自手机页面');
+      await page.locator('#send').tap();
+      await page.waitForFunction(
+        (author) =>
+          document.querySelectorAll('.assistant .speaker').length >= 2 &&
+          [...document.querySelectorAll('.assistant .speaker')].every((el) => el.textContent === author),
+        stable ? 'DSH' : 'Codex'
+      );
+      assert.equal(await page.locator('.assistant .md').last().textContent(), deltas);
+      if (!stable) assert.equal(await page.locator('#agent-chip').isVisible(), false);
+      assert.equal(calls, 2);
+      await page.reload();
+      await page.getByText('来自手机页面', { exact: true }).first().waitFor();
+      if (!stable) {
+        await page.getByRole('button',{name:'从这一轮创建分支'}).first().waitFor();
+        await page.locator('#open-more').tap();
+        await page.getByRole('button',{name:'Codex 会话工具'}).tap();
+        await page.getByRole('button',{name:'进度、文件改动与用量'}).tap();
+        await page.locator('#sheet-title').getByText('进度与改动').waitFor();
+        await page.locator('#sheet-close').tap();
+        await page.locator('#plus').tap();
+        await page.getByRole('button',{name:'工作区与会话工具',exact:true}).tap();
+        await page.getByRole('button',{name:'搜索这条会话'}).tap();
+        await page.locator('#text-entry-line').fill('来自手机页面');
+        await page.locator('#text-entry [value=save]').tap();
+        await page.locator('#sheet-list button').filter({hasText:'来自手机页面'}).first().tap();
+        await page.locator('#sheet').waitFor({state:'hidden'});
+      }
+      await checkDesktopHistory(phone, async (id) => {
+        await page.reload();
+        await page.locator('#menu').tap();
+        await page.getByRole('button', { name: '桌面测试项目', exact: true }).waitFor();
+        await page.locator('[data-chat="' + id + '"] .chat-main').first().tap();
+        await page.locator('#messages .user').getByText('桌面历史测试', { exact: true }).waitFor();
+        await page.locator('.assistant .md').filter({ hasText: '海风收到' }).last().waitFor();
+        await page.locator('.assistant .md').getByText('正在核对测试目录。',{exact:true}).waitFor();
+        const run = page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).first();
+        await run.locator(':scope > summary').tap();
+        await run.locator('.think > summary').first().tap();
+        await run.getByText('核对测试目录',{exact:true}).waitFor();
+        await run.getByRole('button',{name:/运行命令.*完成/}).waitFor();
+        assert.equal(await page.locator('#text').evaluate((el) => el.readOnly), false);
+        await page.locator('#questions input[value="手机选乙"]').check();
+        await page.locator('#questions').getByRole('button',{name:'提交回答'}).tap();
+        await page.locator('#questions form').waitFor({state:'hidden'});
+      });
+      const step = page.locator('.step').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last();
+      await checkSharedDesktop(phone,{
+        async open(id) {
+          await page.goto(base+'/m/open/'+id);
+          await page.locator('#messages .user').getByText('同步提问 0',{exact:true}).waitFor();
+        },
+        question:() => page.locator('#questions input[value="手机选乙"]').waitFor(),
+        closed:() => page.locator('#questions form').waitFor({state:'hidden'}),
+        async enqueue(text) {
+          await page.locator('#queue').getByText(/桌面排队/).first().waitFor();
+          await page.locator('#text').fill(text);
+          await page.getByRole('button',{name:'排队发送',exact:true}).tap();
+          await page.locator('#queue').getByText(/下一轮/).first().waitFor();
+        },
+        async editQueued() {
+          const q = page.locator('#queue');
+          await q.getByText(/桌面排队/).first().waitFor();
+          const more = q.getByRole('button',{name:'排队消息详情'}).first();
+          if (!stable || await more.count()) {
+            assert.equal(await q.evaluate(el=>el.nextElementSibling?.id),'composer');
+            await page.waitForFunction(() => {
+              const q = document.getElementById('queue');
+              return q && q.scrollWidth <= q.clientWidth && [...q.querySelectorAll('.cq-bar button')].every(
+                button => button.getBoundingClientRect().width >= 44 && button.getBoundingClientRect().height >= 44);
+            });
+            await more.tap();
+            await q.getByRole('button',{name:'编辑排队消息',exact:true}).tap();
+          } else await q.getByRole('button',{name:'编辑',exact:true}).first().tap();
+          const form = page.locator('#text-entry');
+          await form.locator('textarea').fill('引导这一轮');
+          await form.locator('[value="save"]').tap();
+        },
+        async guideQueued() {
+          const edited = page.locator('#queue .cq-bar, #queue .queued-row').filter({hasText:'引导这一轮'});
+          await edited.getByRole('button',{name:/^(引导|现在插话)$/}).tap();
+        },
+        async removeQueued() {
+          const q = page.locator('#queue');
+          await q.getByText(/撤回这一条/).first().waitFor();
+          await q.getByRole('button',{name:/^撤回(排队消息)?$/}).last().tap();
+        },
+        async plan(body) {
+          const form = page.locator(stable ? '#questions form' : '#plan-review form');
+          if (!stable && !await form.isVisible()) {
+            const open = page.getByRole('button',{name:'查看待确认计划'});
+            await Promise.race([open.waitFor(),form.waitFor()]);
+            if (!await form.isVisible()) await open.tap();
+          }
+          await form.getByText('实施此计划？',{exact:true}).waitFor();
+          await (stable ? page.locator('#messages .md') : form.locator('.review-detail')).getByText(body,{exact:true}).last().waitFor();
+          await form.getByLabel('是，实施此计划',{exact:true}).check();
+          await form.getByRole('button',{name:stable ? '提交回答' : '确认选择'}).tap();
+        },
+        planClosed:() => page.locator(stable ? '#questions form' : '#plan-review[open]').waitFor({state:'hidden'}),
+        async answer(skip) {
+          await (skip ? page.locator('#questions').getByLabel('跳过此题') : page.locator('#questions input[value="手机选乙"]')).check();
+          await page.locator('#questions').getByRole('button',{name:'提交回答'}).tap();
+        },
+        async output(nextOutput) {
+          const run = page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last();
+          await run.waitFor();
+          if (!await run.evaluate(el=>el.open)) await run.locator(':scope > summary').tap();
+          await step.locator('.step-head').tap();
+          await step.locator('.step-detail').waitFor();
+          await nextOutput();
+          await page.waitForFunction(()=>[...document.querySelectorAll('.step.open .step-detail')].some(
+            el=>!el.hidden && el.textContent.split('\n').includes('view-marker')));
+          await step.getByRole('button',{name:'完整参数与结果'}).tap();
+          await page.waitForFunction(()=>document.querySelector('#inspection-text')?.textContent.includes('工作目录') &&
+            document.querySelector('#inspection-text').textContent.split('\n').includes('view-marker'));
+          await page.locator('#inspection-close').tap();
+        },
+        async final() {
+          const run=page.locator('details.run').filter({has:page.locator('.step-head',{hasText:'运行命令'})}).last();
+          if (!await run.evaluate(el=>el.open)) await run.locator(':scope > summary').tap();
+          await step.getByRole('button',{name:'完整参数与结果'}).tap();
+          await page.waitForFunction(()=>document.querySelector('#inspection-text')?.textContent.split('\n').includes('final-marker'));
+          await page.locator('#inspection-close').tap();
+        }
+      });
+      console.log(
+        engine +
+          (stable ? ' stable DSH shell' : ' phone viewport') +
+          ': paired, sent, rendered Codex response and reloaded history.'
+      );
+    } finally {
+      await browser.close();
+    }
+  }
+  if (process.argv.includes('--switch')) {
+    const { checkPairedComputers } = await import('./paired-computers-browser-e2e.js');
+    const { withPhoneHost } = await import('./phone-host-fixture.js');
+    const { createStore } = await import('../lib/store.js');
+    const store = await createStore(join(data, 'state'), { workspace: cwd });
+    await withPhoneHost((harness) =>
+      checkPairedComputers(harness, { root: data, base, a: cwd, store, client: phone })
+    );
+    console.log('One phone shell switched between isolated Harness and Codex gateways.');
+  }
+  if (!process.argv.includes('--browser')) await checkDesktopHistory(phone);
+  console.log('Desktop project, history paging, same-thread follow-up, writer handoff, deduplication and archive checks passed.');
+  if (!process.argv.includes('--browser') && !process.argv.includes('--capabilities')) await checkSharedDesktop(phone);
+  partialReply = Promise.withResolvers();
+  try {
+    await phone.send(chat.id,'手机发起一轮',crypto.randomUUID());
+    for (const text of ['手机排队甲','手机排队乙','手机引导']) await phone.send(chat.id,text,crypto.randomUUID());
+    const active = await phone.messages(chat.id);
+    assert.deepEqual(active.queue.map(q=>q.text),['手机排队甲','手机排队乙','手机引导']);
+    const guide = active.queue[2];
+    await phone.queue(chat.id,active.queue[1].id,{kind:'move',offset:-1,neighbor:active.queue[0].id,revision:active.queue[1].revision});
+    assert.deepEqual((await phone.messages(chat.id)).queue.map(q=>q.text),['手机排队乙','手机排队甲','手机引导']);
+    await phone.queue(chat.id,guide.id,{kind:'steer',revision:guide.revision,turnId:guide.turnId});
+    partialReply.resolve(); partialReply = undefined;
+    let latest;
+    do {
+      await delay(100,undefined,{signal:deadline});
+      latest = await phone.messages(chat.id);
+    } while (latest.busy || latest.queue.length || !latest.messages.some(m=>m.text === '手机排队甲'));
+    assert.deepEqual(latest.messages.filter(m=>m.role==='user').slice(-4).map(m=>m.text),
+      ['手机发起一轮','手机引导','手机排队乙','手机排队甲']);
+    console.log('Phone-owned Codex chat: queued two subsequent turns in order and steered the selected third item exactly once.');
+  } finally { partialReply?.resolve(); partialReply = undefined; }
+  if(!process.argv.includes('--browser')) {
+    const {checkCodexCapabilities}=await import('./codex-capabilities-e2e.js');
+    await checkCodexCapabilities(phone,{root,cwd,chat,signal:deadline});
+  }
+  const revoked = await fetch(base + '/m/panel/revoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ id: phone.device.id }),
+  });
+  assert.equal(revoked.status, 200);
+  await assert.rejects(phone.call('sessions'), { status: 401 });
+  await reopened.close();
+  await online(false);
+  console.log(
+    'Codex App Server + installed session plugin + encrypted PWA client: pairing, duplicate starts/sends, streaming, restart, history, and revocation passed (loopback model).'
+  );
+} catch (e) {
+  const log = await readFile(join(data, 'gateway.log'), 'utf8').catch(() => '');
+  if (log) console.error(log.slice(-2000));
+  throw e;
+} finally {
+  if (sharedStarted) await promisify(execFile)(binary,['app-server','daemon','stop'],{env,timeout:8000}).catch(() => {});
+  for (const c of children) {
+    if (c.exitCode === null) c.kill();
+  }
+  model.closeAllConnections();
+  model.close();
+  // The detached gateway releases its final lease asynchronously.
+  await online(false, AbortSignal.timeout(16000)).catch(() => {});
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+}

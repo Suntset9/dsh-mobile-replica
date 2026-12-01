@@ -35,6 +35,7 @@ const methods = new Map([
     ['push/unsubscribe', 'POST'], ['approval/respond', 'POST'], ['workspace/list', 'GET'],
 ]);
 export class MobileClient {
+  get engine() { return this.info?.engine || this.device?.engine || 'dsh'; }
   constructor(origin = globalThis.location?.origin || '') {
     this.origin = origin;
     this.base = origin + api;
@@ -184,6 +185,7 @@ export class MobileClient {
       { secret, name: MobileClient.deviceName() + (globalThis.screen ? ' · ' + Math.round(globalThis.screen.width) + '×' + Math.round(globalThis.screen.height) : '') },
       { publicKey: pub });
     this.device.id = paired.device;
+    if (this.info.engine === 'codex') this.device.engine = 'codex';
     this.acceptDescriptor(paired);
     this.saveRoutes();
     if (paired.admission) this.admission=paired.admission;
@@ -239,7 +241,7 @@ export class MobileClient {
   // P1 会话管理：都用同一套信封，这里只把参数名对齐。
   rename(session, title) { return this.call('session/rename', { session, title }); }
   search(query) { return this.call('session/search', { query }); }
-  fork(session, atSeq) { return this.call('session/fork', { session, ...(atSeq === undefined ? {} : { atSeq }) }); }
+  fork(session, atSeq, turnId) { return this.call('session/fork', { session, atSeq, turnId }); }
   queue(session, itemId, action) { return this.call('session/queue', { session, itemId, action }); }
   archive(session, archived = true) { return this.call('session/archive', { session, archived }); }
   pin(session, pinned = true) { return this.call('session/pin', { session, pinned }); }

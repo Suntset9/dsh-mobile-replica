@@ -43,6 +43,7 @@ export function composerModes({ client, chat, hasTurn, createDraft, remember, fa
     anchor;
   const draft = () => !chat() || !!chat().newChat;
   function canPickAgent() {
+    if (client.engine === 'codex') return false;
     if (draft()) return !chat()?.queued;
     return dataKey === stateKey() && catalog?.agentLocked === false && !hasTurn();
   }
@@ -66,6 +67,8 @@ export function composerModes({ client, chat, hasTurn, createDraft, remember, fa
   }
   function paint() {
     syncAgent();
+    access.hidden = client.engine === 'codex';
+    if (access.hidden) return;
     const cached = catalogOwner === owner() ? catalog : null,
       active = dataKey === stateKey() ? data : null;
     const a = draft() ? chat()?.initialModes?.agentPreset || cached?.agentDefault : active?.agentCurrent;
@@ -114,7 +117,7 @@ export function composerModes({ client, chat, hasTurn, createDraft, remember, fa
   }
   function refresh() {
     paint();
-    void read().catch(() => {});
+    if (client.engine !== 'codex') void read().catch(() => {});
   }
   function reset() {
     close();

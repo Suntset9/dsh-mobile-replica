@@ -5,6 +5,7 @@ import { messageTools } from './message-tools.js?v=0.22.0';
 import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
+import { codexTools } from './codex-tools.js';
 import { openMobileDb, outbox, ownerOf } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.22.0';
@@ -14,7 +15,7 @@ import { saveHistory, historyKey, clearHistory } from './offline-history.js';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
-import { questionCards, renderQueue } from './interactions.js?v=0.21.4';
+import { questionCards, renderQueue } from './interactions.js?v=codex-0.1.7';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 import { directoryOrigin, directoryPath, phoneEntry, validAdmission, validReader } from './computer-routes.js';
@@ -54,12 +55,29 @@ const toolbars = messageTools({client, chat: () => current, fork: openBranch, sa
 const modelWrites = new Map();
 let lastModelCatalog;
 const modelPopup = modelPicker({current: () => current, cached: cachedPickerCatalog, read: readPickerCatalog, apply: chooseModel, providerOptions:p=>ops.providerOptions(p).catch(failed),
-  hasProviderOptions:async provider=>(await client.call('preferences/list',{provider})).items.length>0});
+  hasProviderOptions:async provider=>client.engine!=='codex' && (await client.call('preferences/list',{provider})).items.length>0});
 const modePicker = composerModes({client,chat:()=>current,createDraft:()=>createChat(), failed,
   hasTurn:()=>busy || historyWindow.rows.some(row=>row.role==='user' || row.role==='assistant'),
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
 const timeline = messageScroll($('thread'), $('latest'));
 const { show: openSheet, whileCurrent: onSheet, dismiss: closeSheet } = actionSheet($('sheet'), $('sheet-title'), $('sheet-list'), $('sheet-back'), $('sheet-close'), failed);
+const nativeTools = codexTools({client,chat:()=>current,sheet:openSheet,onSheet,notice,
+  projects:()=>state.workspaces,refresh:async()=>{await loadWorkspaces();await refreshList();},
+  async findItem(id,load=false) {
+    const selector='[data-codex-item="'+CSS.escape(id)+'"]',window=historyWindow;
+    let item=$('messages').querySelector(selector);
+    while(!item && load && window===historyWindow && window.older && $('sheet').open) {
+      const before=window.older.beforeSeq;
+      await onSheet(loadOlder());
+      item=$('messages').querySelector(selector);
+      if(before===window.older?.beforeSeq)break;
+    }
+    if(!item)return false;
+    closeSheet();item.scrollIntoView({block:'center'});return true;
+  },
+});
+const available = action => client.engine !== 'codex' || nativeTools.supported(action);
+const toolsMenu = () => client.engine === 'codex' ? nativeTools.menu() : ops.menu();
 function notice(message, sticky) {
   clearTimeout(noticeTimer);
   const toast = $('notice');
@@ -312,17 +330,28 @@ async function failed(error) {
 let checkingPair;
 function controls() {
   const send = $('send');
-  send.disabled = sending || !!photoBatch || !client.device?.id || !($('text').value.trim() || pendingPhotos.length);
+  const readOnly = !!current?.readOnly;
+  $('text').readOnly = readOnly;
+  $('text').placeholder = readOnly && current?.archived ? '取消归档后可继续对话' :
+    readOnly ? '桌面会话历史仅供查看' : '发消息…';
+  $('model-chip').disabled = readOnly || (current?.desktopChat && !available('session/select-model'));
+  send.disabled = readOnly || sending || !!photoBatch || !client.device?.id || !($('text').value.trim() || pendingPhotos.length);
+  const codex = client.engine === 'codex';
+  $('plus').hidden = !available('codex/image');
+  $('operations').hidden = !available('codex/progress');
+  $('ws-add').hidden = !available('workspace/register');
+  $('extensions').hidden = $('selfcheck').hidden = codex;
+  send.hidden = readOnly || codex && !client.info?.capabilities?.nativeQueue && busy && !current?.desktopChat;
   $('composer').classList.toggle('is-busy', busy);
   $('send').setAttribute('aria-label', busy ? '排队发送' : '发送');
   $('send').title = busy ? '排队发送' : '发送';
   send.querySelector('.send-icon').hidden = busy;
   send.querySelector('.queue-label').hidden = !busy;
-  $('steer').hidden = !busy || !current;
-  $('steer').disabled = $('send').disabled || !navigator.onLine;
+  $('steer').hidden = readOnly || !busy || !current || !!client.info?.capabilities?.nativeQueue;
+  $('steer').disabled = send.disabled || !navigator.onLine;
   $('image').disabled = sending || !!photoBatch;
   $('new').disabled = sending || creatingChat;
-  $('stop').hidden = !busy || !current;
+  $('stop').hidden = readOnly || !busy || !current || (current.desktopChat && !available('session/stop'));
   $('stop').disabled = false;
 }
 // 宿主没在 5 秒内确认中断：放行继续发送，但正文上留痕，避免把「还在跑」当成「已停止」。
@@ -430,6 +459,7 @@ function stepRow(message) {
   const detail = row.querySelector('.step-detail');
   const name = message.name || row.dataset.name || '工具';
   row.dataset.name = name;
+  if (!row.dataset.seq && Number.isSafeInteger(message.seq)) row.dataset.seq = message.seq;
   if (message.phase === 'end') {
     row.classList.toggle('failed', Boolean(message.isError));
     row.dataset.state = message.isError ? '失败' : '完成';
@@ -492,15 +522,15 @@ function imageBubble(message) {
   const role = message.sender === 'assistant' ? 'assistant' : 'user', group = groupFor(message, role);
   let gallery = group.querySelector('.message-photos');
   if (!gallery) { gallery = document.createElement('div'); gallery.className = 'message-photos'; group.prepend(gallery); }
-  const holder = document.createElement('button'), key = message.attachmentId;
+  const holder = document.createElement('button'), ref=message.codexImage, key = ref ? JSON.stringify(ref) : message.attachmentId;
   holder.type = 'button'; holder.className = 'photo-thumb'; holder.disabled = true;
   holder.setAttribute('aria-label','正在读取图片'); gallery.append(holder);
   holder.loadPhoto = async () => {
     let request = imageCache.get(key);
     if (!request) {
-      request = client.attachment(key).then(({data}) => {
+      request = (ref ? client.call('codex/image',ref) : client.attachment(key)).then(({data,mediaType}) => {
         const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-        return URL.createObjectURL(new Blob([bytes], {type:message.mediaType || 'image/png'}));
+        return URL.createObjectURL(new Blob([bytes], {type:mediaType || message.mediaType || 'image/png'}));
       });
       imageCache.set(key,request);
     }
@@ -519,9 +549,9 @@ function imageBubble(message) {
   galleryObserver.observe(holder);
 }
 
-async function openBranch(chat, atSeq) {
+async function openBranch(chat, atSeq, turnId) {
   const device = client.device, previous = current?.id;
-  const result = await onSheet(client.fork(chat.id, atSeq));
+  const result = await onSheet(client.fork(chat.id, atSeq, turnId));
   if (client.device !== device || current?.id !== previous) return;
   if ($('drawer').open) $('drawer').close();
   select({ id: result.session, title: '新分支', cwd: chat.cwd });
@@ -533,6 +563,10 @@ async function openBranch(chat, atSeq) {
   }
 }
 function addMessage(message, cached = false) {
+  if(message.role==='user' && message.images?.length && nativeTools.supported('codex/image')) {
+    closeRun();resetThink();
+    for(const {index} of message.images)imageBubble({...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,index}});
+  }
   if (message.role === 'tool') { stepRow(message); return; }
   if (message.role === 'image') {
     if (message.sender !== 'assistant') { closeRun(); resetThink(); }
@@ -543,8 +577,9 @@ function addMessage(message, cached = false) {
     const box = thinkBox || document.createElement('details');
     box.replaceChildren();
     box.className = 'think';
+    if (Number.isSafeInteger(message.seq)) box.dataset.seq = message.seq;
     const summary = document.createElement('summary');
-    summary.textContent = '思考过程';
+    summary.textContent = client.engine === 'codex' ? '思考摘要' : '思考过程';
     const body = document.createElement('div');
     body.className = 'md';
     markdown.render(body, message.text, 'thinking:' + message.seq);
@@ -558,9 +593,10 @@ function addMessage(message, cached = false) {
   if (message.role === 'user') { closeRun(); resetThink(); }
   const row = document.createElement('div');
   row.className = 'bubble ' + message.role;
+  if(message.itemId)row.dataset.codexItem=message.itemId;
   if (message.role === 'assistant') {
     const label = document.createElement('span');
-    label.className = 'speaker'; label.textContent = 'DSH'; row.append(label);
+    label.className = 'speaker'; label.textContent = client.engine === 'codex' ? 'Codex' : 'DSH'; row.append(label);
     // 助手回复按 Markdown 渲染；用户自己的话保持纯文本，所见即所发。
     const body = document.createElement('div');
     body.className = 'md';
@@ -573,7 +609,7 @@ function addMessage(message, cached = false) {
       const cwd=current.cwd;el.onclick=()=>ops.inlineImage(el,path,cwd).catch(failed);
       if (!cached) queueMicrotask(()=>{if(el.isConnected)void ops.inlineImage(el,path,cwd).catch(()=>{});});
     }
-    if (!cached && document.hidden) markUnread();
+    if (!cached && document.hidden && message.phase !== 'commentary') markUnread();
   } else {
     const body = document.createElement('span'); body.textContent = message.text;
     row.append(body);
@@ -583,10 +619,20 @@ function addMessage(message, cached = false) {
   toolbars.attach(group, message);
 }
 function renderHistory(messages, active, cached = false) {
+  const list = $('messages');
+  // A fresh snapshot can finish a step while the reader has its parent open.
+  const openSteps = new Set(Array.from(list.querySelectorAll('.step.open, .think[open]'), el => el.dataset.seq));
+  const openRuns = new Set(Array.from(list.querySelectorAll('.run[open] [data-seq]'), el => el.dataset.seq));
   galleryObserver.disconnect(); messageGroups.clear(); toolbars.clear();
-  $('messages').replaceChildren();
+  list.replaceChildren();
   stepRows.clear(); resetThink(); openRun = null;
   messages.forEach(message => addMessage(message, cached));
+  for (const el of list.querySelectorAll('.run [data-seq]')) {
+    if (openRuns.has(el.dataset.seq)) el.closest('.run').open = true;
+    if (!openSteps.has(el.dataset.seq)) continue;
+    if (el.matches('details')) el.open = true;
+    else if (el.matches('.step')) { el.classList.add('open'); el.querySelector('.step-detail').hidden = false; }
+  }
   if (!cached) toolbars.schedule();
   if (!active) closeRun();
   else if (openRun) summarizeRun(openRun.box, openRun.startedAt, true);
@@ -624,7 +670,14 @@ function paint(frame) {
       $('older').hidden = !historyWindow.older;
       if (frame.stop && !frame.stop.confirmed) markUnconfirmed();
       break;
+    case 'questions-changed': void pollQuestions(); break;
     case 'message':
+      if (frame.replaceStep && stepRows.has(frame.callId)) {
+        const saved = historyWindow.groups.get(frame.seq)?.find(row => row?.callId === frame.callId);
+        if (saved) saved.brief = frame.brief;
+        stepRow(frame);
+        break;
+      }
       if (!historyWindow.addLive(frame)) break;
       if (['user','assistant'].includes(frame.role)) cacheCurrentHistory();
       if (frame.role === 'assistant') markdown.move('draft', 'assistant:' + frame.seq);
@@ -640,6 +693,7 @@ function paint(frame) {
     case 'draft': draftText = frame.text; paintDraft(); break;
     case 'working':
       if(!frame.busy) { void syncStats(); toolbars.schedule(); }
+      if (!frame.busy && client.engine === 'codex') void pollQuestions();
       if (frame.busy && !busy) { closeRun(); resetThink(); turnStarted = Date.now(); }
       busy = frame.busy;
       if (!busy) { clearDraft(); closeRun(); resetThink(); turnStarted = 0; paintStats(); }
@@ -652,7 +706,7 @@ function paint(frame) {
   draft.hidden = !draftText;
   if (!$('agent-chip').hidden) modePicker.syncAgent();
   $('empty').hidden = Boolean($('messages').childElementCount || draftText || busy);
-  status(!navigator.onLine ? '离线 · 等待重新连接' : busy ? 'DSH 正在回复' : '已连接', navigator.onLine);
+  status(!navigator.onLine ? '离线 · 等待重新连接' : busy ? (client.engine === 'codex' ? 'Codex 正在回复' : 'DSH 正在回复') : '已连接', navigator.onLine);
   controls(); timeline.update();
 }
 // 手机拍照动辄 4-12MP，直传既慢又容易撞体积上限。这里按「长边 + 质量」逐档试，
@@ -753,7 +807,7 @@ $('image').addEventListener('change', async event => {
     if (photoBatch === batch) {
       photoBatch = null;
       controls();
-      status(busy ? 'DSH 正在回复' : '已连接', true);
+      status(busy ? (client.engine === 'codex' ? 'Codex 正在回复' : 'DSH 正在回复') : '已连接', true);
     }
   }
 });
@@ -913,7 +967,7 @@ async function start(sessions) {
   void syncComputer().catch(() => {});
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。
-  if (!await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
+  if (client.engine !== 'codex' && !await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
   view(true); controls(); await refresh(sessions);
   await loadWorkspaces().catch(() => {});
   void foldedProjects.sync();
@@ -989,7 +1043,7 @@ async function renameTo(chat, title) {
 }
 function editTitle() {
   const chat = current, title = $('title');
-  if (!chat || chat.newChat || title.hidden) return;
+  if (!chat || chat.newChat || chat.readOnly || title.hidden) return;
   const box = document.createElement('input');
   box.value = chat.title; box.className = 'rename-input'; box.setAttribute('aria-label', '对话标题');
   box.maxLength = 160; title.hidden = true; title.after(box); box.focus(); box.select();
@@ -1023,6 +1077,7 @@ async function uploadFile(file, workspace) {
 }
 const incoming = shareImport({
   target:()=>({device:ownerOf(client.device),workspace:state.workspace,session:current?.id,name:currentWorkspaceName(),
+    textOnly:!available('codex/image'),
     otherWorkspace:!!(current?.cwd && state.workspace && current.cwd !== state.workspace)}),
   upload:uploadFile, notice,
   append:async (text, destination, hasFiles)=>{
@@ -1171,10 +1226,11 @@ function chatRow(chat, showProject = false) {
   const title = document.createElement('b'); title.textContent = chat.title || '新对话'; main.title = title.textContent; main.append(title);
   const meta = [chat.running ? '正在回复…' : unread ? '未读' : '', showProject ? workspaceLabelOf(chat.cwd) : ''].filter(Boolean);
   if (meta.length) { const sub = document.createElement('i'); sub.textContent = meta.join(' · '); main.append(sub); }
-  main.onclick = () => { $('drawer').close(); if (!active) select(chat); };
+  main.onclick = () => { $('drawer').close(); if (!active) select(chat);
+    if(chat.searchTerm)nativeTools.matches(chat.id,chat.searchTerm).catch(failed); };
   row.append(main);
   const when = document.createElement('span'); when.className = 'chat-when'; when.textContent = relTime(chat.updatedAt || chat.created);
-  if (chat.newChat) { row.append(when); return row; }
+  if (chat.newChat || (chat.readOnly && !(chat.archived && nativeTools.supported('session/archive')))) { row.append(when); return row; }
   const more = drawerButton('more', '更多操作：' + title.textContent, () => sessionMenu(chat), 'icon-button more');
   more.dataset.drawerKey = 'more:' + chat.id;
   if (!active && when.textContent) { more.classList.add('with-time'); more.append(when); }
@@ -1255,19 +1311,24 @@ const addWorkspace = workspacePicker({ client, failed,
   },
 });
 function workspaceShortcuts(project) {
+  const codex = client.engine === 'codex';
   openSheet(workspaceTitle(project), [
-    { label: '用于新对话和上传', hint: project.path, selected: project.path === state.workspace, run: () => useWorkspace(project) },
-    { label: '浏览工作区文件', run: () => ops.files('.', project.path) },
-    { label: '管理工作区', run: () => ops.workspaceMenu() },
+    { label: codex ? '用于新对话' : '用于新对话和上传', hint: project.path, selected: project.path === state.workspace, run: () => useWorkspace(project) },
+    ...(codex ? [
+      ...(nativeTools.supported('file/list') ? [{label:'浏览工作区文件',run:()=>ops.files('.',project.path)}] : []),
+      ...(project.nativeProject && nativeTools.supported('codex/project-roots') ? [{label:'管理项目',run:()=>nativeTools.project(project)}] : []),
+    ] : [{ label: '浏览工作区文件', run: () => ops.files('.', project.path) },
+      { label: '管理工作区', run: () => ops.workspaceMenu() }]),
   ]);
 }
 async function pickWorkspace() {
-  const items = state.workspaces.map(item => ({
+  const codex = client.engine === 'codex';
+  const items = state.workspaces.filter(item => !item.readOnly).map(item => ({
     label: workspaceTitle(item), hint: item.path, selected: item.path === state.workspace,
-    run: async () => { await useWorkspace(item); notice('新对话和上传文件将使用 ' + item.name); },
+    run: async () => { await useWorkspace(item); notice((codex ? '新对话将使用 ' : '新对话和上传文件将使用 ') + item.name); },
   }));
-  items.push({ label: '添加工作区', run: addWorkspace });
-  openSheet('新对话与上传的工作区', items);
+  if (available('workspace/register')) items.push({ label: '添加工作区', run: addWorkspace });
+  openSheet(codex ? '新对话的工作区' : '新对话与上传的工作区', items);
 }
 
 function renderInto(box, list, emptyText) {
@@ -1298,7 +1359,10 @@ function drawChats() {
   const list = $('chats'); list.replaceChildren();
   const projects = state.workspaces.map(w => ({ ...w, rows: [] })), other = { name: '其他会话', rows: [] };
   for (const chat of ordered(base)) {
-    (projects.find(w => w.sessionIds?.includes(chat.id)) || projects.find(w => w.path === chat.cwd) || other).rows.push(chat);
+    const group = projects.find(w => w.sessionIds?.includes(chat.id)) || projects.find(w => w.path === chat.cwd) || other;
+    group.rows.push(chat);
+    const recent = chat.desktopChat && projects.find(w => w.recent);
+    if (recent && recent !== group) recent.rows.push(chat);
   }
   for (const project of [...projects, other]) {
     if (!project.rows.length && (archived || !project.path)) continue;
@@ -1346,10 +1410,12 @@ function sessionMenu(chat) {
   openSheet(chat.title || '当前会话', [
     ...(isCurrent ? [{ label: '重命名对话', leave: true, run: () => { if ($('drawer').open) $('drawer').close(); editTitle(); } }] : []),
     { label: chat.pinned ? '取消置顶' : '置顶', run: () => changeChatFlag(chat, 'pinned') },
-    { label: '导出完整会话日志', run: () => ops.exportChat(chat) },
+    ...(nativeTools.supported('session/fork') ? [{label:'复制出分支',run:()=>openBranch(chat)}] : []),
+    ...(isCurrent && nativeTools.supported('codex/progress') ? [{label:'Codex 会话工具',run:toolsMenu}] : []),
+    ...(client.engine === 'codex' ? [] : [{ label: '导出完整会话日志', run: () => ops.exportChat(chat) },
     { label: '复制出分支', hint: '从当前进度开始', run: () => openBranch(chat) },
-    { label: '调整工作区内顺序', run: () => ops.placeChat(chat) },
-    ...(isCurrent ? [
+    { label: '调整工作区内顺序', run: () => ops.placeChat(chat) }]),
+    ...(isCurrent && client.engine !== 'codex' ? [
       { group: '工具', label: '会话统计与待办', hint: statsSummary(), run: () => ops.stats() },
       { group: '工具', label: '工作区与会话工具', run: () => ops.menu() },
     ] : []),
@@ -1377,14 +1443,16 @@ function searchChats() {
   const scope = chats.filter(chat => Boolean(chat.archived) === (state.tab === 'archived'));
   const hits = new Map(scope.filter(c => String(c.title || '').toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(c => [c.id,c]));
   const byId = new Map(scope.map(c => [c.id,c]));
+  if (!available('session/search')) return renderInto($('chats'),[...hits.values()],'没有匹配的对话');
   renderInto($('chats'),[...hits.values()],'正在检索正文');
   $('find').timer=setTimeout(async()=>{
     let after;
     try {
       do {
-        const found=await client.call('session/search',{query,after});
+        const found=await client.call('session/search',{query,after,archived:state.tab==='archived'});
         if (number!==searchNumber) return;
-        for(const hit of found.items) if(byId.has(hit.sessionId)) hits.set(hit.sessionId,byId.get(hit.sessionId));
+        for(const hit of found.items) if(byId.has(hit.sessionId)) hits.set(hit.sessionId,nativeTools.supported('codex/occurrences') ?
+          {...byId.get(hit.sessionId),searchTerm:query} : byId.get(hit.sessionId));
         const next=found.hasMore?found.after:null;
         renderInto($('chats'),[...hits.values()],next?'正在检索更早的会话':'没有匹配的对话');
         if (!next || next===after) break;
@@ -1524,7 +1592,7 @@ window.addEventListener('message', async event => {
   if (message.cap === 'card.write' && reply.ok) renderCards();
 });
 
-const refPicker=referencePicker($('text'),$('references'),query=>client.call('references/search',{
+const refPicker=referencePicker($('text'),$('references'),query=>!available('references/search') ? {} : client.call('references/search',{
   session:current?.newChat?undefined:current?.id,workspace:current?.cwd || state.workspace || undefined,query
 }),()=>[ownerOf(client.device),current?.id,state.workspace].join('|'));
 const ops = operations({ client, openModes:modePicker.open, canPickAgent:modePicker.canPickAgent, startWorktreeChat:async path=>{
@@ -1535,7 +1603,7 @@ const ops = operations({ client, openModes:modePicker.open, canPickAgent:modePic
   refresh:refreshList, openChat:(id,read) => { const c=chats.find(v=>v.id===id); if (!read && c) select(c); return c; },
   compose:value=>{ $('text').value=value; fitText(); controls(); $('text').focus(); }, notice, failed });
 $('stop-summary').onclick=()=>ops.stopSummary().catch(failed);
-$('operations').onclick=()=>{ if ($('drawer').open) $('drawer').close(); ops.menu(); };
+$('operations').onclick=()=>{ if ($('drawer').open) $('drawer').close(); toolsMenu(); };
 const delivery = phoneDelivery({ client, database: () => db, current: () => current, box: $('outbox'), onAuth: failed, onError: failed,
   onSent: async (row, result) => {
     const parked=localDrafts.get(row.session);if(parked){delete parked.chat.newChat;delete parked.chat.initialModes;}
@@ -1553,11 +1621,13 @@ const delivery = phoneDelivery({ client, database: () => db, current: () => curr
 let lastEnqueue = 0;
 $('composer').onsubmit = async event => {
   event.preventDefault();
+  if (current?.readOnly) return;
   const input = $('text').value, text = input.trim();
   if ((!text && !pendingPhotos.length) || sending || photoBatch || !client.device?.id) return;
-  const mode = event.submitter?.id === 'steer' ? 'steer' : 'queue';
+  const legacySteer = client.engine === 'codex' && client.info && !client.info.capabilities?.nativeQueue && busy && !current?.desktopChat;
+  const mode = event.submitter?.id === 'steer' || legacySteer ? 'steer' : 'queue';
   const images = pendingPhotos.map(({ mediaType, data }) => ({ mediaType, data }));
-  const command = !images.length && text.startsWith('/');
+  const command = client.engine !== 'codex' && !images.length && text.startsWith('/');
   if ((mode === 'steer' || command) && (!navigator.onLine || !client.info)) { notice('插话和命令需要连接电脑，内容已保留'); return; }
   sending = true; controls();
   const owner = ownerOf(client.device);
@@ -1584,11 +1654,25 @@ $('composer').onsubmit = async event => {
   finally { sending = false; controls(); }
 };
 setInterval(() => { void delivery.flush().catch(failed); }, 2500);
+let queuePaint = 0;
 function paintQueue(items) {
+  ++queuePaint;
   const session = current?.id;
+  const owner = ownerOf(client.device);
+  const visible = () => session && session === current?.id && owner === ownerOf(client.device);
   renderQueue($('queue'), items, async (id, action) => {
-    try { await client.queue(session, id, action); }
-    catch (error) { await failed(error); }
+    if (!visible()) return;
+    const sender = client.forCurrentDevice();
+    try { await sender.queue(session, id, action); }
+    catch (error) {
+      if (visible()) await failed(error);
+      if (error.status !== 409) return;
+    }
+    if (!sender.info?.capabilities?.nativeQueue || !visible()) return;
+    // Refresh before re-enabling the edited row, even if its stream frame is still in transit.
+    const before = queuePaint;
+    const latest = await sender.messages(session,{limit:1}).catch(() => null);
+    if (visible() && queuePaint === before && latest?.queue) paintQueue(latest.queue);
   });
 }
 
@@ -1629,7 +1713,10 @@ $('text').onkeydown = event => {
     event.preventDefault(); $('composer').requestSubmit();
   }
 };
-window.addEventListener('offline', () => { status('离线 · 等待重新连接'); controls(); });
+window.addEventListener('offline', () => {
+  if (client.engine === 'codex') { questionPoll++; questionView.show([]); }
+  status('离线 · 等待重新连接'); controls();
+});
 function resumeConnection() {
   controls();
   if (!client.device?.id || !navigator.onLine || document.hidden || $('chat').hidden) return;
@@ -1721,7 +1808,7 @@ function insertAtCursor(text) {
   box.setSelectionRange(box.value.length, box.value.length);
 }
 async function browse(path = '.') {
-  const data = await onSheet(client.listDir(path, state.workspace || undefined));
+  const data = await onSheet(client.listDir(path, (client.engine==='codex' && current?.cwd) || state.workspace || undefined));
   const items = [];
   if (path !== '.') items.push({ label: '⬆︎ 上一级', hint: path, run: () => browse(parentOf(path)) });
   for (const entry of data.entries) {
@@ -1735,7 +1822,7 @@ async function browse(path = '.') {
 
 // ——— 斜杠命令：输入框里单独一个 / 时给出常用命令提示（命令本身交给 Mac 上的宿主执行）
 $('text').addEventListener('input', () => {
-  if ($('text').value === '/' && current) void ops.commands().catch(failed);
+  if ($('text').value === '/' && current && client.engine!=='codex') void ops.commands().catch(failed);
 });
 
 // ——— 未读角标：页面在后台时来消息，标题上加计数
@@ -1758,7 +1845,11 @@ function markUnread() {
 // ——— 审批卡：手机在看时由手机作答（网关握着宿主的 approval/request 钩子）
 const questionView = questionCards($('questions'), async (id, answers) => {
   const chat = current;
-  try { await client.answer(chat.id, id, answers); if (chat === current) notice('已提交给 DSH'); }
+  try { await client.answer(chat.id, id, answers); if (chat === current) notice(client.engine === 'codex' ? '提问已处理' : '回答已提交'); }
+  catch (error) {
+    if (chat !== current || error.status !== 409 || client.engine !== 'codex') throw error;
+    questionPoll++; questionView.show([]); notice('这道提问已结束');
+  }
   finally { if (chat === current) await pollQuestions(); }
 }, $('plan-review'));
 let questionPoll = 0;
@@ -1769,7 +1860,11 @@ async function pollQuestions() {
   try {
     const { items } = await client.questions(chat.id);
     if (chat === current && sequence === questionPoll) questionView.show(items);
-  } catch (error) { if (error.status === 401 && chat === current) await failed(error); }
+  } catch (error) {
+    if (chat !== current || sequence !== questionPoll) return;
+    if (client.engine === 'codex') questionView.show([]);
+    if (error.status === 401) await failed(error);
+  }
 }
 let approvalRead = 0;
 async function pollApprovals() {
@@ -1797,17 +1892,20 @@ function renderApprovals(items) {
     why.className = 'hint';
     why.textContent = item.reason || 'DSH 需要你的确认才能继续';
     const row = document.createElement('div'); row.className = 'approval-actions';
-    const yes = document.createElement('button'); yes.className = 'quiet small'; yes.textContent = '允许一次';
+    const yes = document.createElement('button'); yes.className = 'quiet small'; yes.textContent = item.onceLabel || '允许一次';
+    const sessionYes = document.createElement('button'); sessionYes.className='quiet small';sessionYes.textContent='本会话允许';
     const no = document.createElement('button'); no.className = 'quiet small danger'; no.textContent = '拒绝';
     const decide = async outcome => {
       if (current?.id !== item.session) return;
-      yes.disabled = no.disabled = true;
-      try { await client.respond(item.id, outcome, item.session); notice(outcome === 'rejected' ? '已拒绝' : '已允许一次'); }
+      yes.disabled = sessionYes.disabled = no.disabled = true;
+      try { await client.respond(item.id, outcome, item.session); notice(outcome === 'rejected' ? '已拒绝' : outcome==='allowed-session'?'已在本会话允许':'已允许'); }
       catch (error) { await failed(error); }
       finally { void pollApprovals(); }
     };
     yes.onclick = () => decide('allowed-once'); no.onclick = () => decide('rejected');
-    row.append(yes, no);
+    if(item.allowOnce!==false)row.append(yes);
+    if(item.allowSession){sessionYes.onclick=()=>decide('allowed-session'); row.append(sessionYes);}
+    row.append(no);
     card.append(title, why, row);
   }
 }
@@ -2030,7 +2128,7 @@ async function loadModels(propagate = false) {
 let statsAbort;
 async function syncStats() {
   const c=current, n=++statsRead;
-  if (!c || !client.info || c.newChat) return;
+  if (!c || !client.info || c.newChat || !available('session/stats')) return;
   statsAbort?.abort();statsAbort=new AbortController();
   try {const value=await client.call('session/stats',{session:c.id},{signal:statsAbort.signal});if(c===current && n===statsRead){nativeStats=value;paintStats();}} catch {}
 }
@@ -2052,9 +2150,9 @@ $('plus').onclick = () => {
   openSheet('添加', [
     { group: '添加', leave: true, label: '发图片', hint: '相册或相机', run: () => $('image').click() },
     { group: '添加', icon: '@', label: '引用工作区文件', hint: '插入 @路径', run: () => browse('.') },
-    { group: '添加', leave: true, label: '上传文件到工作区', run: () => uploadingFile ? notice('正在上传，请稍候') : $('file').click() },
-    { group:'工具', label:'工作区与会话工具', run:()=>ops.menu() },
-    { group:'指令', icon:'/', label:'命令面板', run:()=>ops.commands() },
+    ...(available('upload/begin')?[{ group: '添加', leave: true, label: '上传文件到工作区', run: () => uploadingFile ? notice('正在上传，请稍候') : $('file').click() }]:[]),
+    { group:'工具', label:'工作区与会话工具', run:toolsMenu },
+    ...(client.engine==='codex'?[]:[{ group:'指令', icon:'/', label:'命令面板', run:()=>ops.commands() }]),
     { group:'指令', label:'模型与思考等级', leave:true, run:modelPopup.open },
   ]);
 };
@@ -2112,11 +2210,12 @@ $('text').addEventListener('input', () => { fitText(); controls(); });
 composeViewport($('chat'), $('text'), fitText);
 drawerSwipe($('thread'), $('drawer'), () => $('menu').click());
 $('open-more').onclick = () => {
-  if (current && !current.newChat) sessionMenu(chats.find(chat => chat.id === current.id) || current);
+  if (current && !current.newChat && (!current.readOnly || (current.archived && nativeTools.supported('session/archive'))))
+    sessionMenu(chats.find(chat => chat.id === current.id) || current);
   else openSheet('对话操作', [
     { label: '新建对话', leave: true, run: () => newChat() },
     { label: '选择工作区', run: pickWorkspace },
-    { label: '工作区与会话工具', run: () => ops.menu() },
+    ...(client.engine === 'codex' ? [] : [{ label: '工作区与会话工具', run: () => ops.menu() }]),
   ]);
 };
 

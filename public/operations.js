@@ -53,7 +53,9 @@ export function operations({
 }) {
   const call = (name, data = {}) => onSheet(client.call(name, data));
   const forChat = (name, data = {}) => call(name, { session: requiredSession(chat()), ...data });
+  let inspectionRevision = 0;
   const show = (title, body) => {
+    inspectionRevision++;
     const dialog = document.getElementById('inspection'),
       pre = document.getElementById('inspection-text');
     document.getElementById('inspection-title').textContent = title;
@@ -133,7 +135,7 @@ export function operations({
         download(new Blob([await fileBytes(path, cwd)], { type: blobType(path) }), leaf(path))
       ),
       row('引用到对话', () => compose('@' + path + ' ')),
-      row('重命名', async () => {
+      ...(client.engine==='codex' ? [] : [row('重命名', async () => {
         const name = await ask('新文件名', leaf(path));
         if (name) {
           await call('file/rename', { workspace: cwd, path, name });
@@ -145,7 +147,7 @@ export function operations({
           await call('file/delete', { workspace: cwd, path });
           await back();
         }
-      }),
+      })]),
     ]);
   }
   async function files(path = '.', cwd = workspace()) {
@@ -155,7 +157,7 @@ export function operations({
       const p = path === '.' ? e.name : path + '/' + e.name;
       return row(e.dir ? '▸ ' + e.name : e.name, () => (e.dir ? files(p, cwd) : fileMenu(p, cwd, back)));
     });
-    entries.unshift(
+    if(client.engine!=='codex')entries.unshift(
       row('新建文件或目录', async () => {
         const name = await ask('名称，目录请以 / 结尾');
         if (!name) return;
@@ -319,19 +321,26 @@ export function operations({
     ]);
   }
   async function step(callId) {
-    const s = await forChat('session/step', { callId });
-    show(
-      s.name,
-      [
-        s.error ? '执行失败' : '工具调用',
-        s.args,
-        '输出',
-        s.output || '尚无输出',
-        s.truncated ? '已达到详情长度上限' : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n')
-    );
+    const selected = chat(), id = requiredSession(selected);
+    const detail = await forChat('session/step', { callId });
+    if (chat()?.id !== id) return;
+    const text = s => [s.error ? '执行失败' : s.running ? '运行中' : '工具调用', s.args,
+      '输出', s.output || '尚无输出', s.truncated ? '已达到详情长度上限' : ''].filter(Boolean).join('\n\n');
+    show(detail.name, text(detail));
+    const dialog = document.getElementById('inspection'), revision = inspectionRevision;
+    const visible = () => dialog.open && revision === inspectionRevision && chat()?.id === id;
+    async function refreshStep() {
+      if (!visible()) return;
+      try {
+        const next = await client.call('session/step',{session:id,callId});
+        if (!visible()) return;
+        document.getElementById('inspection-text').textContent = text(next);
+        if (next.running) setTimeout(refreshStep,400);
+      } catch (error) {
+        if (visible()) notice(error.message);
+      }
+    }
+    if (detail.running) setTimeout(refreshStep,400);
   }
   function stopText(stop) {
     return [

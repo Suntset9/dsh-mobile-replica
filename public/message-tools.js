@@ -97,6 +97,10 @@ export function messageTools({ client, chat, fork, save, failed, notice }) {
       b.replaceChildren(icon('check')); b.setAttribute('aria-label','已复制');
       setTimeout(()=>{if(b.isConnected){b.replaceChildren(icon('copy')); b.setAttribute('aria-label','复制');}},1000);
     });
+    if(client.info?.capabilities?.codexActions?.includes('session/fork') && message.role==='assistant' &&
+        message.phase!=='commentary' && message.turnId && !owner?.readOnly) {
+      action(box,'branch','从这一轮创建分支',()=>fork(owner,message.seq,message.turnId));
+    }
     if (turn) {
       if(record.write && message.text && save) action(box,'save','保存回复到项目文件',()=>save(owner,message));
       if(record.feedback && turn.messageId && record.write) for(const [rating,name,label] of [['positive','like','好的回答'],['negative','dislike','有问题的回答']]){
@@ -122,7 +126,7 @@ export function messageTools({ client, chat, fork, save, failed, notice }) {
     const box=document.createElement('div');box.className='message-tools '+message.role+'-tools';group.append(box);
     const record={box,message,owner:chat(),turn:null};
     draw(record);
-    if(message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
+    if(client.engine !== 'codex' && message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
   }
   async function sync() {
     const keys=[...pending], owner=chat(), rev=revision, request=++read; pending.clear();

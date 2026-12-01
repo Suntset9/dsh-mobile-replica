@@ -2,6 +2,8 @@
 
 在 iPhone 主屏幕上打开自己的 DSH 对话。每台电脑拥有独立的配对身份。网关通过本机真实 DSH 的会话接口创建对话、发送消息和订阅回复。挂入桌面端时可以接着聊已有的桌面会话，独立宿主则使用自己的会话库。当前实测范围见 [实施进度](docs/MILESTONES.md)。
 
+本分支也可以单独随 Codex 启动，在同一个 iPhone 图标里收发 Codex 消息。试验包用 `node scripts/package-desktop.js --codex` 构建。[Codex 安装与真机验收](docs/CODEX-MOBILE.md)
+
 ## 将另一台 Windows 或 Mac 加到原图标
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。

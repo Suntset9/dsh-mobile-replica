@@ -22,7 +22,8 @@ copyFileSync(
   join(dirname(createRequire(import.meta.url).resolve('jsqr/package.json')), 'LICENSE'),
   join(statics, 'qr-reader-license.txt')
 );
-const version = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+const manifest=JSON.parse(readFileSync(join(repo,'package.json'),'utf8'));
+const version=manifest.mobileShellVersion || manifest.version;
 const host = new URL(directoryOrigin).hostname;
 const config = {
   name: 'dsh-mobile-directory',
