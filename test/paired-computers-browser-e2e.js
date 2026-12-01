@@ -134,6 +134,16 @@ export async function checkPairedComputers(home, other) {
     const selected=async i=>{
       await page.waitForFunction(title=>document.getElementById('title').textContent===title,names[i]);
       await page.locator('#messages .bubble.user').getByText(names[i],{exact:true}).first().waitFor();
+      const codex = machines[i].client.engine === 'codex';
+      const author = codex ? 'Codex' : 'DSH';
+      const mark = codex ? '/m/codex-mark.svg' : '/m/whale.svg';
+      const speakers = page.locator('#messages .speaker');
+      await speakers.first().waitFor({state:'attached'});
+      for (const text of await speakers.allTextContents()) assert.equal(text, author);
+      assert.deepEqual(await page.locator('[data-mobile-name]').allTextContents(), [author+' Mobile', author+' Mobile']);
+      const masks = await page.locator('#messages .speaker, #drawer-title .brand-mark, #empty .brand-mark').evaluateAll(
+        elements => elements.map(el => getComputedStyle(el, el.matches('.speaker') ? '::before' : null).maskImage));
+      assert.ok(masks.every(mask => mask.includes(mark)), 'the conversation and drawer use '+mark);
     };
     // The home PWA shell remains available while its previously selected gateway is offline.
     const offlineHome=route=>route.abort('connectionrefused');
@@ -141,7 +151,14 @@ export async function checkPairedComputers(home, other) {
     await page.close();page=await ctx.newPage();
     await page.goto(shell+'open/'+sessions[1]+'?computer='+other.store.hostId);
     await selected(1);
+    await page.emulateMedia({colorScheme:'dark'});
+    await ctx.route(origins[1]+'/api/m/v1/**',offlineHome);
+    await page.goto(shell);
+    await page.locator('#history-hint').waitFor();
+    await selected(1);
+    await ctx.unroute(origins[1]+'/api/m/v1/**',offlineHome);
     await ctx.unroute(origins[0]+'/api/m/v1/**',offlineHome);
+    await page.emulateMedia({colorScheme:'light'});
     // Use the browser's real service worker container to verify the two scopes can coexist.
     const scopes=await page.evaluate(async hosts=>{
       const {computerPushRegistration}=await import('/m/push-registration.js');

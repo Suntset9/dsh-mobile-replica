@@ -752,14 +752,23 @@ try {
       if (await page.locator('#drawer').evaluate((el) => el.open)) await page.locator('#close').tap();
       await page.locator('#messages .user').getByText('手机测试', { exact: true }).waitFor();
       await page.locator('#text').fill('来自手机页面');
-      await page.locator('#send').tap();
+      if (!stable) partialReply = Promise.withResolvers();
+      try {
+        await page.locator('#send').tap();
+        if (!stable) {
+          await page.locator('#draft-body').getByText('海风', {exact:true}).waitFor();
+          const speaker = page.locator('#draft .speaker');
+          assert.equal(await speaker.innerText(), 'Codex');
+          assert.ok(await speaker.evaluate(el => getComputedStyle(el, '::before').maskImage.includes('/m/codex-mark.svg')));
+        }
+      } finally { partialReply?.resolve(); partialReply = undefined; }
       await page.waitForFunction(
         (author) =>
-          document.querySelectorAll('.assistant .speaker').length >= 2 &&
-          [...document.querySelectorAll('.assistant .speaker')].every((el) => el.textContent === author),
+          document.querySelectorAll('#messages .assistant .speaker').length >= 2 &&
+          [...document.querySelectorAll('#messages .assistant .speaker')].every((el) => el.textContent === author),
         stable ? 'DSH' : 'Codex'
       );
-      assert.equal(await page.locator('.assistant .md').last().textContent(), deltas);
+      assert.equal(await page.locator('#messages .assistant .md').last().textContent(), deltas);
       if (!stable) assert.equal(await page.locator('#agent-chip').isVisible(), false);
       assert.equal(calls, 2);
       await page.reload();

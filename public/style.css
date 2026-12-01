@@ -66,10 +66,11 @@ button:active:not(:disabled), summary:active { background-color: var(--pill); }
 .search-icon::before { inset: 1px 4px 4px 1px; border-radius: 50%; border: 1.6px solid currentColor; }
 .search-icon::after { width: 7px; bottom: 2px; right: 0; height: 1.6px; background: currentColor; transform: rotate(45deg); }
 
-.brand-whale, .speaker::before {
+body[data-engine="codex"] { --engine-mark: url('/m/codex-mark.svg'); }
+.brand-mark, .speaker::before {
   display: inline-block; flex: none; background-color: currentColor;
-  -webkit-mask: url('/m/whale.svg') center / contain no-repeat;
-  mask: url('/m/whale.svg') center / contain no-repeat;
+  -webkit-mask: var(--engine-mark, url('/m/whale.svg')) center / contain no-repeat;
+  mask: var(--engine-mark, url('/m/whale.svg')) center / contain no-repeat;
 }
 
 /* 配对页 */
@@ -77,7 +78,7 @@ button:active:not(:disabled), summary:active { background-color: var(--pill); }
   border:1px solid var(--line);border-radius:var(--r-lg)}
 .device-art{display:flex;align-items:center;height:58px;margin-bottom:20px}
 .mac{display:grid;place-items:center;width:58px;height:38px;border:2px solid var(--ink);border-radius:8px;position:relative}
-.mac .brand-whale{width:28px;height:28px}
+.mac .brand-mark{width:28px;height:28px}
 .mac:after{content:"";position:absolute;left:20px;width:16px;height:4px;bottom:-6px;border-bottom:2px solid var(--ink)}
 .wire{width:34px;border-top:2px dashed var(--line);margin:0 8px}
 .phone{width:22px;height:38px;border:2px solid var(--ink);border-radius:7px}
@@ -109,7 +110,7 @@ details p{line-height:1.7} code{font-size:12px;background:var(--pill);padding:1p
 #thread:focus:not(:focus-visible) { outline: 0; }
 .empty { min-height: 100%; display: flex; align-items: center; justify-content: center; gap: 12px; }
 .empty h2 { margin: 0; font-size: clamp(23px, 6.4vw, 30px); font-weight: 580; letter-spacing: -.9px; }
-.empty .brand-whale { width: 47px; height: 47px; }
+.empty .brand-mark { width: 47px; height: 47px; }
 .older, .latest { display: block; background: var(--card); border: 1px solid var(--line); color: var(--pill-ink); border-radius: 24px; min-height: 44px; padding: 0 15px; font-size: 13px; }
 .older { margin: 0 auto 14px; }
 .latest { position: absolute; z-index: 1; bottom: 6px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow); white-space: nowrap; }
@@ -240,7 +241,7 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
 .list-head, .list-head h2, .drawer-actions, .tabs, .tab-switch, .device-row, .workspace-group, .drawer-footer { display: flex; align-items: center; }
 .list-head { position: relative; z-index: 2; flex: none; justify-content: space-between; min-height: 48px; padding-left: 6px; }
 .list-head h2 { gap: 8px; margin: 0; white-space: nowrap; color: var(--ink); font-size: 18px; font-weight: 680; letter-spacing: -.045em; }
-.list-head .brand-whale { width: 27px; height: 27px; }
+.list-head .brand-mark { width: 27px; height: 27px; }
 .drawer-actions { flex: none; }
 .round-tool { color: var(--ink); background: radial-gradient(circle, var(--pill) 0 15px, transparent 16px); }
 .round-tool .line-icon { width: 17px; height: 17px; }
@@ -328,7 +329,7 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
   .list-sheet { padding-inline: max(7px, env(safe-area-inset-left)) 7px; }
   .list-head { padding-left: 3px; }
   .list-head h2 { gap: 5px; font-size: 16px; }
-  .list-head .brand-whale { width: 23px; height: 23px; }
+  .list-head .brand-mark { width: 23px; height: 23px; }
   .chat-row { padding-left: 22px; }
   .chat-row .row-archive { display: none; }
   #drawer-computer-picker { gap: 5px; }

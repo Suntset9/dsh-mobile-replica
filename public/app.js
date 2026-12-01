@@ -97,6 +97,13 @@ function status(text, live = false) {
   if ($('drawer').open) paintDevice();
 }
 function view(paired) {
+  const engine = paired && client.engine === 'codex' ? 'codex' : 'dsh';
+  if (document.body.dataset.engine !== engine) {
+    document.body.dataset.engine = engine;
+    const author = engine === 'codex' ? 'Codex' : 'DSH';
+    for (const name of document.querySelectorAll('[data-mobile-name]')) name.textContent = author + ' Mobile';
+    for (const label of document.querySelectorAll('.speaker')) label.textContent = author;
+  }
   if (!paired) { modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
   if (!paired) for (const modal of document.querySelectorAll('dialog[open]')) modal.close();
   $('pair').hidden = paired; $('chat').hidden = !paired; $('menu').hidden = !paired;
@@ -142,7 +149,7 @@ async function switchHost(entry, verified, fromNotification = false) {
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
   if ($('workspace-add').open) $('workspace-add').close();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; chats = [];
-  client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
+  client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearDraft(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
   state.workspace = null; state.workspaces = []; state.defaultId = null;
   client.loadRoutes(entry.host);
   client.generation++; client.probe=null;
@@ -291,7 +298,7 @@ function resetCurrentComputer() {
   state.workspace = null; state.workspaces = []; state.defaultId = null;
   renderApprovals([]); ops.clearImages();
   sessionStorage.removeItem('replica-pending'); sessionStorage.removeItem('replica-session');
-  $('messages').replaceChildren(); $('draft').textContent = ''; $('draft').hidden = true; $('text').value = '';
+  $('messages').replaceChildren(); clearDraft(); $('text').value = '';
   $('cancel-pair').hidden = true;
   if ($('drawer').open) $('drawer').close();
   view(false); status('');
@@ -372,7 +379,7 @@ function paintDraft() {
     draftTimer = 0;
     draftFrame = requestAnimationFrame(() => {
       draftFrame = 0;
-      markdown.render($('draft'), draftText, 'draft');
+      markdown.render($('draft-body'), draftText, 'draft');
       timeline.update();
     });
   }
@@ -426,9 +433,8 @@ function clearDraft() {
   clearTimeout(draftTimer); draftTimer = 0;
   cancelAnimationFrame(draftFrame); draftFrame = 0;
   markdown.forget('draft');
-  const draft = $('draft');
-  draft.textContent = '';
-  draft.hidden = true;
+  $('draft-body').replaceChildren();
+  $('draft').hidden = true;
 }
 // 工具行按 callId 配对：先到的「调用」建行，后到的「结果」把状态补上。
 const stepRows = new Map();
@@ -964,6 +970,12 @@ async function hasRoute(action, method = 'POST') {
   } catch { return true; }
 }
 async function start(sessions) {
+  const device = client.device;
+  if (client.info?.engine === 'codex' && device.engine !== 'codex') {
+    device.engine = 'codex';
+    await saveComputer(db, device);
+    if (device !== client.device) return;
+  }
   void syncComputer().catch(() => {});
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。

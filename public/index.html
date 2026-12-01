@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.5-codex.2.0">
-  <script src="/m/heal.js?v=0.24.5-codex.2.0"></script>
-  <script type="module" src="/m/app.js?v=0.24.5-codex.2.0"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.5-codex.2.1">
+  <script src="/m/heal.js?v=0.24.5-codex.2.1"></script>
+  <script type="module" src="/m/app.js?v=0.24.5-codex.2.1"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -37,7 +37,7 @@
   <main>
     <!-- 配对页 -->
     <section id="pair" class="pair-card">
-      <div class="device-art" aria-hidden="true"><div class="mac"><i class="brand-whale"></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
+      <div class="device-art" aria-hidden="true"><div class="mac"><i class="brand-mark"></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
       <h1>连接到你的电脑</h1>
       <p class="sub">在电脑的 DeepSeek Harness 中打开「手机网关」，点击「生成配对码」。</p>
       <button id="scan-pair" class="primary wide" type="button" aria-haspopup="dialog">扫码配对</button>
@@ -75,12 +75,12 @@
 
       <div class="conversation">
         <section id="thread" aria-label="消息记录" tabindex="0">
-          <div id="empty" class="empty"><span class="brand-whale" aria-hidden="true"></span><h2>DSH Mobile</h2></div>
+          <div id="empty" class="empty"><span class="brand-mark" aria-hidden="true"></span><h2 data-mobile-name>DSH Mobile</h2></div>
           <p id="history-hint" class="hint" role="status" hidden>手机保存的最近正文</p>
           <button id="older" class="older" type="button" hidden>读取更早的消息</button>
           <div class="sr" id="spoken-reply" role="status" aria-atomic="true"></div>
           <div id="messages" role="log" aria-live="off"></div>
-          <div id="draft" class="bubble assistant md" hidden></div>
+          <div id="draft" class="bubble assistant" hidden><span class="speaker">DSH</span><div id="draft-body" class="md"></div></div>
         </section>
         <button id="latest" class="latest" type="button" hidden><span aria-hidden="true">↓</span> 回到最新</button>
       </div>
@@ -123,7 +123,7 @@
 
   <dialog id="drawer" class="list-sheet" aria-labelledby="drawer-title">
     <header class="list-head">
-      <h2 id="drawer-title"><span class="brand-whale" aria-hidden="true"></span>DSH Mobile<span class="sr"> 对话列表</span></h2>
+      <h2 id="drawer-title"><span class="brand-mark" aria-hidden="true"></span><span data-mobile-name>DSH Mobile</span><span class="sr"> 对话列表</span></h2>
       <div class="drawer-actions">
         <button id="close" class="icon-button round-tool" type="button" aria-label="关闭对话列表" title="收起侧栏" autofocus><svg class="line-icon" aria-hidden="true"><use href="#i-panel"></use></svg></button>
         <button id="theme" data-theme-control class="icon-button round-tool" type="button" aria-label="主题"><svg class="line-icon" aria-hidden="true"><use href="#i-sun"></use></svg></button>
