@@ -90,6 +90,7 @@ export class MobileClient {
     return descriptor;
   }
   acceptDescriptor(value) {
+    if (['readonly','approve','standard','full'].includes(value.tier)) this.device.tier=value.tier;
     if (Array.isArray(value.items)) this.entries=this.validRoutes(value.items);
     if (validReader(value.discovery)) this.device.discovery=value.discovery;
     if (typeof value.label==='string' && value.label.trim()) this.device.label=value.label.slice(0,80);
@@ -100,58 +101,90 @@ export class MobileClient {
     this.preferred = preferred ? this.activeOrigin : '';
     this.saveRoutes();
   }
+  async verifyRoute(origin, expected, signal) {
+    const start = Date.now(), sent = performance.now();
+    const res = await check(await fetch(origin + api + 'info',{cache:'no-store',credentials:'omit',redirect:'error',signal}));
+    const info = await res.json();
+    if (info.protocol !== protocol || await fingerprint(info.publicKey) !== expected)
+      throw new Error('此网关与已配对的电脑身份不符');
+    return {info,origin,handshakeMs:Math.round(performance.now()-sent),
+      offset:Number.isSafeInteger(info.serverTime) ? Math.round(info.serverTime-(start+Date.now())/2) : 0};
+  }
+  useRoute(result) {
+    this.info = result.info;
+    this.base = result.origin + api;
+    this.activeOrigin = result.origin;
+    this.handshakeMs = result.handshakeMs;
+    this.clockOffset = result.offset;
+    this.needsProbe = false;
+  }
+  async preferLan() {
+    if (this.preferred || this.probe || this.lanProbe || !this.device?.id || !this.info || isLanOrigin(this.activeOrigin)) return false;
+    const candidates = [...new Set([this.origin,...this.entries.map(e=>e.origin)])].filter(isLanOrigin);
+    if (!candidates.length) return false;
+    const generation = this.generation, device = this.device, stop = new AbortController();
+    this.lanProbe = stop;
+    const timer = setTimeout(()=>stop.abort(),4000);
+    try {
+      const local = await Promise.any(candidates.map(o=>this.verifyRoute(o,device.host,stop.signal)));
+      if (this.generation !== generation || this.device !== device || this.preferred || this.probe) return false;
+      this.useRoute(local);
+      return true;
+    } catch { return false; }
+    finally { clearTimeout(timer); stop.abort(); this.lanProbe = null; }
+  }
   async connect(expected, choice) {
     this.loadRoutes(expected);
     const preferred = choice ?? this.preferred;
     const candidates = preferred ? [preferred] : [...new Set([this.origin,...this.entries.map(e => e.origin)])];
     if (this.probe?.host === expected && this.probe.choice === preferred) return this.probe.promise;
-    const generation = ++this.generation;
-    const stop = new AbortController();
-    const signal = stop.signal;
+    const generation = ++this.generation, stop = new AbortController(), signal = stop.signal;
+    this.lanProbe?.abort();
     const timer = setTimeout(() => stop.abort(),6500);
-    const validate = async origin => {
-      const start = Date.now(), sent = performance.now();
-      const res = await check(await fetch(origin + api + 'info',{cache:'no-store',credentials:'omit',redirect:'error',signal}));
-      const info = await res.json();
-      const handshakeMs = Math.round(performance.now() - sent);
-      if (info.protocol !== protocol || await fingerprint(info.publicKey) !== expected)
-        throw new Error('此网关与已配对的电脑身份不符');
-      return {info,origin,handshakeMs,offset:Number.isSafeInteger(info.serverTime) ? Math.round(info.serverTime-(start+Date.now())/2) : 0};
+    let graceTimer, refreshed;
+    const verified = new Map();
+    const checkOrigin = origin => {
+      if (!verified.has(origin)) verified.set(origin,this.verifyRoute(origin,expected,signal));
+      return verified.get(origin);
     };
-    const reader=this.device?.host===expected && this.device.discovery;
-    const probeRoute = async origin => {
-      if (!preferred && this.entries.some(e=>isLanOrigin(e.origin)) && !isLanOrigin(origin))
-        await new Promise(resolve=>setTimeout(resolve,300));
-      return validate(origin);
-    };
-    const attempts = candidates.map(probeRoute);
-    if (validReader(reader) && (!preferred || quickSlug(preferred) || isLanOrigin(preferred))) attempts.push((async()=>{
+    const reader = this.device?.host === expected && this.device.discovery;
+    const directory = validReader(reader) && (!preferred || quickSlug(preferred) || isLanOrigin(preferred)) ? (async()=>{
       const response=await check(await fetch(directoryOrigin+directoryPath+reader.id,{cache:'no-store',credentials:'omit',redirect:'error',signal}));
       const fresh=this.validRoutes(await decodeRecord(reader,expected,await response.json()));
       if (generation!==this.generation) throw new Error('连接已变化');
-      const routes = fresh.filter(row => quickSlug(row.origin) || isBonjourRoute(row.origin) || this.allowedRoute(row.origin));
-      const prior = this.entries.find(row => row.origin === preferred);
-      const remaining = this.entries.filter(row => !quickSlug(row.origin) && !routes.some(next =>
-        next.origin === row.origin || (isLanOrigin(row.origin) && isBonjourRoute(next.origin) && next.name === row.name)));
-      const retry = !preferred ? routes : routes.filter(row => quickSlug(preferred) ? quickSlug(row.origin) :
-        row.origin === preferred || (isBonjourRoute(row.origin) && row.name === prior?.name));
-      if (!retry.length) throw new Error('电脑暂未发布所选线路');
-      const matched = await Promise.any(retry.map(e=>probeRoute(e.origin)));
-      return {...matched, entries:[...remaining, ...routes]};
-    })());
-    const promise = Promise.any(attempts).then(result => {
+      const routes=fresh.filter(row=>quickSlug(row.origin) || isBonjourRoute(row.origin) || this.allowedRoute(row.origin));
+      const prior=this.entries.find(row=>row.origin===preferred);
+      refreshed=[...this.entries.filter(row=>!quickSlug(row.origin) && !routes.some(next=>
+        next.origin===row.origin || (isLanOrigin(row.origin) && isBonjourRoute(next.origin) && next.name===row.name))),...routes];
+      return (!preferred ? routes : routes.filter(row=>quickSlug(preferred) ? quickSlug(row.origin) :
+        row.origin===preferred || (isBonjourRoute(row.origin) && row.name===prior?.name))).map(row=>row.origin);
+    })() : null;
+    const race = accepts => {
+      const attempts = candidates.filter(accepts).map(checkOrigin);
+      if (directory) attempts.push(directory.then(origins=>Promise.any(origins.filter(accepts).map(checkOrigin))));
+      return Promise.any(attempts);
+    };
+    let selected;
+    if (preferred || (!directory && !candidates.some(isLanOrigin))) selected = race(()=>true);
+    else {
+      const lan = race(isLanOrigin);
+      const publicRoute = race(origin=>!isLanOrigin(origin));
+      // Probe in parallel. Give Bonjour and local TLS a head start on selection;
+      // on cellular an immediate LAN failure releases a healthy public route.
+      const grace = Promise.race([lan.catch(()=>{}),new Promise(resolve=>{graceTimer=setTimeout(resolve,1800);})]);
+      selected = Promise.any([lan,publicRoute.then(async result=>{await grace;return result;})]);
+    }
+    const promise = selected.then(result=>{
       if (generation !== this.generation) throw new DOMException('连接已变化','AbortError');
-      if (result.entries) this.entries=result.entries;
+      if (refreshed) this.entries = refreshed;
       if (preferred && result.origin !== preferred) this.preferred=result.origin;
-      if (result.entries || (preferred && result.origin !== preferred)) this.saveRoutes();
-      this.info = result.info;
-      this.base = result.origin + api;
-      this.activeOrigin = result.origin;
-      this.handshakeMs = result.handshakeMs;
-      this.clockOffset = result.offset;
-      this.needsProbe = false;
-    }, error => { throw error.errors?.find(e => !e.message?.includes('身份不符')) || error.errors?.[0] || error; })
-      .finally(() => { clearTimeout(timer); stop.abort(); if (this.probe?.promise === promise) this.probe = null; });
+      if (refreshed || (preferred && result.origin!==preferred)) this.saveRoutes();
+      this.useRoute(result);
+    },error=>{
+      const flatten = e=>e?.errors ? e.errors.flatMap(flatten) : [e];
+      const errors = flatten(error);
+      throw errors.find(e=>!e?.message?.includes('身份不符')) || errors[0] || new Error('电脑暂未发布所选线路');
+    }).finally(()=>{ clearTimeout(timer);clearTimeout(graceTimer);stop.abort();if(this.probe?.promise===promise)this.probe=null; });
     this.probe = {host:expected,choice:preferred,promise};
     return promise;
   }
@@ -235,8 +268,12 @@ export class MobileClient {
     return { response, decode: (value, n) => openBox(device.keys.down, associated(epoch, method, action, id, n), value) };
   }
   async call(action, data = {}, options = {}) {
+    const device = this.device;
     const { response, decode } = await this.request(action, data, options);
-    return decode(await response.json(), 0);
+    const result = await decode(await response.json(), 0);
+    if ((action === 'device/restrict' || action === 'device/access') && result.tier && this.device === device)
+      this.device.tier = result.tier;
+    return result;
   }
   // P1 会话管理：都用同一套信封，这里只把参数名对齐。
   rename(session, title) { return this.call('session/rename', { session, title }); }

@@ -60,7 +60,7 @@ export function phoneDelivery({ client, database, current, box, onSent, onAuth, 
       const now = Date.now();
       for (const [key, time] of checked) if (now - time >= 15000) checked.delete(key);
       for (const leased of (await store.list(owner)).filter(
-        (r) => r.token && r.until > now && !checked.has(r.token)
+        (r) => !r.history && r.token && r.until > now && !checked.has(r.token)
       )) {
         checked.set(leased.token, now);
         const receipt = await sender.delivery(leased.session, leased.messageId).catch(() => null);
@@ -98,5 +98,8 @@ export function phoneDelivery({ client, database, current, box, onSent, onAuth, 
       await paint();
     }
   }
-  return { paint, flush, put: (row, composer) => outbox(database()).put(row, composer) };
+  async function hasHistory(owner, session, itemId) {
+    return (await outbox(database()).list(owner)).some(row => row.session === session && row.history?.itemId === itemId);
+  }
+  return { paint, flush, hasHistory, put: (row, composer) => outbox(database()).put(row, composer) };
 }

@@ -654,7 +654,6 @@ html[data-theme="dark"] #effort-card { --muted: #b9b9be; }
 #codex-skills button { color:var(--accent); margin:.2rem }
 .interaction-card > label { display:grid; gap:.3rem; margin-block:.75rem }
 .interaction-card > label :is(input,select) { min-height:2.5rem; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:.55rem; padding:.35rem .6rem }
-.codex-history-edit { align-self:flex-start; margin-block:.12rem; font-size:.76rem }
 
 /* Codex's native turn disclosure is inline while work is in progress. */
 .codex-work { margin: 0 0 14px; color: var(--muted); min-width: 0; }

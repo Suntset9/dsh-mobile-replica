@@ -1,6 +1,6 @@
 // A native queue edit is a withdrawal followed by a fresh, explicit send.
 // Persist the withdrawal ID before asking Codex to remove anything.
-export function queueComposer({store, field, tray, read, replace, redraw, sender, onTaken, onError}) {
+export function queueComposer({store, field, tray, read, replace, redraw, sender, onTaken, confirmRevert, onError}) {
   let slot;
   function save(s) {
     return s.head ? store('put',s.head,s.key) : store('delete',null,s.key);
@@ -20,6 +20,16 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       tray.append(state);
       if (!slot.pending) tray.append(button('重试',() => void retrieve(slot)));
     } else if (head?.id) {
+      if (head.history) {
+        const s = slot, label = document.createElement('span');
+        label.textContent = head.history.kind === 'revert' ? '发送时回退本轮及之后的记录' : '编辑历史消息 · 发送后创建分支';
+        tray.append(label);
+        if (head.history.expectedLastTurnId && head.history.kind !== 'revert')
+          tray.append(button('回退当前会话…', () => confirmRevert(async () => {
+            if (slot !== s || s.head !== head) throw new Error('当前草稿已变化');
+            head.history.kind = 'revert'; await save(s); paint();
+          })));
+      }
       for (const a of head.attachments.filter(a => !head.omit.includes(a.index))) {
         const chip = document.createElement('span'); chip.className = 'queue-attachment';
         if (a.preview) {
@@ -69,7 +79,7 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
     if (!h?.id || h.phase !== 'ready' || s.pending) return;
     s.pending = true;
     try {
-      await s.sender.queue(s.chat,h.row,{kind:'discardDraft',draftId:h.id});
+      if (!h.history) await s.sender.queue(s.chat,h.row,{kind:'discardDraft',draftId:h.id});
       s.head = h.previous;
       await save(s); show(s);
     } catch (error) { if (slot === s) onError(error); }
@@ -126,7 +136,7 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       if(slot!==s || s.pending || s.head?.phase==='taking') throw new Error('请先完成当前草稿的取回');
       const contents=read();
       const previous=s.head || (contents.text || contents.photos.length ? contents : null);
-      s.head={id:draft.id,row:draft.row,phase:'ready',text:draft.text,attachments:draft.attachments,photos:[],omit:[],previous};
+      s.head={id:draft.id,row:draft.row,phase:'ready',text:draft.text,attachments:draft.attachments,photos:[],omit:[],previous,...(draft.history?{history:draft.history}:{})};
       await save(s);show(s);
     },
     remember() {
@@ -140,7 +150,7 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
     checkout() {
       const s = slot, h = s?.head;
       if (!h || this.locked) return;
-      return {key:s.key,previous:h.previous || null,ref:h.id ? {id:h.id,omit:[...h.omit]} : null,finish() {
+      return {key:s.key,previous:h.previous || null,history:h.history,ref:h.id ? {id:h.id,omit:[...h.omit]} : null,finish() {
         if (s.head !== h) return;
         s.head = h.previous || null; show(s);
       }};

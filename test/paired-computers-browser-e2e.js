@@ -19,6 +19,7 @@ export async function checkPairedComputers(home, other) {
   const tls = {cert:await readFile(cert), key:await readFile(key)};
   const originalData = process.env.REPLICA_DATA, servers = [], origins = [], sessions = [];
   let browser, page;
+  const offlineGateways = new Set();
   try {
     process.env.REPLICA_DATA = home.root;
     for (const [i, host] of machines.entries()) {
@@ -30,8 +31,12 @@ export async function checkPairedComputers(home, other) {
       server.listen(0,'127.0.0.1'); await once(server,'listening');
       const origin = 'https://127.0.0.1:' + server.address().port;
       servers.push(server); origins.push(origin);
-      server.on('request', createLanHandler({ origin, fixed:host.base, candidates:()=>[],
-        expectedKey:()=>host.store.publicKey, allowedOrigins:()=>origins, log(){} }));
+      const handle = createLanHandler({ origin, fixed:host.base, candidates:()=>[],
+        expectedKey:()=>host.store.publicKey, allowedOrigins:()=>origins, log(){} });
+      server.on('request',(req,res)=>{
+        if (offlineGateways.has(i) && req.url.startsWith('/api/m/v1/')) return res.writeHead(503).end();
+        handle(req,res);
+      });
     }
     const routes = origins.map((url,i)=>({id:'fixture-'+i,kind:'route',name:names[i],url}));
     for (const host of machines) await writeFile(join(host.root,'mobile-services.json'),JSON.stringify(routes));
@@ -167,18 +172,16 @@ export async function checkPairedComputers(home, other) {
       }
     };
     // The home PWA shell remains available while its previously selected gateway is offline.
-    const offlineHome=route=>route.abort('connectionrefused');
-    await ctx.route(origins[0]+'/api/m/v1/**',offlineHome);
+    offlineGateways.add(0);
     await page.close();page=await ctx.newPage();
     await page.goto(shell+'open/'+sessions[1]+'?computer='+other.store.hostId);
     await selected(1);
     await page.emulateMedia({colorScheme:'dark'});
-    await ctx.route(origins[1]+'/api/m/v1/**',offlineHome);
+    offlineGateways.add(1);
     await page.goto(shell);
     await page.locator('#history-hint').waitFor();
     await selected(1);
-    await ctx.unroute(origins[1]+'/api/m/v1/**',offlineHome);
-    await ctx.unroute(origins[0]+'/api/m/v1/**',offlineHome);
+    offlineGateways.clear();
     await page.emulateMedia({colorScheme:'light'});
     // Use the browser's real service worker container to verify the two scopes can coexist.
     const scopes=await page.evaluate(async hosts=>{

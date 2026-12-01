@@ -107,6 +107,11 @@ export function outbox(db) {
 }
 
 export async function deliverQueued(client, row) {
+  if (row.history) {
+    const {session} = await client.call('codex/history-edit', {...row.history,session:row.session,requestId:row.messageId,targetOnly:true});
+    const result = await deliverQueued(client, {...row,session,history:null});
+    return {...result,historySession:session};
+  }
   if (row.newChat) {
     if (row.initialModes) await client.newSession(row.cwd, row.newChat, row.initialModes);
     else await client.newSession(row.cwd, row.newChat);

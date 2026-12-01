@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { deliverQueued } from '../public/outbox.js';
 
 // This runs against the encrypted production mobile API, an installed plugin and
 // a private Codex profile. All mutations are confined to the test's temporary root.
@@ -92,6 +93,11 @@ export async function checkCodexCapabilities(phone, { root, cwd, chat, signal })
   await assert.rejects(call('codex/terminate',{processId:'missing',itemId:'missing'}),{status:409});
   await assert.rejects(call('codex/child',{child:crypto.randomUUID(),relation:'agent'}),{status:404});
   const edit={kind:'fork',requestId:crypto.randomUUID(),turnId:image.turnId,itemId:image.itemId};
+  const beforePreview=(await call('sessions')).chats.map(c=>c.id).sort();
+  const preview=await call('codex/history-draft',edit);
+  assert.equal(preview.text,'原生图片回环');
+  assert.equal(preview.attachments.length,1);
+  assert.deepEqual((await call('sessions')).chats.map(c=>c.id).sort(),beforePreview);
   const edited=await call('codex/history-edit',edit);
   assert.equal((await call('codex/history-edit',edit)).session,edited.session);
   assert.equal(edited.text,'原生图片回环');
@@ -100,6 +106,19 @@ export async function checkCodexCapabilities(phone, { root, cwd, chat, signal })
   await phone.send(edited.session,'分支图片',edited.id,[],undefined,'queue',{id:edited.id,omit:[]});
   const editedMessage=await waitUntil(async()=>{const p=await phone.messages(edited.session);return !p.busy && p.messages.find(m=>m.text==='分支图片');});
   assert.ok(editedMessage.images.length);
+  const answer=(await phone.messages(edited.session)).messages.find(m=>m.turnId===editedMessage.turnId && m.role==='assistant' && m.phase!=='commentary');
+  assert.ok(answer?.itemId);
+  const requestId=crypto.randomUUID();
+  const retry={session:edited.session,messageId:requestId,history:{kind:'fork',turnId:answer.turnId,itemId:answer.itemId},
+    queueDraft:{id:requestId,omit:[]},text:'分支图片',images:[],mode:'queue',attempts:1};
+  const first=await deliverQueued(phone,retry);
+  const repeated=await deliverQueued(phone,{...retry,attempts:2});
+  assert.equal(repeated.historySession,first.historySession);
+  const retried=await waitUntil(async()=>{const p=await phone.messages(first.historySession);return !p.busy && p.messages.some(m=>m.role==='assistant') && p;});
+  const inputs=retried.messages.filter(m=>m.text==='分支图片');
+  assert.equal(inputs.length,1);assert.equal(inputs[0].images.length,1);
+  assert.deepEqual(await call('codex/history-edit',{...edit,targetOnly:true}),{session:edited.session});
+  await assert.rejects(call('codex/history-edit',{session:edited.session,kind:'revert',requestId:crypto.randomUUID(),turnId:editedMessage.turnId,itemId:editedMessage.itemId,expectedLastTurnId:'stale'}),{status:409});
   const reverted=await call('codex/history-edit',{session:edited.session,kind:'revert',requestId:crypto.randomUUID(),turnId:editedMessage.turnId,itemId:editedMessage.itemId});
   assert.equal(reverted.session,edited.session);
   assert.ok(!(await phone.messages(edited.session)).messages.some(m=>m.text==='分支图片'));

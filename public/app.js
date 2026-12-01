@@ -54,7 +54,7 @@ async function listedChats(remote, owner) {
 }
 const viewer = imageViewer($('viewer'), $('viewer-img'), $('thread'));
 const markdown = markdownView($('chat'), notice);
-const toolbars = messageTools({client, chat: () => current, fork: openBranch, save:(chat,message)=>ops.saveReply(chat,message), notice, failed});
+const toolbars = messageTools({client, chat: () => current, fork: openBranch, history: historyAction, save:(chat,message)=>ops.saveReply(chat,message), notice, failed});
 const modelWrites = new Map();
 let lastModelCatalog;
 const modelPopup = modelPicker({current: () => current, cached: cachedPickerCatalog, read: readPickerCatalog, apply: chooseModel, providerOptions:p=>ops.providerOptions(p).catch(failed),
@@ -706,34 +706,42 @@ function addMessage(message, cached = false) {
   const group = groupFor(message, message.role); group.append(row);
   if (Number.isSafeInteger(message.seq)) row.dataset.seq = message.seq;
   toolbars.attach(group, message);
-  if(nativeTools.supported('codex/history-edit') && !current?.readOnly && message.turnId && message.itemId &&
-     (message.role==='user' || (message.role==='assistant' && message.phase!=='commentary'))) {
-    const c=current,b=document.createElement('button');b.className='quiet small codex-history-edit';b.type='button';
-    b.textContent=message.role==='user'?'编辑消息':'重新回答';b.setAttribute('aria-label',b.textContent);
-    b.onclick=()=>historyChoices(c,message,b.textContent);row.after(b);
-  }
 }
-function historyChoices(c,m,title) {
-  const owner=ownerOf(client.device);
-  const edit=async kind=>{
-    if(c!==current || owner!==ownerOf(client.device)) return;
-    const key='codex-history:'+JSON.stringify([owner,c.id,m.turnId,m.itemId,kind]);
-    const requestId=sessionStorage.getItem(key) || crypto.randomUUID();sessionStorage.setItem(key,requestId);
-    const draft=await onSheet(client.call('codex/history-edit',{session:c.id,turnId:m.turnId,itemId:m.itemId,kind,requestId}));
-    if(c!==current || owner!==ownerOf(client.device))return;
-    closeSheet();
-    if(draft.session!==c.id) select({id:draft.session,cwd:c.cwd,title:'编辑分支',desktopChat:draft.session.startsWith('session-codex-')});
-    else select(c);
-    await queueEditor.adopt(owner,draft.session,draft);
-    sessionStorage.removeItem(key);
-    $('text').focus({preventScroll:true});notice('原始输入已取回，核对后点发送');
-  };
-  openSheet(title,[
-    {label:'在新分支中编辑',hint:'保留原会话',run:()=>edit('fork')},
-    {label:'回退当前会话',run:()=>openSheet('回退到这条消息之前？',[
-      {label:'确认回退并编辑',hint:'将移除这轮及之后的会话记录，磁盘文件不回退。',run:()=>edit('revert')}
-    ])}
-  ]);
+// A history edit stays on the source until Send. Retries use the same durable
+// delivery path with the original native input, including retained attachments.
+const historyRequests = new Set();
+async function historyAction(chat, message, retry) {
+  const owner = ownerOf(client.device);
+  const visible = () => owner === ownerOf(client.device) && current?.id === chat.id;
+  if (!visible() || !db) return;
+  const {turnId,itemId} = message, kind = 'fork';
+  const key = JSON.stringify([owner,chat.id,turnId,itemId]);
+  if (historyRequests.has(key)) return;
+  historyRequests.add(key);
+  try {
+    if (retry && await delivery.hasHistory(owner,chat.id,itemId)) { notice('这次重新回答已在发件箱中'); return; }
+    const modern = nativeTools.supported('codex/history-draft');
+    const requestId = crypto.randomUUID();
+    const data = {session:chat.id,turnId,itemId};
+    const draft = modern
+      ? await client.call('codex/history-draft',data)
+      : await client.call('codex/history-edit',{...data,kind,requestId});
+    if (!visible()) return;
+    const history = modern ? {turnId,itemId,kind,...(draft.lastTurn ? {expectedLastTurnId:draft.lastTurn} : {})} : null;
+    const session = draft.session || chat.id;
+    if (!modern && session !== chat.id) select(historyBranch(session,chat));
+    if (retry) {
+      await delivery.put({owner,session,cwd:chat.cwd,messageId:requestId,created:Date.now(),mode:'queue',
+        text:draft.text,images:[],queueDraft:{id:requestId,omit:[]},history,modelSelection:modelSelection()});
+      await delivery.paint(); void delivery.flush().catch(failed);
+    } else {
+      await queueEditor.adopt(owner,session,{...draft,id:requestId,row:itemId,history});
+      $('text').focus({preventScroll:true});
+    }
+  } finally { historyRequests.delete(key); }
+}
+function historyBranch(id,source) {
+  return chats.find(c=>c.id===id) || {id,cwd:source.cwd,title:'新分支',desktopChat:id.startsWith('session-codex-')};
 }
 function renderHistory(messages, active, cached = false) {
   const list = $('messages');
@@ -885,6 +893,9 @@ const queueEditor = queueComposer({
     renderPending(false); fitText();
   },
   redraw:controls,
+  confirmRevert: confirm => openSheet('发送时回退当前会话？',[
+    {label:'使用回退模式',hint:'点发送后将移除这轮及之后的会话记录。磁盘文件不回退。',run:async()=>{await confirm();closeSheet();}}
+  ]),
   onTaken(owner,chat,row) {
     if (owner === ownerOf(client.device) && chat === current?.id && shownQueue.some(item => item.id === row))
       paintQueue(shownQueue.filter(item => item.id !== row));
@@ -1778,6 +1789,12 @@ const delivery = phoneDelivery({ client, database: () => db, current: () => curr
   onSent: async (row, result) => {
     const parked=localDrafts.get(row.session);if(parked){delete parked.chat.newChat;delete parked.chat.initialModes;}
     if (current?.id !== row.session) { await refreshList(); return; }
+    if (result.historySession) {
+      if (result.historySession !== row.session) select(historyBranch(result.historySession,current));
+      else followCurrent();
+      void refreshList().catch(failed);
+      return;
+    }
     if (current.newChat) {
       current={...current};delete current.newChat;delete current.initialModes;modePicker.refresh();
       sessionStorage.setItem('replica-session',current.id);
@@ -1798,9 +1815,9 @@ $('composer').onsubmit = async event => {
   if (new TextEncoder().encode(input).length > 24000) { notice('消息过长，请缩短后发送'); return; }
   const edit = queueEditor.checkout();
   const legacySteer = client.engine === 'codex' && client.info && !client.info.capabilities?.nativeQueue && busy && !current?.desktopChat;
-  const guide=client.engine==='codex' && busy && nativeTools.supported('codex/side-transfer') && (nextMode || responseMode())==='steer';
+  const guide=!edit?.history && client.engine==='codex' && busy && nativeTools.supported('codex/side-transfer') && (nextMode || responseMode())==='steer';
   if(guide && !activeCodexTurn){notice('当前轮次暂不可引导，可在会话工具中改为排队');return;}
-  const mode = event.submitter?.id === 'steer' || legacySteer || guide ? 'steer' : 'queue';
+  const mode = !edit?.history && (event.submitter?.id === 'steer' || legacySteer || guide) ? 'steer' : 'queue';
   const images = pendingPhotos.map(({ mediaType, data }) => ({ mediaType, data }));
   const command = client.engine !== 'codex' && !images.length && text.startsWith('/');
   if ((mode === 'steer' || command) && (!navigator.onLine || !client.info)) { notice('插话和命令需要连接电脑，内容已保留'); return; }
@@ -1814,7 +1831,7 @@ $('composer').onsubmit = async event => {
     const messageId = edit?.ref?.id || crypto.randomUUID(), selection = modelSelection();
     lastEnqueue = Math.max(Date.now(), lastEnqueue + 1);
     await delivery.put({ owner, session: chat.id, cwd: chat.cwd, newChat: chat.newChat, created: lastEnqueue,
-      messageId, mode, command, ...(guide?{expectedTurn:activeCodexTurn}:{}),...(skills.length?{skills}:{}),text:edit?.ref ? input : text, images, modelSelection: selection, ...(edit?.ref ? {queueDraft:edit.ref} : {}),
+      messageId, mode, command, ...(edit?.history?{history:edit.history}:{}), ...(guide?{expectedTurn:activeCodexTurn}:{}),...(skills.length?{skills}:{}),text:edit?.ref ? input : text, images, modelSelection: selection, ...(edit?.ref ? {queueDraft:edit.ref} : {}),
       ...(chat.newChat && chat.initialModes ? {initialModes:{...chat.initialModes}} : {}) },edit);
     edit?.finish();if(owner===ownerOf(client.device) && chat.id===current?.id)nextMode=null;if(skills.length)setSkillDraft([],skillKey);
     if (owner !== ownerOf(client.device)) return;
@@ -1917,15 +1934,23 @@ window.addEventListener('offline', () => {
   if (client.engine === 'codex') { questionPoll++; questionView.show([]); }
   status('离线 · 等待重新连接'); controls();
 });
+async function checkHomeNetwork() {
+  if (document.hidden || !navigator.onLine || $('chat').hidden) return;
+  if (await client.preferLan()) {
+    paintDevice(); resumeConnection();
+  }
+}
 function resumeConnection() {
   controls();
   if (!client.device?.id || !navigator.onLine || document.hidden || $('chat').hidden) return;
-  modePicker.refresh(); void delivery.flush().catch(failed);
+  modePicker.refresh(); void delivery.flush().catch(failed); void checkHomeNetwork();
   if (current && !current.newChat && client.info) { followCurrent(); void pollQuestions(); void pollApprovals(); void loadModels(); }
   else if (client.info && !$('chat').hidden) void refreshList().catch(failed);
 }
 window.addEventListener('online', () => { client.needsProbe = true; resumeConnection(); });
 window.addEventListener('replica-route-changed', resumeConnection);
+navigator.connection?.addEventListener?.('change',resumeConnection);
+setInterval(checkHomeNetwork,30000);
 window.addEventListener('pageshow', event => { if (event.persisted) resumeConnection(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeConnection(); });
 setInterval(()=>{if (!document.hidden && navigator.onLine && client.device?.discovery && !client.device.directoryEnrolled) void syncComputer().catch(()=>{});},30000);

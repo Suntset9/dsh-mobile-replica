@@ -54,3 +54,23 @@ test('a pinned old LAN IP migrates through its authenticated directory and still
   correct=true; await phone.connect(store.hostId);assert.equal(phone.preferred,origin);assert.equal(phone.activeOrigin,origin);
   assert.deepEqual(phone.entries,[route]);
 });
+
+test('automatic routes allow slow verified Bonjour to win and return to Wi-Fi after cellular',async t=>{
+  const root=temp(t), store=await createStore(root), other=await createStore(join(root,'second'));
+  const phone=new MobileClient(directoryOrigin);
+  phone.device={host:store.hostId,id:'paired'};phone.loadRoutes(store.hostId);
+  phone.entries=[route,{name:'公网',origin:directoryOrigin}];
+  let local='slow';
+  t.mock.method(globalThis,'fetch',async url=>{
+    if (url.startsWith(origin) && local==='offline') throw new Error('LAN unreachable');
+    if (url.startsWith(origin) && local==='slow') await new Promise(resolve=>setTimeout(resolve,550));
+    return Response.json({protocol:'dsh-replica/2',publicKey:url.startsWith(origin) && local==='other'?other.publicKey:store.publicKey});
+  });
+  await phone.connect(store.hostId);assert.equal(phone.activeOrigin,origin);
+  local='offline'; await phone.connect(store.hostId);assert.equal(phone.activeOrigin,directoryOrigin);
+  local='other';assert.equal(await phone.preferLan(),false);assert.equal(phone.activeOrigin,directoryOrigin);
+  local='up';assert.equal(await phone.preferLan(),true);assert.equal(phone.activeOrigin,origin);
+  await phone.selectRoute(directoryOrigin);assert.equal(await phone.preferLan(),false);
+  assert.equal(phone.activeOrigin,directoryOrigin);assert.equal(phone.preferred,directoryOrigin);
+  await phone.selectRoute('');assert.equal(phone.activeOrigin,origin);
+});

@@ -876,11 +876,14 @@ try {
         await page.getByRole('button',{name:'回复时发送消息'}).tap();
         assert.equal(await page.getByRole('button',{name:'引导当前回复',exact:true}).getAttribute('aria-pressed'),'true');
         await page.getByRole('button',{name:'排队，下一轮发送'}).tap();
-        // Open and dismiss history options on a delivered user message.
-        await page.locator('#messages').getByRole('button',{name:'编辑消息',exact:true}).last().tap();
-        await page.getByRole('button',{name:'在新分支中编辑'}).waitFor();
-        await page.locator('#sheet-close').tap();
-        console.log('iPhone WebKit selected and removed a native skill, switched follow-up behavior and opened historical editing.');
+        const editButton=page.locator('#messages').getByRole('button',{name:'编辑消息',exact:true}).last();
+        const draftField=page.locator('#text');
+        await draftField.fill('保留已有草稿');
+        await editButton.tap();
+        await page.waitForFunction(()=>document.querySelector('#text').value==='来自手机页面');
+        await page.getByRole('button',{name:'放弃编辑'}).tap();
+        await page.waitForFunction(()=>document.querySelector('#text').value==='保留已有草稿');
+        assert.equal(await page.locator('#sheet').isVisible(),false);
         await page.getByRole('button',{name:'从这一轮创建分支'}).first().waitFor();
         await page.locator('#open-more').tap();
         await page.getByRole('button',{name:'Codex 会话工具'}).tap();
@@ -894,6 +897,37 @@ try {
         await page.locator('#text-entry [value=save]').tap();
         await page.locator('#sheet-list button').filter({hasText:'来自手机页面'}).first().tap();
         await page.locator('#sheet').waitFor({state:'hidden'});
+        const selectedId=()=>page.evaluate(()=>sessionStorage.getItem('replica-session'));
+        const original=await selectedId(), baseline=calls;
+        await editButton.tap();
+        await page.waitForFunction(()=>document.querySelector('#text').value==='来自手机页面');
+        await draftField.fill('手机编辑并发送');
+        await page.getByRole('button',{name:'发送',exact:true}).tap();
+        await page.waitForFunction(id=>sessionStorage.getItem('replica-session')!==id,original);
+        const branch=await selectedId();
+        const editedGroup=page.locator('.user-group').filter({has:page.getByText('手机编辑并发送',{exact:true})});
+        await editedGroup.waitFor();
+        const completed = async id => {
+          const deadline = AbortSignal.timeout(20000);
+          for (;;) {
+            const h=await phone.messages(id), input=h.messages.findLast(m=>m.text==='手机编辑并发送');
+            const answer=input && h.messages.find(m=>m.turnId===input.turnId && m.role==='assistant' && m.text===deltas);
+            if (!h.busy && answer) return answer;
+            await delay(100,undefined,{signal:deadline});
+          }
+        };
+        const answer = await completed(branch);
+        const retryButton=page.locator('.assistant-group').filter({has:page.locator('[data-codex-item="'+answer.itemId+'"]')}).getByRole('button',{name:'重新回答',exact:true});
+        await retryButton.tap();
+        await page.waitForFunction(id=>sessionStorage.getItem('replica-session')!==id,branch);
+        const alternative=await selectedId();
+        await completed(alternative);
+        const alternateInput=(await phone.messages(alternative)).messages.filter(m=>m.text==='手机编辑并发送');
+        assert.equal(alternateInput.length,1);
+        assert.equal(calls,baseline+2);
+        assert.ok(!(await phone.messages(original)).messages.some(m=>m.text==='手机编辑并发送'));
+        console.log('WebKit: cancelled history edit restored the draft, Send branched, one-tap retry delivered once and preserved both originals.');
+
       }
       await checkDesktopHistory(phone, async (id) => {
         await page.reload();
