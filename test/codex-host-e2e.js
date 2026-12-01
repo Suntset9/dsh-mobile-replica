@@ -555,12 +555,30 @@ async function checkSharedDesktop(phone, browserCheck) {
       });
       assert.deepEqual(before.map(q=>q.text),['桌面排队','下一轮']);
       assert.deepEqual((await queued()).map(q=>q.clientUserMessageId),[fromDesk,phoneId]);
-      if (browserCheck) await browserCheck.editQueued();
-      else await phone.queue(id,before[0].id,{kind:'edit',revision:before[0].revision,content:[{type:'text',text:'引导这一轮'}]});
-      await until(async () => (await queued())[0]?.input[0].text === '引导这一轮');
-      assert.equal((await queued())[0].input[1].url,queuedPhoto.url);
+      const legacy = browserCheck?.legacy;
+      let submittedId = fromDesk;
+      if (legacy) await browserCheck.editQueued();
+      else {
+        let draftId;
+        if (browserCheck) await browserCheck.editQueued();
+        else {
+          draftId = crypto.randomUUID();
+          const restored = await phone.queue(id,before[0].id,{kind:'take',revision:before[0].revision,draftId});
+          assert.equal(restored.text,'桌面排队');
+          assert.equal(restored.attachments[0].preview,queuedPhoto.url);
+        }
+        assert.deepEqual((await queued()).map(q=>q.clientUserMessageId),[phoneId]);
+        assert.ok(!(await turns()).some(t=>t.items.some(i=>i.clientId === fromDesk)));
+        if (browserCheck) await browserCheck.sendEdited();
+        else await phone.send(id,'引导这一轮',draftId,[],undefined,'queue',{id:draftId,omit:[]});
+        submittedId = await until(async () => (await queued()).find(q=>q.input[0].text === '引导这一轮')?.clientUserMessageId);
+        assert.notEqual(submittedId,fromDesk);
+        assert.deepEqual((await queued()).map(q=>q.clientUserMessageId),[phoneId,submittedId]);
+      }
+      const submitted = await until(async () => (await queued()).find(q=>q.input[0].text === '引导这一轮'));
+      assert.equal(submitted.input[1].url,queuedPhoto.url);
       await assert.rejects(phone.queue(id,before[0].id,{kind:'remove',revision:before[0].revision}),{status:409});
-      const [edited] = (await phone.messages(id)).queue;
+      const edited = (await phone.messages(id)).queue.find(q=>q.text === '引导这一轮');
       if (browserCheck) await browserCheck.guideQueued();
       else await phone.queue(id,edited.id,{kind:'steer',revision:edited.revision,turnId:turn.id});
       await until(async () => (await queued()).length === 1);
@@ -575,12 +593,40 @@ async function checkSharedDesktop(phone, browserCheck) {
         return rows.some(t=>t.status==='completed' && t.items.some(i=>i.clientId === phoneId)) && rows;
       });
       const seen = done.flatMap(t=>t.items.filter(i=>i.type==='userMessage').map(i=>({turn:t.id,id:i.clientId,text:i.content[0].text})));
-      assert.deepEqual(seen.filter(i=>i.id === fromDesk),[{turn:turn.id,id:fromDesk,text:'引导这一轮'}]);
+      assert.deepEqual(seen.filter(i=>i.id === submittedId),[{turn:turn.id,id:submittedId,text:'引导这一轮'}]);
+      if (!legacy) assert.ok(!seen.some(i=>i.id === fromDesk));
       assert.notEqual(seen.find(i=>i.id === phoneId).turn,turn.id);
       assert.ok(!seen.some(i=>i.text === '撤回这一条'));
       assert.deepEqual(await queued(),[]);
       console.log('Shared native queue: desktop and phone entries, edit, stale action, withdraw, single same-turn steer and automatic next turn verified.');
     } finally { partialReply?.resolve(); partialReply = undefined; }
+    // An edit can outlive the turn it was withdrawn from. No automatic next
+    // turn may consume it, and sending from the now-idle composer starts once.
+    if (!browserCheck?.legacy) {
+      partialReply = Promise.withResolvers();
+      try {
+        const {turn} = await run('等这轮自然结束再重发','default');
+        const original = crypto.randomUUID(), draftId = crypto.randomUUID();
+        await phone.send(id,'等我改好才发',original);
+        const [queued] = await until(async () => {
+          const q = (await phone.messages(id)).queue; return q.length && q;
+        });
+        const action = {kind:'take',revision:queued.revision,draftId};
+        assert.equal((await phone.queue(id,queued.id,action)).text,'等我改好才发');
+        partialReply.resolve(); partialReply = undefined;
+        await until(() => notices.some(n=>n.method === 'turn/completed' && n.params.turn.id === turn.id));
+        assert.equal((await phone.messages(id)).queue.length,0);
+        const oldTurns = await turns();
+        assert.ok(!oldTurns.some(t => t.items.some(i => i.clientId === original)));
+        await phone.send(id,'改好了再发送',draftId,[],undefined,'queue',{id:draftId,omit:[]});
+        const completed = await until(async () => {
+          const ts = await turns(); return ts[0]?.status === 'completed' && ts[0].items.some(i=>i.clientId===draftId) && ts;
+        });
+        assert.equal(completed.length,oldTurns.length+1);
+        assert.equal(completed.flatMap(t=>t.items).filter(i=>i.clientId===draftId).length,1);
+        console.log('Withdrawn draft stayed unsent through native turn completion and started exactly one turn on explicit send.');
+      } finally { partialReply?.resolve(); partialReply=undefined; }
+    }
     const offered = (await phone.models(id)).groups[0].models[0];
     const setting = {provider:'codex', model:offered.id, reasoningEffort:offered.reasoning.defaultEffort};
     await phone.selectModel(id, setting);
@@ -855,7 +901,9 @@ try {
           await page.locator('#stop').waitFor({state:'visible'});
           await page.locator('#queue').getByText(/下一轮/).first().waitFor();
         },
+        legacy:!!stable,
         async editQueued() {
+          if (!stable) await page.locator('#text').fill('保留先写好的草稿');
           const q = page.locator('#queue');
           await q.getByText(/桌面排队/).first().waitFor();
           const more = q.getByRole('button',{name:'排队消息详情'}).first();
@@ -869,9 +917,26 @@ try {
             await more.tap();
             await q.getByRole('button',{name:'编辑消息',exact:true}).tap();
           } else await q.getByRole('button',{name:'编辑',exact:true}).first().tap();
-          const form = page.locator('#text-entry');
-          await form.locator('textarea').fill('引导这一轮');
-          await form.locator('[value="save"]').tap();
+          if (stable) {
+            const form = page.locator('#text-entry');
+            await form.locator('textarea').fill('引导这一轮');
+            await form.locator('[value="save"]').tap();
+            return;
+          }
+          await page.waitForFunction(() => document.getElementById('text').value === '桌面排队');
+          assert.equal(await page.locator('#text-entry').isVisible(),false);
+          await page.locator('#queue-draft img').waitFor();
+          await q.getByText('桌面排队',{exact:true}).first().waitFor({state:'detached'});
+          await page.locator('#text').fill('引导这一轮');
+          await page.reload();
+          await page.waitForFunction(() => document.getElementById('text')?.value === '引导这一轮');
+          assert.equal(await page.locator('#queue-draft img').count(),1);
+        },
+        async sendEdited() {
+          await page.getByRole('button',{name:'发送',exact:true}).tap();
+          await page.waitForFunction(() => document.getElementById('text')?.value === '保留先写好的草稿');
+          assert.equal(await page.locator('#queue-draft').isVisible(),false);
+          await page.locator('#text').fill('');
         },
         async guideQueued() {
           const edited = page.locator('#queue .cq-bar, #queue .queued-row').filter({hasText:'引导这一轮'});

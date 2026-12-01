@@ -136,8 +136,8 @@ export function questionCards(container, submit, dialog) {
   };
 }
 
-export function renderQueue(container, items, change) {
-  if (renderCodexQueue(container,items,change)) return;
+export function renderQueue(container, items, change, take) {
+  if (renderCodexQueue(container,items,change,take)) return;
   container.replaceChildren();
   container.hidden = !items.length;
   for (const item of items) {

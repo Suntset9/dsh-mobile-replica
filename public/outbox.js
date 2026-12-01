@@ -45,7 +45,23 @@ export function outbox(db) {
     });
   }
   return {
-    put: (row) => transaction('readwrite', (store) => store.add(row)),
+    put(row, composer) {
+      if (!composer) return transaction('readwrite', store => store.add(row));
+      // Hand off the edited draft and restore the previous composer atomically.
+      return new Promise((resolve,reject) => {
+        const tx = db.transaction(['device','outbox'],'readwrite');
+        const drafts = tx.objectStore('device');
+        const current = drafts.get(composer.key);
+        current.onsuccess = () => {
+          if ((current.result?.id || null) !== (composer.ref?.id || null)) { tx.abort(); return; }
+          tx.objectStore('outbox').add(row);
+          if (composer.previous) drafts.put(composer.previous,composer.key);
+          else drafts.delete(composer.key);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('草稿已在另一个窗口变化，请重新打开会话'));
+      });
+    },
     list: (owner) =>
       transaction('readonly', (store, done) => {
         const op = store.index('owner').getAll(owner);
@@ -105,5 +121,5 @@ export async function deliverQueued(client, row) {
     if (row.mode === 'steer')
       throw Object.assign(new Error('插话的原轮次可能已经结束，请核对后重新操作'), { status: 409 });
   }
-  return client.send(row.session, row.text, row.messageId, row.images, row.modelSelection, row.mode);
+  return client.send(row.session, row.text, row.messageId, row.images, row.modelSelection, row.mode, ...(row.queueDraft ? [row.queueDraft] : []));
 }

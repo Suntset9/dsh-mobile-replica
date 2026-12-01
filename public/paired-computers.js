@@ -71,7 +71,7 @@ export async function saveComputer(db, device, { select = false, paired = false 
 
 function clearComputerData(store, host, directoryId) {
   const owners = host + '/';
-  for (const prefix of ['list:', 'chat:', 'projects:', 'selected-project:', 'offline-history:', 'composer:["'])
+  for (const prefix of ['list:', 'chat:', 'projects:', 'selected-project:', 'offline-history:', 'composer:["', 'queue-composer:["'])
     store.delete(prefixRange(prefix + owners));
   const queue = store.transaction.objectStore('outbox');
   const rows = queue.index('owner').openKeyCursor(prefixRange(owners));

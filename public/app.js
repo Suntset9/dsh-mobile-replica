@@ -6,6 +6,7 @@ import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
 import { codexTools } from './codex-tools.js';
+import { queueComposer } from './queue-composer.js';
 import { codexUserText } from './codex-message.js';
 import { openMobileDb, outbox, ownerOf } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
@@ -105,7 +106,7 @@ function view(paired) {
     for (const name of document.querySelectorAll('[data-mobile-name]')) name.textContent = author + ' Mobile';
     for (const label of document.querySelectorAll('.speaker')) label.textContent = author;
   }
-  if (!paired) { modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
+  if (!paired) { queueEditor.detach(); modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
   if (!paired) for (const modal of document.querySelectorAll('dialog[open]')) modal.close();
   $('pair').hidden = paired; $('chat').hidden = !paired; $('menu').hidden = !paired;
 }
@@ -149,6 +150,7 @@ async function switchHost(entry, verified, fromNotification = false) {
   if (serial !== switchSerial) return;
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
   if ($('workspace-add').open) $('workspace-add').close();
+  queueEditor.detach();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; chats = [];
   client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearDraft(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
   state.workspace = null; state.workspaces = []; state.defaultId = null;
@@ -340,12 +342,12 @@ let stopping;
 function controls() {
   const send = $('send');
   const readOnly = !!current?.readOnly;
-  $('text').readOnly = readOnly;
+  $('text').readOnly = readOnly || queueEditor.locked || (sending && queueEditor.managesDraft);
   $('text').placeholder = readOnly && current?.archived ? '取消归档后可继续对话' :
     readOnly ? '桌面会话历史仅供查看' : '发消息…';
   $('model-chip').disabled = readOnly || (current?.desktopChat && !available('session/select-model'));
-  const hasInput = !!($('text').value.trim() || pendingPhotos.length);
-  send.disabled = readOnly || sending || !!photoBatch || !client.device?.id || !hasInput;
+  const hasInput = !!($('text').value.trim() || pendingPhotos.length || queueEditor.attached);
+  send.disabled = readOnly || queueEditor.locked || sending || !!photoBatch || !client.device?.id || !hasInput;
   const codex = client.engine === 'codex';
   const canStop = busy && current && (!current.desktopChat || available('session/stop'));
   const showStop = canStop && (!codex || !hasInput);
@@ -362,7 +364,7 @@ function controls() {
   send.querySelector('.queue-label').hidden = !queueLabel;
   $('steer').hidden = readOnly || codex || !busy || !current || !!client.info?.capabilities?.nativeQueue;
   $('steer').disabled = send.disabled || !navigator.onLine;
-  $('image').disabled = sending || !!photoBatch;
+  $('image').disabled = sending || queueEditor.locked || !!photoBatch;
   $('new').disabled = sending || creatingChat;
   $('stop').hidden = readOnly || !showStop;
   $('stop').disabled = !!stopping && stopping.chat === current?.id && stopping.owner === ownerOf(client.device);
@@ -766,7 +768,23 @@ async function compressPhoto(file, target = PHOTO_TARGET) {
 const pendingPhotos = [];
 let photoBatch = null;
 const maxPhotos = 10;
-function renderPending() {
+const queueEditor = queueComposer({
+  store:identity,field:$('text'),tray:$('queue-draft'),sender:() => client.forCurrentDevice(),onError:failed,
+  read:() => ({text:$('text').value,photos:pendingPhotos.map(({url,...p}) => p)}),
+  replace(value) {
+    $('text').value = value?.text || '';
+    for (const p of pendingPhotos.splice(0)) URL.revokeObjectURL(p.url);
+    for (const p of value?.photos || []) pendingPhotos.push({...p,url:'data:'+p.mediaType+';base64,'+p.data});
+    renderPending(false); fitText();
+  },
+  redraw:controls,
+  onTaken(owner,chat,row) {
+    if (owner === ownerOf(client.device) && chat === current?.id && shownQueue.some(item => item.id === row))
+      paintQueue(shownQueue.filter(item => item.id !== row));
+  },
+});
+function renderPending(remember = true) {
+  if (remember) queueEditor.remember();
   controls();
   const tray = $('pending');
   tray.replaceChildren();
@@ -870,13 +888,17 @@ window.addEventListener('pagehide',()=>{
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
 });
 function select(chat) {
+  const managed = queueEditor.managesDraft;
+  queueEditor.detach();
   document.getElementById('child-view')?.close();
   modePicker.close(); refPicker.close(); markdown.clear();
   modelPopup.close(); toolbars.close(); toolbars.clear(); resetPhotos();
   timeline.reset(); $('spoken-reply').textContent = '';
   nativeStats=null;statsRead++;ops.clearImages();$('stop-summary').hidden=true;
   photoBatch = null;
-  if (current) {
+  if (current && managed) {
+    drafts.delete(current.id); localDrafts.delete(current.id);
+  } else if (current) {
     drafts.set(current.id, $('text').value);
     if (current.id !== chat?.id) {
       const photos = pendingPhotos.splice(0);
@@ -896,6 +918,7 @@ function select(chat) {
   if (savedDraft) { pendingPhotos.push(...savedDraft.photos); state.explicit = savedDraft.selection; localDrafts.delete(chat.id); }
   renderPending(); $('empty').hidden = false;
   $('title').textContent = chat?.title || '新对话'; $('text').value = chat ? drafts.get(chat.id) || '' : '';
+  if (chat && !chat.newChat && client.engine === 'codex' && db) void queueEditor.select(ownerOf(client.device),chat.id);
   fitText(); controls(); paintWorkspace(); paintStats(); modePicker.refresh();
   if (!chat) { status('已连接', true); void loadModels(); return; }
   if (!chat.newChat) sessionStorage.setItem('replica-session', chat.id);
@@ -990,7 +1013,7 @@ async function start(sessions) {
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。
   if (client.engine !== 'codex' && !await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
-  view(true); controls(); await refresh(sessions);
+  view(true); controls(); queueEditor.reconnect(); await refresh(sessions);
   await loadWorkspaces().catch(() => {});
   void foldedProjects.sync();
   if (notification.pending()) { notice('正在查找通知对应的会话'); }
@@ -1645,7 +1668,9 @@ $('composer').onsubmit = async event => {
   event.preventDefault();
   if (current?.readOnly) return;
   const input = $('text').value, text = input.trim();
-  if ((!text && !pendingPhotos.length) || sending || photoBatch || !client.device?.id) return;
+  if ((!text && !pendingPhotos.length && !queueEditor.attached) || sending || queueEditor.locked || photoBatch || !client.device?.id) return;
+  if (new TextEncoder().encode(input).length > 24000) { notice('消息过长，请缩短后发送'); return; }
+  const edit = queueEditor.checkout();
   const legacySteer = client.engine === 'codex' && client.info && !client.info.capabilities?.nativeQueue && busy && !current?.desktopChat;
   const mode = event.submitter?.id === 'steer' || legacySteer ? 'steer' : 'queue';
   const images = pendingPhotos.map(({ mediaType, data }) => ({ mediaType, data }));
@@ -1658,16 +1683,20 @@ $('composer').onsubmit = async event => {
     if (!chat) {
       chat = pendingChat(state.workspace || undefined);
     }
-    const messageId = crypto.randomUUID(), selection = modelSelection();
+    const messageId = edit?.ref?.id || crypto.randomUUID(), selection = modelSelection();
     lastEnqueue = Math.max(Date.now(), lastEnqueue + 1);
     await delivery.put({ owner, session: chat.id, cwd: chat.cwd, newChat: chat.newChat, created: lastEnqueue,
-      messageId, mode, command, text, images, modelSelection: selection, ...(chat.newChat && chat.initialModes ? {initialModes:{...chat.initialModes}} : {}) });
+      messageId, mode, command, text:edit?.ref ? input : text, images, modelSelection: selection, ...(edit?.ref ? {queueDraft:edit.ref} : {}),
+      ...(chat.newChat && chat.initialModes ? {initialModes:{...chat.initialModes}} : {}) },edit);
+    edit?.finish();
     if (owner !== ownerOf(client.device)) return;
     if(chat.newChat){chat.queued=true;modePicker.syncAgent();void identity('delete',null,draftKey(chat)).catch(()=>{});}
     if (!current) select(chat);
     if (current.id === chat.id) {
-      if ($('text').value === input) $('text').value = '';
-      pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0; renderPending(); fitText();
+      if (!edit) {
+        if ($('text').value === input) $('text').value = '';
+        pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0; renderPending(); fitText();
+      }
       drafts.set(chat.id, $('text').value); timeline.toLatest();
       if (chat.newChat || chat.title === '新对话') { chat.title = Array.from(text || '图片消息').slice(0, 28).join(''); $('title').textContent = chat.title; }
     }
@@ -1676,8 +1705,9 @@ $('composer').onsubmit = async event => {
   finally { sending = false; controls(); }
 };
 setInterval(() => { void delivery.flush().catch(failed); }, 2500);
-let queuePaint = 0;
+let queuePaint = 0, shownQueue = [];
 function paintQueue(items) {
+  shownQueue = items;
   ++queuePaint;
   const session = current?.id;
   const owner = ownerOf(client.device);
@@ -1695,7 +1725,14 @@ function paintQueue(items) {
     const before = queuePaint;
     const latest = await sender.messages(session,{limit:1}).catch(() => null);
     if (visible() && queuePaint === before && latest?.queue) paintQueue(latest.queue);
-  });
+  }, client.info?.capabilities?.queueDrafts ? async item => {
+    if (!visible() || sending || photoBatch) return;
+    await queueEditor.take(item);
+    const before = queuePaint;
+    if (!visible()) return;
+    const latest = await client.messages(session,{limit:1}).catch(() => null);
+    if (visible() && queuePaint === before && latest?.queue) paintQueue(latest.queue);
+  } : undefined);
 }
 
 async function loadOlder() {
@@ -2232,7 +2269,7 @@ function fitText() {
   box.style.height = 'auto';
   box.style.height = box.scrollHeight + 'px';
 }
-$('text').addEventListener('input', () => { fitText(); controls(); });
+$('text').addEventListener('input', () => { queueEditor.remember(); fitText(); controls(); });
 composeViewport($('chat'), $('text'), fitText);
 drawerSwipe($('thread'), $('drawer'), () => $('menu').click());
 $('open-more').onclick = () => {

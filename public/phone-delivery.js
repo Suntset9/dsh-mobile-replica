@@ -98,5 +98,5 @@ export function phoneDelivery({ client, database, current, box, onSent, onAuth, 
       await paint();
     }
   }
-  return { paint, flush, put: (row) => outbox(database()).put(row) };
+  return { paint, flush, put: (row, composer) => outbox(database()).put(row, composer) };
 }
