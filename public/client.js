@@ -1,5 +1,5 @@
 import { ownerOf } from './outbox.js';
-import { decodeRecord, directoryOrigin, directoryPath, isBonjourRoute, isLanOrigin, readInvitation, quickSlug, trustedLanShell, validReader } from './computer-routes.js';
+import { decodeRecord, directoryOrigin, directoryPath, isBonjourRoute, isLanOrigin, publicLanRoute, readInvitation, quickSlug, trustedLanShell, validReader } from './computer-routes.js';
 import { socketResponse } from './socket-stream.js';
 import { associated, api, fingerprint, newIdentity, openBox, packBox, protocol, publicText, seal, trafficKeys } from './protocol.js';
 
@@ -84,7 +84,8 @@ export class MobileClient {
     const previous = this.entries.find(row => row.origin === this.preferred);
     this.acceptDescriptor(descriptor);
     if (!this.allowedRoute(this.preferred)) {
-      this.preferred = (previous && isLanOrigin(previous.origin) && this.entries.find(row => row.name === previous.name && isBonjourRoute(row.origin))?.origin) || '';
+      this.preferred = (previous && isLanOrigin(previous.origin) && this.entries.find(row =>
+        row.name === previous.name && (isBonjourRoute(row.origin) || publicLanRoute(row.origin,this.device.discovery?.id)))?.origin) || '';
     }
     this.saveRoutes();
     return descriptor;
@@ -152,12 +153,13 @@ export class MobileClient {
       const response=await check(await fetch(directoryOrigin+directoryPath+reader.id,{cache:'no-store',credentials:'omit',redirect:'error',signal}));
       const fresh=this.validRoutes(await decodeRecord(reader,expected,await response.json()));
       if (generation!==this.generation) throw new Error('连接已变化');
-      const routes=fresh.filter(row=>quickSlug(row.origin) || isBonjourRoute(row.origin) || this.allowedRoute(row.origin));
+      const local = origin => isBonjourRoute(origin) || publicLanRoute(origin,reader.id);
+      const routes=fresh.filter(row=>quickSlug(row.origin) || local(row.origin) || this.allowedRoute(row.origin));
       const prior=this.entries.find(row=>row.origin===preferred);
       refreshed=[...this.entries.filter(row=>!quickSlug(row.origin) && !routes.some(next=>
-        next.origin===row.origin || (isLanOrigin(row.origin) && isBonjourRoute(next.origin) && next.name===row.name))),...routes];
+        next.origin===row.origin || (isLanOrigin(row.origin) && local(next.origin) && next.name===row.name))),...routes];
       return (!preferred ? routes : routes.filter(row=>quickSlug(preferred) ? quickSlug(row.origin) :
-        row.origin===preferred || (isBonjourRoute(row.origin) && row.name===prior?.name))).map(row=>row.origin);
+        row.origin===preferred || (local(row.origin) && row.name===prior?.name))).map(row=>row.origin);
     })() : null;
     const race = accepts => {
       const attempts = candidates.filter(accepts).map(checkOrigin);

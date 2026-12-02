@@ -67,9 +67,14 @@ test('only enrolled computers publish encrypted routes and delegate enrollment',
     delegateHash: await digestToken(delegation),
   };
   assert.equal((await fetch(id, 'PUT', child, record)).status, 403);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', child, {action:'addresses',addresses:[]})).status, 403);
   assert.equal((await fetch(owner, 'PUT', writer, record)).status, 200);
   assert.equal((await fetch(id + '/allow', 'POST', stranger, null, owner)).status, 403);
   assert.equal((await fetch(id + '/allow', 'POST', delegation, null, owner)).status, 200);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', stranger, {action:'addresses',addresses:[]})).status, 403);
+  assert.equal((await fetch(owner + '/lan-dns', 'POST', child, {action:'addresses',addresses:[]})).status, 403);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', child, {action:'addresses',addresses:['8.8.8.8']})).status, 400);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', child, {action:'addresses',addresses:[]})).status, 503);
   assert.equal((await fetch(id, 'PUT', child, record)).status, 200);
   assert.equal((await fetch(id, 'PUT', child, record)).status, 409);
   const wire = await (await fetch(id, 'GET')).json();

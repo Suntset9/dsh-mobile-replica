@@ -231,7 +231,7 @@ export function mountGateway(root) {
     const codex = data.service === 'codex-mobile';
     ui.check.hidden = ui.release.hidden = codex && !data.canUpdate;
     if (codex && standalone) document.title = '手机网关 · Codex';
-    ui['cert-row'].hidden=!((codex || data.network?.platform==='win32') && data.lanAddresses?.length);
+    ui['cert-row'].hidden=!!data.network?.automaticLanTls || !((codex || data.network?.platform==='win32') && data.lanAddresses?.length);
     ui.version.textContent = data.version ? 'v' + data.version : '';
     ui.connection.textContent = [data.network?.label, data.network?.status].filter(Boolean).join(' · ') || (codex ? 'Codex · 本机网关' : '本机网关');
     ui.dot.hidden = !data.network?.origin;

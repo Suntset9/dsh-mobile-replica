@@ -1,4 +1,5 @@
-import { allowedShell, bonjourConnectSource, cloudConnections, digestToken, lanShellOrigins, shellOriginsPath, tokenPattern } from '../public/computer-routes.js';
+import { allowedShell, lanConnectSource, cloudConnections, digestToken, lanShellOrigins, shellOriginsPath, tokenPattern } from '../public/computer-routes.js';
+import { reconcileLanDns } from './lan-dns.js';
 
 const prefix = '/directory/v1/';
 const reply = (status, data) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -29,19 +30,34 @@ async function smallJson(request) {
   }
 }
 
-// Only a paired owner authorizes new slots. The service never receives the AES
-// key, local addresses, pairing tickets, model credentials or chat payloads.
+// Only a paired owner authorizes new slots. The optional DNS operation publishes
+// private IPs. Device keys, pairing tickets and chat payloads stay on the endpoints.
 export class ComputerDirectory {
   constructor(ctx, env) {
     this.storage = ctx.storage;
     this.env = env;
+    this.dnsJobs = new Map();
   }
   async fetch(request) {
-    const match = /^\/directory\/v1\/([\w-]{43})(\/allow)?$/.exec(new URL(request.url).pathname);
+    const match = /^\/directory\/v1\/([\w-]{43})(\/allow|\/lan-dns)?$/.exec(new URL(request.url).pathname);
     if (!match) return reply(404, {});
-    const [, id, allow] = match;
+    const [, id, operation] = match;
     const token = bearer(request);
-    if (allow && request.method === 'POST') {
+    if (operation === '/lan-dns') {
+      if (request.method !== 'POST') return reply(405, {});
+      if (!token || await digestToken(token) !== id ||
+          (id !== this.env.OWNER_SLOT && !await this.storage.get('allow:' + id))) return reply(403, {});
+      let data;
+      try { data = await smallJson(request); } catch { return reply(400, {}); }
+      if (this.dnsJobs.has(id)) return reply(429, {});
+      this.dnsJobs.set(id, true);
+      try {
+        const status = await reconcileLanDns(this.env, id, data);
+        return reply(status, {ok: status === 200});
+      } catch (error) { return reply(502, {dns:error.dnsFailure || {step:'connection'}}); }
+      finally { this.dnsJobs.delete(id); }
+    }
+    if (operation && request.method === 'POST') {
       const parent = request.headers.get('X-Directory-Parent');
       if (
         !token ||
@@ -53,7 +69,7 @@ export class ComputerDirectory {
       await this.storage.put('allow:' + id, true);
       return reply(200, { ok: true });
     }
-    if (allow) return reply(405, {});
+    if (operation) return reply(405, {});
     if (request.method === 'GET') {
       const record = await this.storage.get('route:' + id);
       return record && Date.now() - record.stamp <= 300000 ? reply(200, record) : reply(404, {});
@@ -134,7 +150,7 @@ export default {
     headers.set(
       'Content-Security-Policy',
       "default-src 'self'; connect-src 'self' " +
-        [...connections, bonjourConnectSource].join(' ') +
+        [...connections, lanConnectSource].join(' ') +
         "; frame-src 'self' " +
         connections
           .filter((x) => x.startsWith('https://'))

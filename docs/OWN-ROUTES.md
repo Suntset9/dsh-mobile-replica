@@ -15,6 +15,17 @@ pnpm dlx wrangler@4 deploy --config .local/deployment/cloudflare-worker/wrangler
 
 将数据迁往另一台发布电脑时，应安全迁移原安装的 `home/storages/mobile-replica`，其中包含网关身份与地址目录密钥。普通新增电脑直接安装发行包，在手机上配对后自动登记。
 
+### Codex 自动局域网直连
+
+Codex Mobile 0.4.0 为每台已登记电脑分配 `h-….lan.sunsetfield.xyz`。目录只向持有该电脑写入密钥的网关开放两个 DNS 操作。一个维护实际监听网卡的 DNS-only A 记录，另一个维护这台电脑的 DNS-01 验证记录。家庭内网地址会出现在该名称的公共 DNS 答案里。电脑在本机生成 TLS 私钥，使用 Let's Encrypt 签发和续期。iPhone 在同一 Wi-Fi 下直连电脑的私有地址。网络无法访问该地址时，自动模式沿用同一配对切到公网。[Let's Encrypt DNS-01](https://letsencrypt.org/docs/challenge-types/)
+
+部署者在自己的 Cloudflare 中创建仅限此域名的 DNS 编辑令牌，并通过 Wrangler 的交互输入设置 Worker 的两个密钥。令牌和区域编号只需配置一次。之后运行常规部署命令即可。每台电脑的安装包只携带目录地址。[Cloudflare DNS 写入权限](https://developers.cloudflare.com/api/resources/dns/subresources/records/methods/create/)
+
+```sh
+pnpm dlx wrangler@4 secret put LAN_DNS_ZONE_ID --name dsh-mobile-directory
+pnpm dlx wrangler@4 secret put LAN_DNS_TOKEN --name dsh-mobile-directory
+```
+
 ## 美国 VPS 线路
 
 手机打开自有域名，VPS 上的 Caddy 提供 HTTPS。Mac 主动建立 SSH 反向隧道，VPS 只连接自己的回环端口。会话、模型凭据、配对密钥和工作区文件在 Mac。VPS 提供可执行的 PWA 页面，应由自己的账号管理。

@@ -21,7 +21,7 @@ import { HistoryWindow } from './history.js?v=0.15.2';
 import { questionCards, renderQueue } from './interactions.js?v=codex-0.1.7';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
-import { directoryOrigin, directoryPath, phoneEntry, validAdmission, validReader } from './computer-routes.js';
+import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, validAdmission, validReader } from './computer-routes.js';
 import { computerPushRegistration, removeComputerPush } from './push-registration.js';
 import { bindPairCamera } from './pair-camera.js';
 import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
@@ -1343,7 +1343,7 @@ function paintDevice() {
   let network = route?.name;
   if (!network && host) {
     if (host === 'localhost' || host === '[::1]' || /^127(?:\.\d+){3}$/.test(host)) network = '本机';
-    else if (/^(?:(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d+){2}$|\[(?:f[cd]|fe[89ab]))/i.test(host) || host.endsWith('.local')) network = '局域网';
+    else if (isLanOrigin(client.activeOrigin) || /^(?:169\.254\.|\[fe[89ab])/i.test(host)) network = '局域网';
   }
   const routeName = live ? network || '已连接' : navigator.onLine ? '连接中' : '离线';
   const timing = live && Number.isFinite(client.handshakeMs) ? client.handshakeMs + ' ms' : '';

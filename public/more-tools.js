@@ -1,5 +1,5 @@
 import { ask } from './text-input.js';
-import { isLanOrigin } from './computer-routes.js';
+import { isLanOrigin, publicLanRoute } from './computer-routes.js';
 import { zipFiles } from './archive.js';
 const row = (label, run, hint) => ({ label, run, hint });
 const bytes = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
@@ -485,14 +485,16 @@ export function moreTools({
       if (!lanCertificate) throw new Error('请在电脑的手机网关中导出局域网证书');
       download(new Blob([bytes(lanCertificate)],{type:'application/pkix-cert'}),'Codex-Mobile-LAN.cer');
     };
-    const certRows = client.info?.capabilities?.lanCertificate ? [row('下载这台电脑的局域网证书',certificate)] : [];
+    const automaticTls = client.info?.capabilities?.automaticLanTls || client.entries.some(e => publicLanRoute(e.origin));
+    const certRows = !automaticTls && client.info?.capabilities?.lanCertificate ? [row('下载这台电脑的局域网证书',certificate)] : [];
     const change = async origin => {
       try { await client.selectRoute(origin); }
       catch (error) {
         if (!isLanOrigin(origin)) throw error;
         sheet('局域网连接未成功',[
           {label:'连接这台电脑所在的 Wi-Fi，并允许访问本地网络'},
-          {label:'首次使用时，安装这台电脑的证书，在「设置 → 通用 → 关于本机 → 证书信任设置」中开启完全信任'},
+          ...(!automaticTls && certRows.length ? [{label:'旧版局域网入口使用这台电脑签发的证书。'}] : []),
+          row('自动选择可用线路',()=>change('')),
           ...certRows, row('重试局域网',()=>change(origin)), row('返回线路列表',services)
         ]);
         return;
@@ -505,7 +507,6 @@ export function moreTools({
     sheet('电脑与线路',[
       {label:'自动选择线路',selected:!client.preferred,hint:client.activeOrigin,run:() => change('')},
       ...entries.map(e => ({label:e.name,hint:e.origin,selected:client.preferred === e.origin,run:() => change(e.origin)})),
-      ...certRows,
       row('刷新已登记线路',async () => { await client.refreshRoutes(); services(); }),
       row('已登记的电脑与服务',otherServices),
     ]);
