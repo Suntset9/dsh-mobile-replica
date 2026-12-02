@@ -69,7 +69,7 @@ Mac 上的局域网域名可以和现有 IP 入口并行。现有 IP 服务使�
 
 4. 在下一节的服务登记里填写真实公网和局域网来源，再按公网步骤 4 的同一方法安装 `local.dsh-mobile-replica.lan-domain.plist`。Caddy 的证书状态保存在 `.local/lan-caddy`。在 iPhone 的家中 Wi-Fi 打开 `https://lan.example.com:3444/api/m/v1/health`，检查系统信任证书且版本与公网相同。
 
-Mac 运行 `node scripts/prepare-lan.js` 生成 `com.dsh.mobile.lan.plist`，按同一标签安装到当前用户的 LaunchAgents 后，Bonjour 直连会在登录时启动。默认绑定 Wi-Fi 和以太网接口上实际分配的私有 IPv4。每次监听成功后更新本机状态，停网或进程退出后会撤下线路。局域网入口以电脑的 `.local` 名称公告给已配对手机。`tls/bonjour/DSH-Mobile-Local.cer` 是可传给手机的公开根证书。签发密钥保存在本机，服务会在叶证书到期前续签。曾经使用过的数字 IP 证书在原地址仍适用其有效期。要明确固定 IP，可给准备命令传 `--ip`。
+Mac 可以使用 `node scripts/prepare-lan.js` 生成 `com.dsh.mobile.lan.plist`，交给当前用户的 LaunchAgents 维护。已登记的 `autoLan` 线路会在原端口同时服务新域名、Bonjour 名称和已有的数字 IP 图标。服务监听 Wi-Fi 和以太网的私有 IPv4，向本机所属的目录登记更新，在 DNS 与证书都就绪后公告新域名。证书和签发私钥保存在本机。仅使用 Bonjour 的独立开发环境可使用 `tls/bonjour/DSH-Mobile-Local.cer`。显式传 `--ip` 可运行固定 IP 模式。
 
 ## 同一台 Mac 的线路和其他服务
 

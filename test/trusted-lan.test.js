@@ -12,6 +12,7 @@ import forge from 'node-forge';
 import { reconcileLanDns } from '../cloud/lan-dns.js';
 import { trustedLan } from '../lib/trusted-lan.js';
 import { startWindowsLan } from '../lib/windows-lan.js';
+import { startBonjourLan } from '../lib/bonjour-gateway.js';
 import { createStore } from '../lib/store.js';
 import { directoryLanName, directoryOrigin, directoryPath, encodeRecord, isLanOrigin, publicLanRoute } from '../public/computer-routes.js';
 import { MobileClient } from '../public/client.js';
@@ -182,4 +183,38 @@ test('one LAN listener serves the managed chain by SNI and still serves existing
   const oldCa=new X509Certificate(readFileSync(join(root,'tls',legacy,'DSH-Mobile-LAN.cer'))).toString();
   assert.equal(await get(legacy,oldCa),200);
   await assert.rejects(get(name,oldCa));
+});
+
+test('the standalone DeepSeek Mac gateway serves its certified hostname and the old icon on the same port',async t=>{
+  const root=temporary(t), name='fixture-dsh.local', managed=directoryLanName(random()), ip='127.0.0.1';
+  const leaf=certificate(managed,Date.now()), issuing=Promise.withResolvers();
+  const reserve=createServer(); reserve.listen(0,ip); await once(reserve,'listening');
+  const port=reserve.address().port; await new Promise(resolve=>reserve.close(resolve));
+  const options={root,name,port,addresses:()=>['192.168.1.8'],log(){},
+    async bind(server) {server.listen(port,ip);await once(server,'listening');return server;},
+    handler:origin=>(_req,res)=>res.end(origin),
+    lanDns:{name:managed,available:()=>true,update:async()=>{},issue:()=>issuing.promise}};
+  const lan=startBonjourLan(options); t.after(()=>lan.close()); await lan.refresh();
+  const state=()=>JSON.parse(readFileSync(join(root,'lan-listener.json')));
+  const old='https://'+name+':'+port, target='https://'+managed+':'+port;
+  assert.equal(state().origin,old);
+  const legacyCa=readFileSync(join(root,'tls','bonjour','ca.pem'));
+  function get(sni, ca, host=sni) {
+    return new Promise((resolve,reject)=>{
+      const req=request({hostname:ip,port,servername:sni,ca,agent:false,headers:{Host:host+':'+port}},res=>{
+        assert.ok(res.socket.authorized);let body='';res.on('data',part=>{body+=part;});
+        res.on('end',()=>resolve([res.statusCode,body]));
+      });req.on('error',reject);req.end();
+    });
+  }
+  assert.deepEqual(await get(name,legacyCa),[200,old]);
+  issuing.resolve(leaf);
+  for(let i=0;i<100 && state().origin!==target;i++) await delay(10);
+  assert.equal(state().origin,target);
+  const other=startBonjourLan(options);
+  try { await other.refresh(); } finally { await other.close(); }
+  assert.equal(state().origin,target);
+  assert.deepEqual(await get(managed,leaf.cert),[200,target]);
+  assert.deepEqual(await get(name,legacyCa),[200,old]);
+  assert.equal((await get(name,legacyCa,managed))[0],403);
 });

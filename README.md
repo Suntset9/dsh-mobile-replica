@@ -80,10 +80,9 @@ node scripts/start.js
 
 ## 同一 Wi-Fi 的 iPhone
 
-1. 在 Mac 的插件目录运行 `node scripts/lan.js`。它使用系统的 Bonjour 名称，例如 `https://my-mac.local:3443/m/`。每五秒检查 Wi-Fi 和以太网的私有 IPv4 地址，网络接通、断开或 DHCP 换址时会调整监听。「手机网关 → 连接信息」显示登记的名称和监听地址。
-2. 首次使用 Bonjour 线路时，把命令打印的 `tls/bonjour/DSH-Mobile-Local.cer` 从 Mac 隔空投送到 iPhone，安装描述文件，再到「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。以后换 IP 或服务续签证书时，沿用这次信任。Mac 的局域网签发私钥只存放在本机数据目录。[Apple 证书信任说明](https://support.apple.com/zh-cn/102390)
-3. 从已配对的主屏幕图标进入「远程电脑与自有线路」，在同一 Wi-Fi 下选择家中线路，在原会话发送消息。自动模式也会尝试局域网。新增主屏幕图标时推荐固定公网域名。iOS 已有图标保存的启动网址和站点存储属于创建时的来源，插件无法改写数字 IP 图标的启动网址。
-4. 安装版和源码版 Mac 都可以用 `node scripts/prepare-lan.js` 生成登录自启配置。显式提供 `--ip` 会保留固定 IP 模式。独立开发宿主也可用 `node scripts/device.js pair` 生成配对码。[登录自启与局域网配置](docs/OWN-ROUTES.md#家中-wi-fi-的长期证书)
+1. 从原主屏幕图标选择电脑，进入「电脑与线路」，点「自动选择线路」。本分支的 DeepSeek 和 Codex 网关各自登记一个 `lan.sunsetfield.xyz` 下的 HTTPS 地址。电脑负责更新私有 IP 和续签证书。
+2. 连接电脑所在的 Wi-Fi 后打开一条会话。侧栏会显示「局域网」或登记的名称，例如「家中 Wi-Fi」。换到蜂窝网络后，同一图标可以通过公网继续这条会话。
+3. 已用 `autoLan` 和 `scripts/lan.js` 托管家中线路的 Mac，升级运行中的局域网服务即可在原端口启用新域名。旧 Bonjour 和数字 IP 图标继续用各自原有的来源和配对。独立开发宿主的 Bonjour、自签证书和固定 IP 配置见[局域网部署说明](docs/OWN-ROUTES.md#家中-wi-fi-的长期证书)。
 
 ### 从 iPhone 添加工作区
 

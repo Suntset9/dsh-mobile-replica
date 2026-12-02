@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {macLanAddresses} from '../lib/lan-listener.js';
 import {bonjourTLS} from '../lib/bonjour-tls.js';
-import {routeList,routeOrigins} from '../lib/routes.js';
+import {hasStandaloneLan,liveLan,routeList,routeOrigins} from '../lib/routes.js';
 import {createStore} from '../lib/store.js';
 import {directoryOrigin, directoryPath, encodeRecord, tokenPattern} from '../public/computer-routes.js';
 import {MobileClient} from '../public/client.js';
@@ -17,6 +17,19 @@ function temp(t) {
   const root=mkdtempSync(join(tmpdir(),'dsh-roaming-'));
   t.after(()=>rmSync(root,{force:true,recursive:true})); return root;
 }
+test('an embedded DeepSeek listener and an existing Mac icon keep independent leases', t=>{
+  const root=temp(t), now=Date.now();
+  const managed='https://h-'+'a'.repeat(32)+'.lan.sunsetfield.xyz:3445';
+  const lease=(file,origin,time)=>writeFileSync(join(root,file),JSON.stringify({origin,addresses:['192.168.1.10'],updatedAt:time}));
+  assert.equal(hasStandaloneLan(root),false);
+  lease('lan-listener.json',origin,now);lease('desktop-lan-listener.json',managed,now);
+  assert.equal(liveLan(root).origin,managed);
+  lease('desktop-lan-listener.json',managed,now-100000);
+  assert.equal(liveLan(root).origin,origin);
+  writeFileSync(join(root,'mobile-services.json'),JSON.stringify([{id:'home',kind:'route',name:'家中 Wi-Fi',url:origin,autoLan:true}]));
+  assert.equal(hasStandaloneLan(root),true);
+});
+
 test('Bonjour follows private Wi-Fi and Ethernet addresses; retired IPs remain only trusted page origins', t=>{
   const ip=address=>({family:'IPv4',internal:false,address});
   assert.deepEqual(macLanAddresses({en0:[ip('192.168.1.55')],en1:[ip('10.0.0.3'),ip('8.8.8.8')],utun0:[ip('10.0.1.1')],lo0:[ip('127.0.0.1')]}), ['10.0.0.3','192.168.1.55']);
