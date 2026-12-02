@@ -7,6 +7,22 @@ export const phoneEntry = directoryOrigin + '/m/';
 export const directoryPath = '/directory/v1/';
 export const shellOriginsPath = directoryPath + 'shell-origins';
 export const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+export const lanDomain = 'lan.sunsetfield.xyz';
+export const lanPorts = [3443,3444,3445,3446,3447,3448,3449,3450];
+export function directoryLanName(slot) {
+  if (!tokenPattern.test(slot)) throw new Error('无效的电脑登记编号');
+  const label = Array.from(unb64(slot).subarray(0,16), byte => byte.toString(16).padStart(2,'0')).join('');
+  return 'h-' + label + '.' + lanDomain;
+}
+export function publicLanRoute(origin, slot) {
+  try {
+    const url = new URL(origin);
+    const suffix = '.' + lanDomain;
+    return url.protocol === 'https:' && origin === url.origin && lanPorts.includes(Number(url.port)) &&
+      (slot ? url.hostname === directoryLanName(slot) :
+        url.hostname.endsWith(suffix) && /^h-[0-9a-f]{32}$/.test(url.hostname.slice(0,-suffix.length)));
+  } catch { return false; }
+}
 export const quickName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export function quickSlug(origin) {
   const match = /^https:\/\/([a-z0-9-]+)\.trycloudflare\.com$/.exec(String(origin));
@@ -70,7 +86,7 @@ export function isLanOrigin(value) {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.origin !== value) return false;
     const host = url.hostname;
-    return /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d+){2}$/.test(host) ||
+    return publicLanRoute(value) || /^(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d+){2}$/.test(host) ||
       /^\[f[cd][\da-f]{2}:/.test(host) ||
       /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+local$/.test(host);
   } catch { return false; }
@@ -78,8 +94,7 @@ export function isLanOrigin(value) {
 export function lanShellOrigins(values) {
   return [...new Set((Array.isArray(values) ? values : []).filter(isLanOrigin))].slice(0, 12);
 }
-export const lanPorts = [3443,3444,3445,3446,3447,3448,3449,3450];
-export const bonjourConnectSource = lanPorts.map(port => 'https://*.local:' + port).join(' ');
+export const lanConnectSource = lanPorts.flatMap(port => ['https://*.local:' + port, 'https://*.' + lanDomain + ':' + port]).join(' ');
 export function isBonjourRoute(origin) {
   const match = typeof origin === 'string' && /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.local:(\d+)$/.exec(origin);
   return !!match && lanPorts.includes(Number(match[1]));

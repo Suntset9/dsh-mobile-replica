@@ -3,8 +3,9 @@ import { desktopCandidates } from '../lib/desktop-listeners.js';
 import https from 'node:https';
 import { once } from 'node:events';
 import { startBonjourLan } from '../lib/bonjour-gateway.js';
-import { directoryOrigin } from '../public/computer-routes.js';
-import { routeOrigins } from '../lib/routes.js';
+import { computerKeys, directoryLanDns } from '../lib/computer-discovery.js';
+import { digestToken, directoryOrigin } from '../public/computer-routes.js';
+import { hasStandaloneLan, routeOrigins } from '../lib/routes.js';
 import { privateIPv4 } from '../lib/lan-address.js';
 import { createLanLog } from '../lib/lan-log.js';
 import { networkInterfaces } from 'node:os';
@@ -78,11 +79,20 @@ async function start() {
       child.once('error', error => log('Bonjour 广播失败：'+error.message));
       child.once('close', () => { if (registration === child) registration=undefined; });
     }
-    const watcher = startBonjourLan({root,name,port,handler,bind,log,advertise});
+    const life = new AbortController();
+    let lanDns;
+    const state = stateRoot(dshHome(root));
+    const discovery = process.env.REPLICA_DISCOVERY;
+    const enrolled = existsSync(join(state,'computer-discovery.json')) || existsSync(join(root,'discovery-enabled'));
+    if (!process.env.REPLICA_UPSTREAM && (discovery === 'on' || (!discovery && enrolled)) && hasStandaloneLan(root)) {
+      const {writer} = computerKeys(state);
+      lanDns = directoryLanDns({id:await digestToken(writer),writer,available:() => !life.signal.aborted,signal:life.signal});
+    }
+    const watcher = startBonjourLan({root,name,port,handler,bind,log,advertise,lanDns});
     let closing = false;
     const shutdown = () => {
       if (closing) return;
-      closing = true; void watcher.close().catch(error => log(error.message));
+      closing = true; life.abort(); void watcher.close().catch(error => log(error.message));
     };
     process.once('SIGTERM',shutdown); process.once('SIGINT',shutdown);
     return;

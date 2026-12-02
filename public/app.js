@@ -17,7 +17,7 @@ import { HistoryWindow } from './history.js?v=0.15.2';
 import { questionCards, renderQueue } from './interactions.js?v=0.21.4';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
-import { directoryOrigin, directoryPath, phoneEntry, validAdmission, validReader } from './computer-routes.js';
+import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, validAdmission, validReader } from './computer-routes.js';
 import { computerPushRegistration, removeComputerPush } from './push-registration.js';
 import { bindPairCamera } from './pair-camera.js';
 import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
@@ -1123,7 +1123,7 @@ function paintDevice() {
   let network = route?.name;
   if (!network && host) {
     if (host === 'localhost' || host === '[::1]' || /^127(?:\.\d+){3}$/.test(host)) network = '本机';
-    else if (/^(?:(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d+){2}$|\[(?:f[cd]|fe[89ab]))/i.test(host) || host.endsWith('.local')) network = '局域网';
+    else if (isLanOrigin(client.activeOrigin) || /^(?:169\.254\.|\[fe[89ab])/i.test(host)) network = '局域网';
   }
   const routeName = live ? network || '已连接' : navigator.onLine ? '连接中' : '离线';
   const timing = live && Number.isFinite(client.handshakeMs) ? client.handshakeMs + ' ms' : '';
@@ -1630,15 +1630,23 @@ $('text').onkeydown = event => {
   }
 };
 window.addEventListener('offline', () => { status('离线 · 等待重新连接'); controls(); });
+async function checkHomeNetwork() {
+  if (document.hidden || !navigator.onLine || $('chat').hidden) return;
+  if (await client.preferLan()) {
+    paintDevice(); resumeConnection();
+  }
+}
 function resumeConnection() {
   controls();
   if (!client.device?.id || !navigator.onLine || document.hidden || $('chat').hidden) return;
-  modePicker.refresh(); void delivery.flush().catch(failed);
+  modePicker.refresh(); void delivery.flush().catch(failed); void checkHomeNetwork();
   if (current && !current.newChat && client.info) { followCurrent(); void pollQuestions(); void pollApprovals(); void loadModels(); }
   else if (client.info && !$('chat').hidden) void refreshList().catch(failed);
 }
 window.addEventListener('online', () => { client.needsProbe = true; resumeConnection(); });
 window.addEventListener('replica-route-changed', resumeConnection);
+navigator.connection?.addEventListener?.('change',resumeConnection);
+setInterval(checkHomeNetwork,30000);
 window.addEventListener('pageshow', event => { if (event.persisted) resumeConnection(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeConnection(); });
 setInterval(()=>{if (!document.hidden && navigator.onLine && client.device?.discovery && !client.device.directoryEnrolled) void syncComputer().catch(()=>{});},30000);

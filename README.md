@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.5 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.5/dsh-mobile-replica-0.24.5.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.6 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.6/dsh-mobile-replica-0.24.6.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -25,10 +25,10 @@
 
 如果 Windows 的插件详情已经显示 0.24.3，侧栏却只显示「手机网关页面加载失败」，可通过下方「添加插件」入口安装当前稳定版。等安装完成后，从系统托盘退出 Harness 再打开。用原 iPhone 图标即可继续访问已有会话。
 
-**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.5 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.5/dsh-mobile-replica-0.24.5.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
+**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.6 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.6/dsh-mobile-replica-0.24.6.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
 
 ```sh
-dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.5
+dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.6
 ```
 
 桌面页面或样式有改动时，运行 `pnpm build:client` 并一并提交生成的 `lib/client.js`，供直接从 GitHub 安装使用。发行维护者用 `node scripts/package-desktop.js` 校验客户端并构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
@@ -44,12 +44,12 @@ Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端�
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.24.5
+git switch --detach v0.24.6
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```
 
-重新打开 DeepSeek Harness，在侧栏「手机网关」核对版本并配对。要从这台 Mac 提供手机页面，在此目录运行 `node scripts/lan.js`，按下方「同一 Wi-Fi 的 iPhone」配置 HTTPS。每台 Mac 有自己的工作区、模型配置和配对身份。
+重新打开 DeepSeek Harness，在侧栏「手机网关」核对版本并配对。已登记的桌面网关会自动维护局域网 HTTPS。每台 Mac 有自己的工作区、模型配置和配对身份。
 
 可随时查看[最新发行版](https://github.com/Suntset9/dsh-mobile-replica/releases/latest)。要订阅发布通知，登录 GitHub 后在仓库选择 **Watch → Custom → Releases**。升级前退出桌面端，并停下正在运行的局域网入口。在原插件目录获取版本标签，然后输入你要安装的发行标签。
 
@@ -61,7 +61,7 @@ read -r tag
 git switch --detach "refs/tags/$tag" && pnpm install --frozen-lockfile
 ```
 
-升级完成后，重新打开桌面端。使用手机入口时也要重新运行 `node scripts/lan.js`。如果由 launchd 托管，重启对应的局域网服务。下次更新沿用同一目录和配对。手机关闭此站点所有窗口再从原主屏幕图标打开，可加载新版页面。
+升级完成后，重新打开桌面端。如果原来通过 launchd 运行 `scripts/lan.js`，也要更新该服务使用的程序并重启它。下次更新沿用同一目录和配对。手机关闭此站点所有窗口再从原主屏幕图标打开，可加载新版页面。
 
 ## 在 Mac 启动独立网关
 
@@ -78,10 +78,9 @@ node scripts/start.js
 
 ## 同一 Wi-Fi 的 iPhone
 
-1. 在 Mac 的插件目录运行 `node scripts/lan.js`。它使用系统的 Bonjour 名称，例如 `https://my-mac.local:3443/m/`。每五秒检查 Wi-Fi 和以太网的私有 IPv4 地址，网络接通、断开或 DHCP 换址时会调整监听。「手机网关 → 连接信息」显示登记的名称和监听地址。
-2. 首次使用 Bonjour 线路时，把命令打印的 `tls/bonjour/DSH-Mobile-Local.cer` 从 Mac 隔空投送到 iPhone，安装描述文件，再到「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。以后换 IP 或服务续签证书时，沿用这次信任。Mac 的局域网签发私钥只存放在本机数据目录。[Apple 证书信任说明](https://support.apple.com/zh-cn/102390)
-3. 从已配对的主屏幕图标进入「远程电脑与自有线路」，在同一 Wi-Fi 下选择家中线路，在原会话发送消息。自动模式也会尝试局域网。新增主屏幕图标时推荐固定公网域名。iOS 已有图标保存的启动网址和站点存储属于创建时的来源，插件无法改写数字 IP 图标的启动网址。
-4. 安装版和源码版 Mac 都可以用 `node scripts/prepare-lan.js` 生成登录自启配置。显式提供 `--ip` 会保留固定 IP 模式。独立开发宿主也可用 `node scripts/device.js pair` 生成配对码。[登录自启与局域网配置](docs/OWN-ROUTES.md#家中-wi-fi-的长期证书)
+1. 从原主屏幕图标选择电脑，进入「电脑与线路」，点「自动选择线路」。从 0.24.6 起，DeepSeek 网关会为这台电脑登记一个 `lan.sunsetfield.xyz` 下的 HTTPS 地址。电脑负责更新私有 IP 和续签证书。
+2. 连接电脑所在的 Wi-Fi 后打开一条会话。侧栏会显示「局域网」或登记的名称，例如「家中 Wi-Fi」。换到蜂窝网络后，同一图标可以通过公网继续这条会话。
+3. 已用 `autoLan` 和 `scripts/lan.js` 托管家中线路的 Mac，升级运行中的局域网服务即可在原端口启用新域名。旧 Bonjour 和数字 IP 图标继续用各自原有的来源和配对。独立开发宿主的 Bonjour、自签证书和固定 IP 配置见[局域网部署说明](docs/OWN-ROUTES.md#家中-wi-fi-的长期证书)。
 
 ### 从 iPhone 添加工作区
 

@@ -227,7 +227,7 @@ export function mountGateway(root) {
     .then(()=>{ui['copy-log'].textContent='已复制';}).catch(()=>{ui['update-log'].focus();});
   function renderStatus(data) {
     status = data;renderUpdate();
-    ui['cert-row'].hidden=!(data.network?.platform==='win32' && data.lanAddresses?.length);
+    ui['cert-row'].hidden=!!data.network?.automaticLanTls || !(data.network?.platform==='win32' && data.lanAddresses?.length);
     ui.version.textContent = data.version ? 'v' + data.version : '';
     ui.connection.textContent = [data.network?.label, data.network?.status].filter(Boolean).join(' · ') || '本机网关';
     ui.dot.hidden = !data.network?.origin;

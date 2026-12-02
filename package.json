@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-replica",
-  "version": "0.24.5",
+  "version": "0.24.6",
   "private": true,
   "description": "在 iPhone 上查看和继续 DeepSeek Harness 桌面会话。",
   "type": "module",
@@ -36,6 +36,7 @@
     "test:host": "node test/host-e2e.js"
   },
   "dependencies": {
+    "acme-client": "5.4.0",
     "jsqr": "1.4.0",
     "multicast-dns": "7.2.5",
     "node-forge": "1.4.4",
