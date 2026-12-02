@@ -6,6 +6,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import jsQR from 'jsqr';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MobileClient } from '../public/client.js';
 import { createStore } from '../lib/store.js';
@@ -13,6 +15,7 @@ import { stateRoot } from '../lib/paths.js';
 import { localModel } from './local-model.js';
 
 const pw = await import(process.env.REPLICA_PLAYWRIGHT_PATH || 'playwright');
+const { PNG } = createRequire(import.meta.resolve('qrcode'))('pngjs');
 const engine = process.env.REPLICA_BROWSER_ENGINE || 'chromium';
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-gateway-page-')));
@@ -209,12 +212,31 @@ try {
   await notice.waitFor({state:'detached'});
   await nav.click();
   assert.equal(await page.getByRole('dialog').count(), 0);
+  // Some desktop shells disallow data: images. Test the pixels a phone camera sees.
+  await page.evaluate(() => {
+    const policy = document.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "img-src 'self'";
+    document.head.append(policy);
+  });
   await main.getByRole('button',{name:'生成配对码'}).click();
   await main.locator('[data-field="pair-result"]').waitFor({state:'visible'});
   const ticket = await main.locator('[data-field="code"]').textContent();
+  const pixels = PNG.sync.read(await main.getByRole('img',{name:'这台电脑的配对二维码'}).screenshot());
+  const decoded = jsQR(new Uint8ClampedArray(pixels.data),pixels.width,pixels.height);
+  assert.ok(decoded,'A phone can decode the QR on screen with data images blocked');
+  assert.ok(new URLSearchParams(new URL(decoded.data).hash.slice(1)).get('pair') === ticket);
   const phone = new MobileClient(base);
   MobileClient.deviceName = () => 'iPhone · Safari';
   await phone.pair(ticket);
+  await page.route('**/m/panel/pair', async route => {
+    const response = await route.fetch();
+    return route.fulfill({response,json:{...await response.json(),svg:'<invalid/>'}});
+  }, {times:1});
+  await main.getByRole('button',{name:'重新生成'}).click();
+  await main.locator('[data-field="manual"][open]').waitFor();
+  assert.equal(await main.getByRole('img',{name:'这台电脑的配对二维码'}).count(),0);
+  assert.ok((await main.locator('[data-field="code"]').textContent()) !== ticket);
   const row = main.locator('.gw-device').filter({hasText:phone.device.id.slice(0,8)});
   const select = row.getByRole('combobox');
   assert.equal(await select.inputValue(),'full');

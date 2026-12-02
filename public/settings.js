@@ -25,7 +25,7 @@ const layout = `
         <button type="button" class="gw-primary" data-field="gen" disabled>生成配对码</button>
       </div>
       <div class="gw-pair-result" data-field="pair-result" hidden>
-        <img class="gw-qr" data-field="qr" alt="这台电脑的配对二维码" hidden>
+        <div class="gw-qr" data-field="qr" hidden><svg role="img" aria-label="这台电脑的配对二维码" shape-rendering="crispEdges"><path fill="none" stroke="#000"/></svg></div>
         <div class="gw-pair-body">
           <p data-field="pair-instruction">扫描二维码连接这台电脑</p>
           <p class="gw-hint">配对码剩余 <time class="gw-time" data-field="left" role="timer"></time></p>
@@ -279,9 +279,26 @@ export function mountGateway(root) {
     ui.left.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
     if (left) return;
     clearInterval(clock); pair = null;
-    ui['pair-result'].hidden = true; ui.qr.removeAttribute('src');
+    ui['pair-result'].hidden = true; showPairQr('');
     ui.code.textContent = ''; ui['manual-link'].textContent = '';
     ui['pair-state'].textContent = '配对码已过期，可以重新生成。'; schedule();
+  }
+  function showPairQr(markup) {
+    const svg = ui.qr.firstElementChild, path = svg.firstElementChild;
+    path.removeAttribute('d');
+    ui.qr.hidden = true;
+    if (!markup) return false;
+    // qrcode returns a square viewBox and one stroked path containing all dark modules.
+    // Copy only their geometry. Drawing inline also works when Harness blocks image URLs.
+    const source = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
+    const viewBox = source.getAttribute('viewBox') || '';
+    const [, width, height] = /^0 0 (\d+) (\d+)$/.exec(viewBox) || [];
+    const modules = source.querySelector('path[stroke]')?.getAttribute('d');
+    if (source.localName !== 'svg' || !width || width !== height || !modules) return false;
+    svg.setAttribute('viewBox', viewBox);
+    path.setAttribute('d', modules);
+    ui.qr.hidden = false;
+    return true;
   }
   ui.gen.onclick = async () => {
     generating = true; ui.gen.disabled = true; ui['pair-error'].hidden = true;
@@ -289,11 +306,9 @@ export function mountGateway(root) {
       const data = await request('pair', {});
       if (life.signal.aborted) return;
       pair = data; ui.code.textContent = data.code;
-      ui.qr.hidden = !data.svg;
-      if (data.svg) ui.qr.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg);
-      else ui.qr.removeAttribute('src');
-      ui['pair-instruction'].textContent = data.svg ? '在 iPhone 主屏幕图标里选择「扫码配对」' : '在手机上输入配对码连接这台电脑';
-      ui.manual.open = !data.svg;
+      const hasQr = showPairQr(data.svg);
+      ui['pair-instruction'].textContent = hasQr ? '在 iPhone 主屏幕图标里选择「扫码配对」' : '请复制下方配对码，在要连接的设备上粘贴';
+      ui.manual.open = !hasQr;
       ui['pair-result'].hidden = false;
       ui['copy-link'].hidden = !data.target || data.target === data.code;
       ui['manual-link'].hidden = true; ui['manual-link'].textContent = ''; ui['copy-status'].textContent = '';

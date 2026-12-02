@@ -89,6 +89,7 @@
   margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--gw-border);
 }
 .dsh-gateway .gw-qr { display: block; width: 168px; max-width: 100%; aspect-ratio: 1; border-radius: 10px; background: #fff; padding: 9px; }
+.dsh-gateway .gw-qr svg { display: block; width: 100%; height: 100%; background: #fff; forced-color-adjust: none; }
 .dsh-gateway .gw-pair-body { min-width: 0; flex: 1 1 220px; }
 .dsh-gateway .gw-pair-body > p:first-child { font-weight: 600; }
 .dsh-gateway .gw-time { color: var(--gw-ink); font-variant-numeric: tabular-nums; }
