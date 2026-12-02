@@ -488,17 +488,28 @@ export function moreTools({
     const automaticTls = client.info?.capabilities?.automaticLanTls || client.entries.some(e => publicLanRoute(e.origin));
     const certRows = !automaticTls && client.info?.capabilities?.lanCertificate ? [row('下载这台电脑的局域网证书',certificate)] : [];
     const change = async origin => {
+      let blockedByPage = false;
+      const policyViolation = event => {
+        if (event.disposition !== 'report' && event.effectiveDirective === 'connect-src' &&
+            (event.blockedURI === origin || event.blockedURI?.startsWith(origin + '/'))) blockedByPage = true;
+      };
+      if (isLanOrigin(origin)) window.addEventListener('securitypolicyviolation',policyViolation);
       try { await client.selectRoute(origin); }
       catch (error) {
         if (!isLanOrigin(origin)) throw error;
+        const reason = blockedByPage ? '当前手机页面的连接策略拦住了这个地址。请在「功能自检」加载手机更新。' :
+          error.status ? '网关返回 HTTP ' + error.status + '。' :
+          error.message?.includes('身份不符') ? '这个地址响应的电脑与当前配对不符。' :
+          '请在这台电脑所在的 Wi-Fi 下打开检测页。正常时会看到网关版本。';
         sheet('局域网连接未成功',[
-          {label:'连接这台电脑所在的 Wi-Fi，并允许访问本地网络'},
+          {label:reason,hint:origin},
+          row('打开局域网检测页',()=>window.open(origin+'/api/m/v1/health','_blank','noopener,noreferrer')),
           ...(!automaticTls && certRows.length ? [{label:'旧版局域网入口使用这台电脑签发的证书。'}] : []),
           row('自动选择可用线路',()=>change('')),
           ...certRows, row('重试局域网',()=>change(origin)), row('返回线路列表',services)
         ]);
         return;
-      }
+      } finally { window.removeEventListener('securitypolicyviolation',policyViolation); }
       window.dispatchEvent(new Event('replica-route-changed'));
       notice('已连接到 '+client.activeOrigin);
       services();

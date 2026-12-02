@@ -125,6 +125,37 @@ test('a paired PWA discovers its own certified LAN, falls back to public and ret
   assert.equal(unrelatedCalls,0);
 });
 
+test('a background reconnect waits for a manual LAN switch and can recover when LAN is offline', async () => {
+  const host = random(), lan = 'https://' + directoryLanName(random()) + ':3444';
+  for (const online of [true, false]) {
+    const client = new MobileClient(directoryOrigin);
+    client.device = {id:'paired', host};
+    client.loadRoutes(host);
+    client.entries = [{name:'局域网',origin:lan}];
+    client.preferred = directoryOrigin;
+    client.useRoute({origin:directoryOrigin,info:{}});
+    const handshake = Promise.withResolvers(), attempts = [];
+    client.verifyRoute = async origin => {
+      attempts.push(origin);
+      if (origin === lan) {
+        await handshake.promise;
+        if (!online) throw new TypeError('LAN unreachable');
+      }
+      return {origin,info:{}};
+    };
+    const picked = client.selectRoute(lan);
+    const resumed = client.connect(host);
+    assert.deepEqual(attempts,[lan]);
+    handshake.resolve();
+    if (online) await picked;
+    else await assert.rejects(picked,/LAN unreachable/);
+    await resumed;
+    assert.deepEqual(attempts,online ? [lan] : [lan,directoryOrigin]);
+    assert.equal(client.preferred,online ? lan : directoryOrigin);
+    assert.equal(client.activeOrigin,client.preferred);
+  }
+});
+
 test('one LAN listener serves the managed chain by SNI and still serves existing Bonjour clients',async t=>{
   const root=temporary(t), hostId=random(), name=directoryLanName(random());
   const legacy='dsh-'+Buffer.from(hostId,'base64url').toString('hex').slice(0,16)+'.local';

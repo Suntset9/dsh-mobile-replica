@@ -138,7 +138,19 @@ export class MobileClient {
     this.loadRoutes(expected);
     const preferred = choice ?? this.preferred;
     const candidates = preferred ? [preferred] : [...new Set([this.origin,...this.entries.map(e => e.origin)])];
-    if (this.probe?.host === expected && this.probe.choice === preferred) return this.probe.promise;
+    const pending = this.probe;
+    if (pending?.host === expected) {
+      if (pending.choice === preferred) {
+        if (choice !== undefined) pending.explicit = true;
+        return pending.promise;
+      }
+      // Resuming a stream or refreshing after a network change can overlap the route picker.
+      // Finish the user's selection first. If it fails, reconnect on the saved route.
+      if (choice === undefined && pending.explicit) return pending.promise.catch(error => {
+        if (this.routeHost !== expected) throw error;
+        return this.connect(expected);
+      });
+    }
     const generation = ++this.generation, stop = new AbortController(), signal = stop.signal;
     this.lanProbe?.abort();
     const timer = setTimeout(() => stop.abort(),6500);
@@ -187,7 +199,7 @@ export class MobileClient {
       const errors = flatten(error);
       throw errors.find(e=>!e?.message?.includes('身份不符')) || errors[0] || new Error('电脑暂未发布所选线路');
     }).finally(()=>{ clearTimeout(timer);clearTimeout(graceTimer);stop.abort();if(this.probe?.promise===promise)this.probe=null; });
-    this.probe = {host:expected,choice:preferred,promise};
+    this.probe = {host:expected,choice:preferred,explicit:choice !== undefined,promise};
     return promise;
   }
   // 设备名：手机上看到的「移动浏览器」对 Mac 侧没用，改成能分辨机型的名字。
