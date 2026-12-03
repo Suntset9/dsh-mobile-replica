@@ -1,12 +1,66 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { computerDiscovery } from '../lib/computer-discovery.js';
+import { createStore } from '../lib/store.js';
+import worker from '../cloud/worker.js';
 import { chatOwner } from '../public/admin-chat-policy.js';
 import { newIdentity, publicText } from '../public/protocol.js';
 import { digestToken, directoryOrigin } from '../public/computer-routes.js';
 import { fleetFixture } from './fixtures/computer-fleet.js';
 
 const random = () => randomBytes(32).toString('base64url');
+test('an enrolled personal gateway publishes the full workspace on startup without opening the settings page', {timeout:10000}, async t => {
+  const {env,parentWriter,values,parent} = await fleetFixture();
+  env.ADMIN_GITHUB_USER_ID=env.DEFAULT_WORKSPACE_OWNER=chatOwner.id;
+  const dir=await mkdtemp(join(tmpdir(),'workspace-default-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const store=await createStore(dir);
+  await writeFile(join(dir,'computer-discovery.json'),JSON.stringify({writer:parentWriter,key:random()}));
+  await writeFile(join(dir,'mobile-services.json'),JSON.stringify([{id:'home',name:'家庭',kind:'route',url:directoryOrigin+'/m/'}]));
+  const ready=Promise.withResolvers();
+  const server=createServer(async (req,res)=>{
+    const body=[]; for await (const part of req) body.push(part);
+    const reply=await worker.fetch(new Request(directoryOrigin+req.url,{method:req.method,headers:req.headers,body:Buffer.concat(body)}),env);
+    res.writeHead(reply.status,{'Content-Type':'application/json'}).end(Buffer.from(await reply.arrayBuffer()));
+    if (values.get('route:'+parent)?.adminChat?.scope==='workspace') ready.resolve();
+  }).listen(0,'127.0.0.1');
+  await once(server,'listening');
+  let net;
+  t.after(async()=>{await net?.close();server.closeAllConnections();await new Promise(r=>server.close(r));});
+  net=await computerDiscovery({root:dir,state:dir,store,publishTo:'http://127.0.0.1:'+server.address().port});
+  await net.start();
+  await ready.promise;
+  assert.equal(net.adminChat.status().enabled,true);
+  assert.equal(net.adminChat.status().scope,'workspace');
+  assert.equal(values.get('route:'+parent).adminChat.host,store.hostId);
+  assert.equal(values.get('route:'+parent).adminChat.automatic,true);
+});
+test('the personal directory offers its default only to the writer of an admitted gateway', async () => {
+  const {call,env,parent:id,parentWriter:writer,grant:delegate,box,values} = await fleetFixture();
+  const host=random(), otherWriter=random(), other=await digestToken(otherWriter);
+  const heartbeat={machine:{fingerprint:host},delegateHash:await digestToken(delegate),box,stamp:Date.now()};
+  env.ADMIN_GITHUB_USER_ID=chatOwner.id;
+  env.DEFAULT_WORKSPACE_OWNER='another-owner';
+  const publish = (slot,token) => call(slot,'PUT',token,{...heartbeat,stamp:++heartbeat.stamp});
+  assert.equal((await (await publish(id,writer)).json()).workspaceOwner,undefined);
+  env.DEFAULT_WORKSPACE_OWNER=chatOwner.id;
+  const denied=await publish(other,otherWriter);
+  assert.equal(denied.status,403);
+  assert.equal((await denied.json()).workspaceOwner,undefined);
+  const confirmed=await (await publish(id,writer)).json();
+  assert.equal(confirmed.workspaceOwner,chatOwner.id); assert.equal(confirmed.host,host);
+
+  const automatic={owner:chatOwner.id,scope:'workspace',generation:random(),origin:directoryOrigin,automatic:true};
+  env.DEFAULT_WORKSPACE_OWNER='';
+  assert.equal((await call(id,'PUT',writer,{...heartbeat,adminChat:automatic,stamp:++heartbeat.stamp})).status,200);
+  assert.equal(values.get('route:'+id).adminChat,undefined);
+});
 test('admin chat requires local opt-in, the numeric owner, a live login and the exact gateway and browser keys', async () => {
   const {call, values, env, parent:id, parentWriter:writer, grant:delegate, box} = await fleetFixture();
   env.ADMIN_GITHUB_USER_ID = chatOwner.id;

@@ -5,17 +5,22 @@ import { adminScope, chatOrigin, chatOwner, chatPublicKey } from '../public/admi
 const grantMs = 5 * 60_000;
 const json = (status, data = {}) => Response.json(data, {status, headers:{'Cache-Control':'no-store'}});
 
+export const defaultWorkspace = env => String(env.DEFAULT_WORKSPACE_OWNER) === chatOwner.id &&
+  String(env.ADMIN_GITHUB_USER_ID) === chatOwner.id;
+
 export function chatPublication(value, host) {
   if (value?.owner !== chatOwner.id || !tokenPattern.test(value.generation || '') ||
       !tokenPattern.test(host || '') || !chatOrigin(value.origin)) return undefined;
-  return {owner:chatOwner.id, generation:value.generation, origin:value.origin, host, scope:adminScope(value.scope)};
+  return {owner:chatOwner.id, generation:value.generation, origin:value.origin, host, scope:adminScope(value.scope),
+    ...(value.automatic === true ? {automatic:true} : {})};
 }
 
 async function enabledRoute(tx, env, id, host) {
   if (String(env.ADMIN_GITHUB_USER_ID) !== chatOwner.id || await tx.get('blocked:' + id) ||
       (id !== env.OWNER_SLOT && !await tx.get('allow:' + id))) return;
   const route = await tx.get('route:' + id);
-  if (route?.adminChat?.owner === chatOwner.id && route.adminChat.host === host && route.meta?.fingerprint === host && !route.stoppedAt &&
+  if (route?.adminChat?.owner === chatOwner.id && (!route.adminChat.automatic || defaultWorkspace(env)) &&
+      route.adminChat.host === host && route.meta?.fingerprint === host && !route.stoppedAt &&
       route.stamp > Date.now() - 120_000) return route.adminChat;
 }
 

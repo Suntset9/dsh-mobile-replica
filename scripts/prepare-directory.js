@@ -6,6 +6,7 @@ import { computerKeys } from '../lib/computer-discovery.js';
 import { dataRoot, dshHome, stateRoot } from '../lib/paths.js';
 import { routeOrigins } from '../lib/routes.js';
 import { digestToken, directoryOrigin, lanShellOrigins } from '../public/computer-routes.js';
+import { chatOwner } from '../public/admin-chat-policy.js';
 
 const root = dataRoot(),
   state = stateRoot(dshHome(root)),
@@ -41,6 +42,7 @@ const config = {
   vars: {
     SHELL_VERSION: version,
     OWNER_SLOT: await digestToken(keys.writer),
+    ...(process.env.REPLICA_DEFAULT_WORKSPACE === '1' ? {DEFAULT_WORKSPACE_OWNER:chatOwner.id} : {}),
     LAN_SHELL_ORIGINS: lanShellOrigins(routeOrigins(root)).join(' '),
   },
 };

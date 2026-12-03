@@ -5,13 +5,13 @@
 ## 在电脑上安装
 
 1. 先在 Mac 或 Windows x64 安装 Codex 桌面版，用自己的账号打开一次。安装器要求带有 `codex plugin` 和 `codex app-server` 的 Codex，以及 Node.js 24 或更新版本。双击安装器会查找系统和桌面应用随附的 Node。
-2. 解压本分支的 `codex-mobile-0.4.2.zip` 到长期保留的文件夹。Mac 双击 `scripts/install-codex-macos.command`，Windows 双击 `scripts\install-codex-windows.cmd`。安装器向当前用户的 Codex 登记一个本地插件。插件会从解压目录加载程序，移动目录后需再运行一次安装器。
+2. 解压本分支的 `codex-mobile-0.4.3.zip` 到长期保留的文件夹。Mac 双击 `scripts/install-codex-macos.command`，Windows 双击 `scripts\install-codex-windows.cmd`。安装器向当前用户的 Codex 登记一个本地插件。插件会从解压目录加载程序，移动目录后需再运行一次安装器。
 3. 用日常的 Codex 图标打开一个新会话，或重新进入一个已有会话。安装目录之外会生成一份用户配置。Mac 在 Finder 按 ⇧⌘G 输入 `~/.dsh-mobile-codex`，Windows 在资源管理器地址栏输入 `%USERPROFILE%\.dsh-mobile-codex`。打开其中的「手机配对」，等电脑显示公网隧道已连接，点「生成配对码」。本机浏览器也可以打开 [配对面板](http://127.0.0.1:17861/m/settings.html)。
 4. 从原 iPhone 主屏幕图标打开侧栏，点电脑名 →「再连一台电脑」→「扫码配对」。选择「电脑名 · Codex」就可以发消息。在「电脑与线路」选「自动选择线路」。同一 Wi-Fi 下，手机验证电脑的域名证书并优先直连。切到 5G 后使用公网，回到家会再试局域网。如果 iOS 询问能否访问本地网络，选「允许」。换 IP 和证书续期均由电脑处理。[手机主屏幕入口](https://dsh.sunsetfield.xyz/m/)
 
 **打开后只停在首页也要能连**，用上一步配置目录里的 `Codex Mobile.app` 或 `Codex Mobile.lnk` 启动，可放到程序坞或桌面。这个入口会同时打开 Codex 和网关，并等待桌面程序退出。普通 Codex 图标依靠会话加载插件。两个入口和多个会话可以共享同一个网关。最后一个启动器或 Codex 会话释放连接后，网关有约十秒的重连时间，随后退出。电脑需要保持开机唤醒。
 
-在任何浏览器登录[电脑管理后台](https://dsh.sunsetfield.xyz/admin)，即可查看上报过的 Codex 和 DeepSeek 网关、批准新服务或修改名称。本机设置中打开「网页后台 → 允许后台聊天」后，管理员点击电脑名称即可查看已有会话、发送消息和接收流式回复。在同一处开启「完整工作台」后，同一账号还能在任意浏览器使用手机工作台里的项目、文件、终端和审批。每台网关单独授权。
+在任何浏览器登录[电脑管理后台](https://dsh.sunsetfield.xyz/admin)，即可查看上报过的 Codex 和 DeepSeek 网关、批准新服务或修改名称。这套个人部署的电脑登记成功后，默认向 GitHub @Suntset9 开启后台聊天和完整工作台。点击电脑名即可查看会话、接收流式回复和使用项目、文件、终端及审批。每台电脑都可在「手机网关 → 网页后台」单独调低权限或关闭。
 
 从原手机的侧栏进入「电脑管理」，可集中查看已配对的 Codex 和 DeepSeek Harness 服务。点「授权其他浏览器」即可让另一台电脑查看同一清单，手机关闭后也能刷新。[跨浏览器查看与收回授权](../README.md#在其他浏览器查看手机已配对的电脑)
 

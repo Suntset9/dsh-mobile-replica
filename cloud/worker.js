@@ -3,7 +3,8 @@ import { reconcileLanDns } from './lan-dns.js';
 import { serveFleet } from './computer-fleets.js';
 import { noteCandidate, registryMetadata } from './computer-registry.js';
 import { githubAdmin } from './admin-github.js';
-import { chatPublication, verifyChat } from './admin-chat.js';
+import { chatPublication, defaultWorkspace, verifyChat } from './admin-chat.js';
+import { chatOwner } from '../public/admin-chat-policy.js';
 
 const prefix = '/directory/v1/';
 const adminRoute = path => path === prefix + 'admin' || path.startsWith(prefix + 'admin/');
@@ -165,12 +166,14 @@ export class ComputerDirectory {
       const meta = {...candidate?.meta, ...old?.meta, ...registryMetadata(data.machine)};
       if ((await tx.get('delegate:' + id)) !== data.delegateHash)
         await tx.put('delegate:' + id, data.delegateHash);
-      const adminChat = chatPublication(data.adminChat, data.machine?.fingerprint);
+      const adminChat = (!data.adminChat?.automatic || defaultWorkspace(this.env)) && chatPublication(data.adminChat, data.machine?.fingerprint);
       await tx.put('route:' + id, { stamp:data.stamp, seenAt:Date.now(), meta, ...(adminChat ? {adminChat} : {}), box:{iv:data.box.iv, data:data.box.data} });
       if (candidate) await tx.delete('candidate:' + id);
       return 200;
     });
-    return reply(status, {ok:status === 200});
+    const host = data.machine?.fingerprint;
+    return reply(status, {ok:status === 200,
+      ...(status === 200 && defaultWorkspace(this.env) && tokenPattern.test(host || '') ? {workspaceOwner:chatOwner.id,host} : {})});
   }
 }
 export default {
