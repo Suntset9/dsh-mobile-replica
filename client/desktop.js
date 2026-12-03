@@ -47,7 +47,7 @@ window.__ModuleLoader__.load({
       const [pending,setPending]=useState(false);
       useEffect(() => {
         let active = true;
-        call('release').then(info => { if (active && info.available && !info.unavailable) setRelease(info); }).catch(() => {});
+        call('release').then(info => { if (active && info.available && (!info.unavailable || info.offlineReady)) setRelease(info); }).catch(() => {});
         return () => { active=false; };
       }, []);
       return release ? h('span',null,
@@ -56,7 +56,7 @@ window.__ModuleLoader__.load({
           try { await call('update',{version:release.latest});setMessage('已提交，可在手机网关查看进度'); }
           catch(e) { setPending(false);setMessage(e.message); }
         }},'安装 v'+release.latest) : null,' ',h('a', {href:'https://github.com/Suntset9/dsh-mobile-replica/releases/latest', target:'_blank', rel:'noopener noreferrer',
-        style:{color:'var(--dsw-alias-brand-primary, #4559bd)', fontSize:13}}, '有新版 v'+release.latest),
+        style:{color:'var(--dsw-alias-brand-primary, #4559bd)', fontSize:13}}, (release.offlineReady?'本机已缓存 v':'有新版 v')+release.latest),
         message ? h('span',{role:'status'},' '+message) : null) : null;
     }
 
@@ -90,7 +90,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener(releaseChanged, refresh);
         };
       }, []);
-      if (!info?.canUpdate || !info.available || info.dismissed || info.unavailable) return null;
+      if (!info?.canUpdate || !info.available || info.dismissed || (info.unavailable && !info.offlineReady)) return null;
       return h(ReleasePrompt, {key:info.latest, info});
     }
 
@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
       const installed = phase === 'restart' || phase === 'done';
       const canInstall = !busy && (!submitted || phase === 'failed' || phase === 'rolled-back') &&
         !installing && !installed;
-      const title = installing ? '正在更新手机网关' : installed ? '手机网关已安装' : '手机网关有新版';
+      const title = installing ? '正在更新手机网关' : installed ? '手机网关已安装' : info.offlineReady ? '手机网关已缓存' : '手机网关有新版';
       const feedback = error || info.update?.message || (submitted ? '已提交安装，可在手机网关查看进度' : '');
       async function submit(action) {
         setBusy(true); setError('');

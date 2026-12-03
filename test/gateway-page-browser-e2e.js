@@ -161,6 +161,15 @@ try {
   const manual = main.getByRole('button',{name:'检查更新'});
   await publish(null);
   await manual.click(); await main.getByText('无法检查 GitHub，请稍后重试').waitFor();
+  await page.route('**/m/panel/release?force=1', route => route.fulfill({json:{
+    installed,latest:next,available:true,unavailable:true,offlineReady:true,
+  }}),{times:1});
+  await manual.click();
+  await main.getByText('无法连接 GitHub，本机已验证 v'+next+' 的安装包').waitFor();
+  assert.deepEqual(installs,[]);
+  await main.getByRole('button',{name:'安装缓存版本 v'+next}).click();
+  await page.waitForFunction(() => !document.querySelector('.dsh-gateway [data-field="update"]').disabled);
+  assert.equal(installs.pop(),next);
   await publish(installed);
   await manual.click(); await main.getByText('当前 v'+installed+'，没有可用更新').waitFor();
   assert.equal(await main.locator('[data-field="update-state"]').textContent(),'');

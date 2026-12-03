@@ -4,7 +4,8 @@ import {mkdtemp,mkdir,rm,writeFile,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import test from 'node:test';
-import {desktopUpdater,installManagedBundle} from '../lib/plugin-update.js';
+import {cachedDesktopRelease,desktopUpdater,installManagedBundle} from '../lib/plugin-update.js';
+import {releaseChecker} from '../lib/github-release.js';
 import {computerPushRegistration,removeComputerPush} from '../public/push-registration.js';
 
 test('each paired computer keeps its own push key and the original iPhone subscription survives switching and removal',async()=>{
@@ -96,6 +97,86 @@ test('a manual upgrade supersedes an earlier restart prompt and preserves its hi
   assert.deepEqual(JSON.parse(await readFile(record)), pending);
   await diskVersion('0.24.2');
   assert.equal(status('0.24.2').phase, 'idle');
+});
+
+test('a cold desktop discovers only a complete signed cache and revalidates it before invoking Harness', async t => {
+  const root=await mkdtemp(join(tmpdir(),'replica-offline-upgrade-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const name='dsh-mobile-replica',old='0.24.8',target='0.24.11',profile=join(root,'profiles','desktop');
+  const source=join(profile,'node_modules',name),updates=join(root,'updates');
+  for (const dir of ['lib','public','scripts']) await mkdir(join(source,dir),{recursive:true});
+  await writeFile(join(source,'cordis.patch.yml'),'{}');
+  const setVersion=v=>writeFile(join(source,'package.json'),JSON.stringify({name,version:v}));
+  await setVersion(old);
+  await writeFile(join(profile,'package.json'),JSON.stringify({dependencies:{[name]:'github:Suntset9/'+name}}));
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+  const bytes=Buffer.from('v0.24.11 release'),sha256=createHash('sha256').update(bytes).digest('hex');
+  const manifest=Buffer.from(JSON.stringify({name,version:target,size:bytes.length,sha256}));
+  const signature=JSON.stringify({manifest:manifest.toString('base64'),signature:sign(null,manifest,privateKey).toString('base64')});
+  const sigFile=join(updates,'signature-'+target+'.json'),archive=join(updates,name+'-'+target+'-'+sha256.slice(0,12)+'.tgz');
+  const calls=[], installs=[];
+  let offline=false, unavailable='release-signature.json', accept=false;
+  function boot(busy=async()=>false) {
+    const check=releaseChecker(()=>old,async()=>offline ? new Response(null,{status:503}) : Response.json({tag_name:'v'+target}),
+      Date.now,(current,preferred)=>cachedDesktopRelease(root,current,preferred,publicKey));
+    const updater=desktopUpdater({root,home:root,version:old,source,key:publicKey,check,busy,
+      read:async url=>{
+        const file=new URL(url).pathname.split('/').at(-1);calls.push(file);
+        if (offline || file===unavailable) throw new TypeError('fetch failed',{cause:Object.assign(Error('reset'),{code:'ECONNRESET'})});
+        return file.endsWith('.json') ? signature : bytes;
+      },
+      install:async path=>{installs.push(path);if(!accept)throw Error('宿主忙');await setVersion(target);},
+      activate:async()=>true});
+    return {check,updater};
+  }
+  async function run(updater) {
+    await updater.start(target);await updater.settled();return updater.status();
+  }
+  const bundle=name+'-'+target+'.tgz';
+  assert.match((await run(boot().updater)).problem,/下载发行签名失败.*ECONNRESET/);
+  assert.deepEqual(calls.splice(0),['release-signature.json']);
+  unavailable=bundle;
+  assert.match((await run(boot().updater)).problem,/下载安装包失败.*ECONNRESET/);
+  assert.deepEqual(calls.splice(0),['release-signature.json',bundle]);
+  assert.deepEqual(JSON.parse(await readFile(sigFile)),JSON.parse(signature));
+  offline=true;
+  assert.equal((await boot().check()).offlineReady,undefined);
+  await assert.rejects(boot().updater.start(target),{status:503});
+  assert.deepEqual(installs,[]);
+  offline=false;unavailable=null;
+  assert.equal((await run(boot().updater)).phase,'failed');
+  assert.deepEqual(calls.splice(0),[bundle]); // Earlier request already persisted the verified manifest.
+  assert.deepEqual(installs,[archive]);
+  await rm(sigFile); // Older installers kept the archive without its signature.
+  assert.equal((await run(boot().updater)).phase,'failed');
+  assert.deepEqual(calls.splice(0),['release-signature.json']);
+  offline=true;
+  const {check,updater}=boot();
+  const release=await check();
+  assert.equal(release.latest,target);assert.equal(release.offlineReady,true);
+  await writeFile(archive,Buffer.alloc(bytes.length)); // Replace it after the UI displayed the install button.
+  await assert.rejects(updater.start(target),{status:503});
+  await writeFile(archive,bytes);
+  await writeFile(sigFile,JSON.stringify({...JSON.parse(signature),signature:'invalid'}));
+  await assert.rejects(updater.start(target),{status:503});
+  await writeFile(join(updates,'signature-0.24.12.json'),signature);
+  assert.equal((await boot().check()).offlineReady,undefined);
+  await writeFile(sigFile,signature);
+  assert.equal(await cachedDesktopRelease(root,old,'0.24.12',publicKey),null);
+  await assert.rejects(updater.start(old),{status:409});
+  await assert.rejects(updater.start('0.24.7'),{status:409});
+  let checks=0;
+  const swapped=boot(async()=>{
+    if (++checks===2) await writeFile(archive,Buffer.alloc(bytes.length));
+    return false;
+  });
+  assert.match((await run(swapped.updater)).problem,/安装包在准备期间已更改/);
+  assert.equal(installs.length,2);
+  await writeFile(archive,bytes);
+  accept=true;
+  assert.equal((await run(updater)).phase,'done');assert.deepEqual(calls,[]);
+  assert.deepEqual(installs,[archive,archive,archive]);
+  assert.equal(JSON.parse(await readFile(join(source,'package.json'))).version,target);
 });
 
 test('the desktop delegates activation to the public Harness install transaction',async()=>{

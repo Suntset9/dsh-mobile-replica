@@ -186,10 +186,10 @@ export function mountGateway(root) {
     const log=status?.update?.log || [];
     const needsAttention = active || ['restart','failed','rolled-back'].includes(phase);
     const updateMessage = installError || (needsAttention ? status.update.message || log.at(-1) : '') || '';
-    ui.update.hidden=!status?.canUpdate || !latest?.available || latest.unavailable || phase==='restart' || status.version===latest.latest;
+    ui.update.hidden=!status?.canUpdate || !latest?.available || (latest.unavailable && !latest.offlineReady) || phase==='restart' || status.version===latest.latest;
     ui['update-section'].hidden=ui.update.hidden && !log.length && !ui['check-state'].textContent && !updateMessage;
     ui.update.disabled=installing || active;
-    ui.update.textContent=active ? '正在更新…' : '安装 v'+(latest?.latest || '');
+    ui.update.textContent=active ? '正在更新…' : (latest?.offlineReady ? '安装缓存版本 v' : '安装 v')+(latest?.latest || '');
     ui['update-state'].textContent=updateMessage;
     ui['update-history'].hidden=!log.length;
     ui['update-log'].textContent=log.join('\n');
@@ -205,11 +205,11 @@ export function mountGateway(root) {
       const info = await request(force ? 'release?force=1' : 'release');
       if (life.signal.aborted || id !== lookup) return;
       latest = info;
-      if (info.unavailable || !info.latest) throw new Error('GitHub 暂时不可用');
-      ui.release.textContent = info.available ? '有新版 v'+info.latest+' ↗' : 'GitHub 发行版';
+      if ((info.unavailable && !info.offlineReady) || !info.latest) throw new Error('GitHub 暂时不可用');
+      ui.release.textContent = info.available && !info.offlineReady ? '有新版 v'+info.latest+' ↗' : 'GitHub 发行版';
       if(typeof info.url==='string' && /^https:\/\/github\.com\/Suntset9\/dsh-mobile-replica\/releases(?:$|\/)/.test(info.url))ui.release.href=info.url;
       ui.release.classList.toggle('gw-release-new', info.available);
-      ui['check-state'].textContent = force
+      ui['check-state'].textContent = info.offlineReady ? '无法连接 GitHub，本机已验证 v'+info.latest+' 的安装包' : force
         ? (info.available ? '发现新版 v'+info.latest : '当前 v'+info.installed+'，没有可用更新') : '';
     } catch {
       if (life.signal.aborted || id !== lookup) return;
