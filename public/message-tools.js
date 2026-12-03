@@ -1,6 +1,8 @@
 import { copyPlainText } from './markdown-controls.js?v=0.16.0-ui.1';
 
 const paths = {
+  edit: 'M14.5 5.5l4 4 M3 21l4.6-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L3 21Z',
+  retry: 'M4 10a8 8 0 1 1 .8 7 M4 4v6h6',
   save: 'M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5',
   copy: 'M8 6V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2 M5 6h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z',
   like: 'M3 10h4v11H3z M7 10c4-3 5-6 5-8 2-1 4 1 3 5l-.5 2H19c2 0 3 1.5 2.5 3.5l-1.5 6C19.6 20 19 21 17 21h-7l-3-1',
@@ -22,7 +24,7 @@ function timeLabel(at) {
   return new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',hour12:false}).format(at);
 }
 function compact(n) { return n >= 1e6 ? +(n/1e6).toFixed(1)+'M' : n >= 1000 ? +(n/1000).toFixed(1)+'K' : String(n); }
-export function messageTools({ client, chat, fork, save, failed, notice }) {
+export function messageTools({ client, chat, fork, history, save, failed, notice, readTurns = true }) {
   const detail = document.getElementById('response-detail'), body = document.getElementById('response-body'), title = document.getElementById('response-title');
   const assistants = new Map();
   let revision = 0, timer, pending = new Set(), read = 0, screen = 0;
@@ -97,6 +99,16 @@ export function messageTools({ client, chat, fork, save, failed, notice }) {
       b.replaceChildren(icon('check')); b.setAttribute('aria-label','已复制');
       setTimeout(()=>{if(b.isConnected){b.replaceChildren(icon('copy')); b.setAttribute('aria-label','复制');}},1000);
     });
+    if(history && client.allows?.('codex/history-edit') !== false && client.info?.capabilities?.codexActions?.includes('codex/history-edit') &&
+        owner && !owner.readOnly && !owner.archived && !['readonly','approve'].includes(client.device?.tier) && message.turnId && message.itemId &&
+        (message.role === 'user' || (message.role === 'assistant' && message.phase !== 'commentary' && !message.persistent && message.retryable !== false))) {
+      const retry = message.role === 'assistant';
+      action(box, retry ? 'retry' : 'edit', retry ? '重新回答' : '编辑消息', () => history(owner,message,retry));
+    }
+    if(fork && client.allows?.('session/fork') !== false && client.info?.capabilities?.codexActions?.includes('session/fork') && message.role==='assistant' &&
+        message.phase!=='commentary' && message.turnId && !owner?.readOnly) {
+      action(box,'branch','从这一轮创建分支',()=>fork(owner,message.seq,message.turnId));
+    }
     if (turn) {
       if(record.write && message.text && save) action(box,'save','保存回复到项目文件',()=>save(owner,message));
       if(record.feedback && turn.messageId && record.write) for(const [rating,name,label] of [['positive','like','好的回答'],['negative','dislike','有问题的回答']]){
@@ -122,7 +134,7 @@ export function messageTools({ client, chat, fork, save, failed, notice }) {
     const box=document.createElement('div');box.className='message-tools '+message.role+'-tools';group.append(box);
     const record={box,message,owner:chat(),turn:null};
     draw(record);
-    if(message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
+    if(readTurns && client.allows?.('session/turns') !== false && client.engine !== 'codex' && message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
   }
   async function sync() {
     const keys=[...pending], owner=chat(), rev=revision, request=++read; pending.clear();

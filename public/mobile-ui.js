@@ -17,7 +17,7 @@ export function messageScroll(thread, latest) {
   latest.onclick = () => { toLatest(); thread.focus({ preventScroll: true }); };
   const observer = new ResizeObserver(update);
   for (const el of [thread, ...thread.children]) observer.observe(el);
-  return { update, toLatest, reset() { following = true; latest.hidden = true; } };
+  return { update, toLatest, hold() { following = false; }, reset() { following = true; latest.hidden = true; } };
 }
 
 // The visual viewport shrinks above the iOS keyboard. Preserve normal pinch zoom and safe areas.
@@ -162,7 +162,7 @@ export function drawerSwipe(thread, drawer, open) {
     let start;
     surface.addEventListener('touchstart', event => {
       start = null;
-      if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) || event.touches.length !== 1) return;
+      if (document.body.hasAttribute('data-docked') || !(navigator.standalone || matchMedia('(display-mode: standalone)').matches) || event.touches.length !== 1) return;
       if (document.querySelector('dialog[open]:not(#drawer)') || document.activeElement?.matches('input,textarea') ||
           (window.visualViewport?.scale || 1) > 1.02) return;
       const selection = getSelection();

@@ -1,17 +1,17 @@
 import { ownerOf } from './outbox.js';
 
-export function sidebarFolds(client, redraw) {
+export function sidebarFolds(client, redraw, storage = globalThis.localStorage) {
   let owner, state, syncing;
   const selectOwner = () => {
     const next = ownerOf(client.device);
     if (next !== owner) {
       owner = next; syncing = null;
-      try { state = JSON.parse(localStorage.getItem('sidebar-folds:' + owner)); } catch { state = null; }
+      try { state = JSON.parse(storage.getItem('sidebar-folds:' + owner)); } catch { state = null; }
       state ||= { folded: [], pending: {} };
     }
   };
   const persist = () => {
-    try { localStorage.setItem('sidebar-folds:' + owner, JSON.stringify(state)); } catch {}
+    try { storage.setItem('sidebar-folds:' + owner, JSON.stringify(state)); } catch {}
   };
   async function sync() {
     selectOwner();

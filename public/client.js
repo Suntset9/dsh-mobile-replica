@@ -35,6 +35,7 @@ const methods = new Map([
     ['push/unsubscribe', 'POST'], ['approval/respond', 'POST'], ['workspace/list', 'GET'],
 ]);
 export class MobileClient {
+  get engine() { return this.info?.engine || this.device?.engine || 'dsh'; }
   constructor(origin = globalThis.location?.origin || '') {
     this.origin = origin;
     this.base = origin + api;
@@ -90,6 +91,7 @@ export class MobileClient {
     return descriptor;
   }
   acceptDescriptor(value) {
+    if (['readonly','approve','standard','full'].includes(value.tier)) this.device.tier=value.tier;
     if (Array.isArray(value.items)) this.entries=this.validRoutes(value.items);
     if (validReader(value.discovery)) this.device.discovery=value.discovery;
     if (typeof value.label==='string' && value.label.trim()) this.device.label=value.label.slice(0,80);
@@ -132,7 +134,7 @@ export class MobileClient {
     } catch { return false; }
     finally { clearTimeout(timer); stop.abort(); this.lanProbe = null; }
   }
-  async connect(expected, choice) {
+  async connect(expected, choice, {signal:callerSignal, persist=true} = {}) {
     this.loadRoutes(expected);
     const preferred = choice ?? this.preferred;
     const candidates = preferred ? [preferred] : [...new Set([this.origin,...this.entries.map(e => e.origin)])];
@@ -149,7 +151,8 @@ export class MobileClient {
         return this.connect(expected);
       });
     }
-    const generation = ++this.generation, stop = new AbortController(), signal = stop.signal;
+    const generation = ++this.generation, stop = new AbortController();
+    const signal = callerSignal ? AbortSignal.any([stop.signal,callerSignal]) : stop.signal;
     this.lanProbe?.abort();
     const timer = setTimeout(() => stop.abort(),6500);
     let graceTimer, refreshed;
@@ -190,7 +193,7 @@ export class MobileClient {
       if (generation !== this.generation) throw new DOMException('连接已变化','AbortError');
       if (refreshed) this.entries = refreshed;
       if (preferred && result.origin !== preferred) this.preferred=result.origin;
-      if (refreshed || (preferred && result.origin!==preferred)) this.saveRoutes();
+      if (persist && (refreshed || (preferred && result.origin!==preferred))) this.saveRoutes();
       this.useRoute(result);
     },error=>{
       const flatten = e=>e?.errors ? e.errors.flatMap(flatten) : [e];
@@ -215,8 +218,10 @@ export class MobileClient {
     return browser ? model + ' · ' + browser : model;
   }
 
-  async pair(code) {
+  async pair(code, expectedHost) {
     const {host,secret,origin}=await readInvitation(code);
+    if (expectedHost && host !== expectedHost)
+      throw new Error('这个配对码属于另一台网关。请使用当前所选服务的配对码。');
     this.loadRoutes(host);
     if (origin) this.entries=[{name:'公网 · 自动隧道',origin},...this.entries.filter(e=>e.origin!==origin)];
     else if (!this.allowedRoute(directoryOrigin) && await trustedLanShell(this.origin))
@@ -230,6 +235,7 @@ export class MobileClient {
       { secret, name: MobileClient.deviceName() + (globalThis.screen ? ' · ' + Math.round(globalThis.screen.width) + '×' + Math.round(globalThis.screen.height) : '') },
       { publicKey: pub });
     this.device.id = paired.device;
+    if (this.info.engine === 'codex') this.device.engine = 'codex';
     this.acceptDescriptor(paired);
     this.saveRoutes();
     if (paired.admission) this.admission=paired.admission;
@@ -279,13 +285,17 @@ export class MobileClient {
     return { response, decode: (value, n) => openBox(device.keys.down, associated(epoch, method, action, id, n), value) };
   }
   async call(action, data = {}, options = {}) {
+    const device = this.device;
     const { response, decode } = await this.request(action, data, options);
-    return decode(await response.json(), 0);
+    const result = await decode(await response.json(), 0);
+    if ((action === 'device/restrict' || action === 'device/access') && result.tier && this.device === device)
+      this.device.tier = result.tier;
+    return result;
   }
   // P1 会话管理：都用同一套信封，这里只把参数名对齐。
   rename(session, title) { return this.call('session/rename', { session, title }); }
   search(query) { return this.call('session/search', { query }); }
-  fork(session, atSeq) { return this.call('session/fork', { session, ...(atSeq === undefined ? {} : { atSeq }) }); }
+  fork(session, atSeq, turnId) { return this.call('session/fork', { session, atSeq, turnId }); }
   queue(session, itemId, action) { return this.call('session/queue', { session, itemId, action }); }
   archive(session, archived = true) { return this.call('session/archive', { session, archived }); }
   pin(session, pinned = true) { return this.call('session/pin', { session, pinned }); }
@@ -389,11 +399,12 @@ export class MobileClient {
   async messages(session, { limit = 40, beforeSeq, throughSeq, signal, parent } = {}) {
     return this.call('session/messages', { session, limit, beforeSeq, throughSeq, ...(parent ? {parent} : {}) }, { signal });
   }
-  async send(session, text, messageId, images = [], modelSelection, mode = 'queue') {
+  async send(session, text, messageId, images = [], modelSelection, mode = 'queue', queueDraft, skills,expectedTurn) {
     // images: [{ mediaType, data(base64) }] —— 宿主把图片当 content 块收，不是附件接口。
     // modelSelection: { provider, model, reasoningEffort? } —— 手机换模型后随消息落库。
     return this.call('session/send', {
       session, text, messageId, mode,
+      ...(queueDraft ? {queueDraft} : {}), ...(skills?.length ? {skills} : {}), ...(expectedTurn ? {expectedTurn} : {}),
       ...(images.length ? { images } : {}),
       ...(modelSelection?.provider && modelSelection?.model ? { modelSelection } : {}),
     });

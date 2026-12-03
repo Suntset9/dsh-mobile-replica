@@ -6,6 +6,11 @@ export function shareImport({target, upload, append, notice}) {
   function show(files,text,claim) {
     if (box.open || active) {notice('请先处理当前导入');return;}
     const dest=target();
+    if (dest.textOnly && files.length) {
+      notice('当前 Codex 会话支持导入文字');
+      if (!text) { void claim?.(); return; }
+      files=[];
+    }
     item={files:[...files],text,claim,dest,saved:[]};
     summary.textContent=[dest.name,...files.map(f=>f.name),text].filter(Boolean).join('\n');
     progress.textContent='';

@@ -18,6 +18,22 @@ export function openMobileDb() {
 }
 
 export const ownerOf = (device) => (device?.host && device.id ? device.host + '/' + device.id : '');
+const orderRows = rows => rows.sort((a,b) => a.created - b.created || a.messageId.localeCompare(b.messageId));
+function claimNext(rows, now) {
+  const blocked = new Set();
+  for (const row of orderRows(rows)) {
+    if (blocked.has(row.session)) continue;
+    blocked.add(row.session);
+    if (!row.failed && !(row.until > now) && !(row.after > now))
+      return {...row, token:crypto.randomUUID(), until:now + 120000, attempts:(row.attempts || 0) + 1};
+  }
+}
+
+// Administrator tabs keep device state, drafts and deliveries in memory until
+// logout or navigation. Paired devices retain their cross-tab IndexedDB leases.
+export function tabDatabase() {
+  return {device:new Map(), rows:new Map()};
+}
 export function outbox(db) {
   function transaction(mode, action) {
     return new Promise((resolve, reject) => {
@@ -31,6 +47,14 @@ export function outbox(db) {
     });
   }
   function change(id, owner, transform) {
+    if (db.rows) {
+      const row = db.rows.get(id);
+      if (!row || row.owner !== owner) return;
+      const updated = transform(row);
+      if (updated === undefined) return;
+      if (updated === null) db.rows.delete(id); else db.rows.set(id, updated);
+      return true;
+    }
     return transaction('readwrite', (store, done) => {
       const op = store.get(id);
       op.onsuccess = () => {
@@ -45,33 +69,51 @@ export function outbox(db) {
     });
   }
   return {
-    put: (row) => transaction('readwrite', (store) => store.add(row)),
-    list: (owner) =>
+    put(row, composer) {
+      if (db.rows) {
+        if (db.rows.has(row.messageId)) throw new Error('消息已在发件箱');
+        if (composer && (db.device.get(composer.key)?.id || null) !== (composer.ref?.id || null))
+          throw new Error('草稿已变更，请重新打开会话');
+        db.rows.set(row.messageId, structuredClone(row));
+        if (composer?.previous) db.device.set(composer.key, structuredClone(composer.previous));
+        else if (composer) db.device.delete(composer.key);
+        return;
+      }
+      if (!composer) return transaction('readwrite', store => store.add(row));
+      // Hand off the edited draft and restore the previous composer atomically.
+      return new Promise((resolve,reject) => {
+        const tx = db.transaction(['device','outbox'],'readwrite');
+        const drafts = tx.objectStore('device');
+        const current = drafts.get(composer.key);
+        current.onsuccess = () => {
+          if ((current.result?.id || null) !== (composer.ref?.id || null)) { tx.abort(); return; }
+          tx.objectStore('outbox').add(row);
+          if (composer.previous) drafts.put(composer.previous,composer.key);
+          else drafts.delete(composer.key);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error('草稿已在另一个窗口变化，请重新打开会话'));
+      });
+    },
+    list: (owner) => db.rows ? orderRows([...db.rows.values()].filter(row => row.owner === owner)) :
       transaction('readonly', (store, done) => {
         const op = store.index('owner').getAll(owner);
         op.onsuccess = () =>
-          done(op.result.sort((a, b) => a.created - b.created || a.messageId.localeCompare(b.messageId)));
+          done(orderRows(op.result));
       }),
     claim(owner, now = Date.now()) {
+      if (db.rows) {
+        const next = claimNext([...db.rows.values()].filter(row => row.owner === owner), now);
+        if (next) db.rows.set(next.messageId, next);
+        return next;
+      }
       return transaction('readwrite', (store, done) => {
         const op = store.index('owner').getAll(owner);
         op.onsuccess = () => {
-          const blocked = new Set();
-          for (const row of op.result.sort(
-            (a, b) => a.created - b.created || a.messageId.localeCompare(b.messageId)
-          )) {
-            if (blocked.has(row.session)) continue;
-            blocked.add(row.session);
-            if (row.failed || row.until > now || row.after > now) continue;
-            const next = {
-              ...row,
-              token: crypto.randomUUID(),
-              until: now + 120000,
-              attempts: (row.attempts || 0) + 1,
-            };
+          const next = claimNext(op.result, now);
+          if (next) {
             store.put(next);
             done(next);
-            break;
           }
         };
       });
@@ -91,6 +133,11 @@ export function outbox(db) {
 }
 
 export async function deliverQueued(client, row) {
+  if (row.history) {
+    const {session} = await client.call('codex/history-edit', {...row.history,session:row.session,requestId:row.messageId,targetOnly:true});
+    const result = await deliverQueued(client, {...row,session,history:null});
+    return {...result,historySession:session};
+  }
   if (row.newChat) {
     if (row.initialModes) await client.newSession(row.cwd, row.newChat, row.initialModes);
     else await client.newSession(row.cwd, row.newChat);
@@ -105,5 +152,5 @@ export async function deliverQueued(client, row) {
     if (row.mode === 'steer')
       throw Object.assign(new Error('插话的原轮次可能已经结束，请核对后重新操作'), { status: 409 });
   }
-  return client.send(row.session, row.text, row.messageId, row.images, row.modelSelection, row.mode);
+  return client.send(row.session, row.text, row.messageId, row.images, row.modelSelection, row.mode, ...(row.skills?.length || row.expectedTurn ? [row.queueDraft,row.skills,row.expectedTurn] : row.queueDraft ? [row.queueDraft] : []));
 }

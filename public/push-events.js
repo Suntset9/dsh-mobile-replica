@@ -55,13 +55,14 @@ self.addEventListener('notificationclick', event => {
     await saveClick(sessionId,hostId).catch(() => {});
     const windows = (await self.clients.matchAll({ type:'window', includeUncontrolled:true })).filter(client => {
       const url = new URL(client.url);
-      return url.origin === self.location.origin && (/^\/m\/(?:index\.html|open\/session-[\w-]{1,100})?$/.test(url.pathname));
+      return url.origin === self.location.origin && (/^\/m\/(?:(?:index|computers)\.html|open\/session-[\w-]{1,100})?$/.test(url.pathname));
     });
     const client = windows.find(win=>win.focused) || windows.find(win=>win.visibilityState === 'visible') || windows[0];
     if (client) {
       try {
-        if (!sessionId) { await client.focus(); return; }
-        if (client.visibilityState === 'visible' && await handOff(client, sessionId, hostId)) { await client.focus(); return; }
+        const inChat = new URL(client.url).pathname !== '/m/computers.html';
+        if (inChat && !sessionId) { await client.focus(); return; }
+        if (inChat && client.visibilityState === 'visible' && await handOff(client, sessionId, hostId)) { await client.focus(); return; }
         const moved = await client.navigate(target.href);
         if (moved) { await moved.focus(); return; }
       } catch { /* A provisional iOS window may not yet be navigable or focusable. */ }

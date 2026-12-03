@@ -46,6 +46,8 @@ const layout = `
       <h2>网页后台</h2>
       <label class="gw-admin-consent"><input type="checkbox" data-field="admin-enabled">允许后台聊天</label>
       <p class="gw-hint" data-field="admin-account"></p>
+      <label class="gw-admin-consent" data-field="workspace-consent"><input type="checkbox" data-field="admin-workspace">完整工作台</label>
+      <p class="gw-hint" data-field="workspace-hint">授权同一账号使用这台电脑上的文件、终端和审批等工作台功能。</p>
       <p class="gw-error-text" data-field="admin-error" role="alert" hidden></p>
     </section>
     <section class="gw-section">
@@ -205,6 +207,7 @@ export function mountGateway(root) {
       latest = info;
       if (info.unavailable || !info.latest) throw new Error('GitHub 暂时不可用');
       ui.release.textContent = info.available ? '有新版 v'+info.latest+' ↗' : 'GitHub 发行版';
+      if(typeof info.url==='string' && /^https:\/\/github\.com\/Suntset9\/dsh-mobile-replica\/releases(?:$|\/)/.test(info.url))ui.release.href=info.url;
       ui.release.classList.toggle('gw-release-new', info.available);
       ui['check-state'].textContent = force
         ? (info.available ? '发现新版 v'+info.latest : '当前 v'+info.installed+'，没有可用更新') : '';
@@ -236,12 +239,19 @@ export function mountGateway(root) {
     status = data;renderUpdate();
     ui['admin-section'].hidden = !data.adminChat;
     if (data.adminChat) {
-      if (!savingConsent) ui['admin-enabled'].checked = data.adminChat.enabled;
+      if (!savingConsent) {
+        ui['admin-enabled'].checked = data.adminChat.enabled;
+        ui['admin-workspace'].checked = data.adminChat.scope === 'workspace';
+      }
+      ui['workspace-consent'].hidden = ui['workspace-hint'].hidden = !Object.hasOwn(data.adminChat,'scope');
       ui['admin-account'].textContent = '用 GitHub @' + data.adminChat.login + ' 登录管理后台后，可查看这台电脑的会话并收发消息。';
     }
-    ui['cert-row'].hidden=!!data.network?.automaticLanTls || !(data.network?.platform==='win32' && data.lanAddresses?.length);
+    const codex = data.service === 'codex-mobile';
+    ui.check.hidden = ui.release.hidden = codex && !data.canUpdate;
+    if (codex && standalone) document.title = '手机网关 · Codex';
+    ui['cert-row'].hidden=!!data.network?.automaticLanTls || !((codex || data.network?.platform==='win32') && data.lanAddresses?.length);
     ui.version.textContent = data.version ? 'v' + data.version : '';
-    ui.connection.textContent = [data.network?.label, data.network?.status].filter(Boolean).join(' · ') || '本机网关';
+    ui.connection.textContent = [data.network?.label, data.network?.status].filter(Boolean).join(' · ') || (codex ? 'Codex · 本机网关' : '本机网关');
     ui.dot.hidden = !data.network?.origin;
     const entry = data.phoneEntry || (data.network ? phoneEntry : '');
     ui['entry-row'].hidden = !entry; ui.entry.textContent = entry;
@@ -341,15 +351,17 @@ export function mountGateway(root) {
   ui['copy-code'].onclick = () => copy(pair?.code, '配对码');
   ui['copy-link'].onclick = () => copy(pair?.target, '配对链接');
   ui.retry.onclick = refresh;
-  ui['admin-enabled'].onchange = async () => {
-    const control = ui['admin-enabled'];
-    savingConsent = control.disabled = true;
+  ui['admin-workspace'].onchange = ui['admin-enabled'].onchange = async ({target}) => {
+    const workspace = target === ui['admin-workspace'] && target.checked;
+    const enabled = workspace || ui['admin-enabled'].checked;
+    savingConsent = ui['admin-enabled'].disabled = ui['admin-workspace'].disabled = true;
     ui['admin-error'].hidden = true;
-    try { await request('admin-chat', {enabled:control.checked}); }
+    try { await request('admin-chat', {enabled, scope:workspace ? 'workspace' : 'chat'}); }
     catch (error) {
-      control.checked = !!status?.adminChat?.enabled;
+      ui['admin-enabled'].checked = !!status?.adminChat?.enabled;
+      ui['admin-workspace'].checked = status?.adminChat?.scope === 'workspace';
       ui['admin-error'].textContent = error.message; ui['admin-error'].hidden = false;
-    } finally { savingConsent = control.disabled = false; await refresh(); }
+    } finally { savingConsent = ui['admin-enabled'].disabled = ui['admin-workspace'].disabled = false; await refresh(); }
   };
   void checkRelease(false);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); }, { signal: life.signal });

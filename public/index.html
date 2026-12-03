@@ -10,12 +10,13 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.8">
-  <script src="/m/heal.js?v=0.24.8"></script>
-  <script type="module" src="/m/app.js?v=0.24.8"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.9">
+  <script src="/m/heal.js?v=0.24.9"></script>
+  <script type="module" src="/m/app.js?v=0.24.9"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="m10 5-7 7 7 7m-7-7h18"/></symbol>
     <symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.4 13.7A8.6 8.6 0 0 1 10.3 3.6a8.7 8.7 0 1 0 10.1 10.1Z"/></symbol>
@@ -37,9 +38,11 @@
   <main>
     <!-- 配对页 -->
     <section id="pair" class="pair-card">
-      <div class="device-art" aria-hidden="true"><div class="mac"><i class="brand-whale"></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
+      <div class="device-art" aria-hidden="true"><div class="mac"><i class="brand-mark"></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
       <h1>连接到你的电脑</h1>
-      <p class="sub">在电脑的 DeepSeek Harness 中打开「手机网关」，点击「生成配对码」。</p>
+      <p id="pair-target" hidden></p>
+      <p id="pair-description" class="sub">在电脑上打开 Codex Mobile 的「手机配对」或 DeepSeek Harness 的「手机网关」，点「生成配对码」。</p>
+      <button id="target-retry" class="primary wide" type="button" hidden>重新连接所选服务</button>
       <button id="scan-pair" class="primary wide" type="button" aria-haspopup="dialog">扫码配对</button>
       <form id="pair-form">
         <label for="code">或输入配对码</label>
@@ -48,6 +51,8 @@
         <button type="button" class="ghost" id="cancel-pair" hidden>返回原电脑</button>
       </form>
       <button id="saved-computers" class="ghost wide" type="button" hidden>选择已配对的电脑</button>
+      <a class="fleet-entry" id="admin-back" href="/admin" hidden>返回管理后台</a>
+      <a class="fleet-entry" id="paired-manager" href="/m/computers.html">电脑管理</a>
       <dialog id="camera-pair" aria-labelledby="pair-camera-title">
         <header><h2 id="pair-camera-title">扫码配对</h2><button type="button" class="icon-button" id="pair-scan-close" aria-label="关闭扫码"><svg class="line-icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
         <video autoplay playsinline muted hidden></video>
@@ -69,18 +74,23 @@
           <h1><button id="title" type="button" title="重命名当前对话">新对话</button></h1>
           <div class="chat-status"><span id="chat-project" hidden></span><i id="dot"></i><span id="status" role="status">正在连接</span></div>
         </div>
-        <button id="open-more" class="icon-button" type="button" aria-label="当前会话操作" aria-haspopup="dialog"><span class="symbol dots-icon" aria-hidden="true"></span></button>
+        <div class="chat-actions">
+          <a id="back-to-admin" href="/admin" class="registry-back" aria-label="返回电脑管理" title="返回电脑管理" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-back"></use></svg><span>电脑管理</span></a>
+          <button id="open-more" class="icon-button" type="button" aria-label="当前会话操作" aria-haspopup="dialog"><span class="symbol dots-icon" aria-hidden="true"></span></button>
+        </div>
       </header>
+      <div id="chat-reconnect" hidden><span role="status"></span><button type="button" class="quiet small">重新连接</button></div>
+      <details id="chat-scope-note" hidden><summary>此电脑已授权聊天 · 查看权限</summary><p>要使用文件、终端和审批，请在这台电脑的「手机网关 → 网页后台」开启「完整工作台」。如果面板只有聊天开关，请先更新网关。</p></details>
       <div id="notification-return" hidden><button type="button"></button><button type="button" aria-label="忽略这条通知">×</button></div>
 
       <div class="conversation">
         <section id="thread" aria-label="消息记录" tabindex="0">
-          <div id="empty" class="empty"><span class="brand-whale" aria-hidden="true"></span><h2>DSH Mobile</h2></div>
+          <div id="empty" class="empty"><span class="brand-mark" aria-hidden="true"></span><h2 data-mobile-name>DSH Mobile</h2></div>
           <p id="history-hint" class="hint" role="status" hidden>手机保存的最近正文</p>
           <button id="older" class="older" type="button" hidden>读取更早的消息</button>
           <div class="sr" id="spoken-reply" role="status" aria-atomic="true"></div>
           <div id="messages" role="log" aria-live="off"></div>
-          <div id="draft" class="bubble assistant md" hidden></div>
+          <div id="draft" class="bubble assistant" hidden><span class="speaker">DSH</span><div id="draft-body" class="md"></div></div>
         </section>
         <button id="latest" class="latest" type="button" hidden><span aria-hidden="true">↓</span> 回到最新</button>
       </div>
@@ -104,6 +114,8 @@
         <form id="composer">
           <input id="image" type="file" accept="image/*" multiple hidden>
           <input id="file" type="file" hidden>
+          <div id="codex-skills" aria-label="已选技能" hidden></div>
+          <div id="queue-draft" hidden></div>
           <div id="pending" class="pending" hidden></div>
           <label class="sr" for="text">消息</label>
           <textarea aria-controls="references" aria-autocomplete="list" id="text" rows="1" placeholder="发消息…" maxlength="12000"></textarea>
@@ -123,7 +135,7 @@
 
   <dialog id="drawer" class="list-sheet" aria-labelledby="drawer-title">
     <header class="list-head">
-      <h2 id="drawer-title"><span class="brand-whale" aria-hidden="true"></span>DSH Mobile<span class="sr"> 对话列表</span></h2>
+      <h2 id="drawer-title"><span class="brand-mark" aria-hidden="true"></span><span data-mobile-name>DSH Mobile</span><span class="sr"> 对话列表</span></h2>
       <div class="drawer-actions">
         <button id="close" class="icon-button round-tool" type="button" aria-label="关闭对话列表" title="收起侧栏" autofocus><svg class="line-icon" aria-hidden="true"><use href="#i-panel"></use></svg></button>
         <button id="theme" data-theme-control class="icon-button round-tool" type="button" aria-label="主题"><svg class="line-icon" aria-hidden="true"><use href="#i-sun"></use></svg></button>
@@ -155,6 +167,7 @@
       </div>
     </div>
     <label class="search-field" id="drawer-search" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    <a class="fleet-entry" href="/m/computers.html"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg>电脑管理<span aria-hidden="true">›</span></a>
     <nav id="other-computers" aria-label="其他已配对的电脑" hidden></nav>
     <div class="device-row">
       <button id="drawer-computer-picker" type="button" aria-haspopup="dialog" title="切换电脑"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的电脑</span></button>

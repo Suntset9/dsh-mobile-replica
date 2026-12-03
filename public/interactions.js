@@ -1,4 +1,6 @@
+import { toolForm } from './codex-form.js';
 import { ask } from './text-input.js';
+import { renderCodexQueue } from './codex-queue.js';
 import { renderMarkdown } from './markdown.js?v=0.16.0-ui.1';
 
 function element(tag, text, className) {
@@ -17,23 +19,27 @@ export function questionCards(container, submit, dialog) {
     const entry = id ? forms.get(id) : [...forms.values()].find(row => row.plan);
     if (!entry?.plan || (dialog.open && active === entry.id)) return;
     active = entry.id;
+    dialog.querySelector('h2').textContent = entry.codexPlan ? '计划' : '评审计划';
     if (content.firstElementChild !== entry.form) content.replaceChildren(entry.form);
     if (!dialog.open) dialog.showModal();
     dialog.querySelector('h2').focus({preventScroll:true});
   }
   dialog.querySelector('#plan-later').onclick = () => dialog.close();
   function formFor(item) {
+    if(item.form) return toolForm(item,submit);
     const form = element('form', '', 'interaction-card');
-    const plan = item.questions.some(q => q.intent?.kind === 'plan-review');
+    const codexPlan = item.questions.some(q => q.intent?.kind === 'codex-plan');
+    const plan = codexPlan || item.questions.some(q => q.intent?.kind === 'plan-review');
     const body = plan ? element('div', '', 'review-body') : form;
     if (plan) form.append(body);
-    else form.append(element('h3', 'DSH 有问题想问你'));
+    else form.append(element('h3', '等待你回答'));
     const read = item.questions.map(q => {
       const field = element('fieldset');
       field.append(element('legend', q.question));
-      if (q.detail) {
+      const planText = codexPlan ? q.intent.planText : q.detail;
+      if (planText) {
         const detail = element('div', '', 'md review-detail');
-        detail.innerHTML = renderMarkdown(q.detail);
+        detail.innerHTML = renderMarkdown(planText);
         field.append(detail);
       }
       const review = q.intent?.kind === 'plan-review';
@@ -51,9 +57,9 @@ export function questionCards(container, submit, dialog) {
       });
       const custom = element('textarea');
       custom.rows = 2; custom.maxLength = 12000;
-      custom.placeholder = review ? '修改意见（选填）' : '输入你的回答或补充';
+      custom.placeholder = codexPlan ? '告诉 Codex 需要如何修改' : review ? '修改意见（选填）' : '输入你的回答或补充';
       custom.setAttribute('aria-label', custom.placeholder);
-      if (review) {
+      if (review || codexPlan) {
         custom.oninput = () => {
           if (custom.value.trim()) {
             const revise = choices.find(input => input.value !== q.intent.approve);
@@ -69,9 +75,9 @@ export function questionCards(container, submit, dialog) {
       if (!review) {
         skip.type = 'checkbox';
         const label = element('label', '', 'question-option');
-        label.append(skip, element('span', '跳过此题')); field.append(label);
+        label.append(skip, element('span', codexPlan ? '跳过此计划' : '跳过此题')); field.append(label);
         skip.onchange = () => {
-          custom.disabled = skip.checked;
+          custom.disabled = skip.checked || (codexPlan && choices.some(c => c.checked && c.value === q.intent.approve));
           for (const choice of choices) choice.disabled = skip.checked;
         };
       }
@@ -80,12 +86,13 @@ export function questionCards(container, submit, dialog) {
         if (skip.checked) return { id: q.id, selected: [] };
         const selected = choices.filter(input => input.checked).map(input => input.value);
         const text = custom.disabled ? '' : custom.value.trim();
+        if (codexPlan && selected.length && selected[0] !== q.intent.approve && !text) throw new Error('请填写要修改的内容');
         if (review && !selected.length) throw new Error('请选择批准计划或继续修改');
         if (!review && !selected.length && !text) throw new Error('请回答每一道题');
         return { id: q.id, selected, ...(text ? { custom: text } : {}) };
       };
     });
-    const button = element('button', plan ? '提交评审' : '提交回答', 'quiet');
+    const button = element('button', codexPlan ? '确认选择' : plan ? '提交评审' : '提交回答', 'quiet');
     const status = element('p', '', 'hint');
     status.setAttribute('role', 'status');
     if (plan) {
@@ -98,12 +105,12 @@ export function questionCards(container, submit, dialog) {
       catch (error) { status.textContent = error.message; }
       finally { button.disabled = false; }
     };
-    const trigger = plan ? element('button', '查看待评审计划', 'review-entry') : form;
+    const trigger = plan ? element('button', codexPlan ? '查看待确认计划' : '查看待评审计划', 'review-entry') : form;
     if (plan) {
       trigger.type = 'button'; trigger.setAttribute('aria-haspopup','dialog');
       trigger.onclick = () => openPlan(item.id);
     }
-    return {id:item.id, form, trigger, plan};
+    return {id:item.id, form, trigger, plan, codexPlan};
   }
   return {
     revealPlan() {
@@ -131,13 +138,16 @@ export function questionCards(container, submit, dialog) {
   };
 }
 
-export function renderQueue(container, items, change) {
+export function renderQueue(container, items, change, take, extra) {
+  if (renderCodexQueue(container,items,change,take,extra)) return;
   container.replaceChildren();
   container.hidden = !items.length;
   for (const item of items) {
     const row = element('div', '', 'queued-row');
     const title = item.target === 'next-step' ? '等待插话' : '已排队';
     row.append(element('span', title + ' · ' + (item.text || '图片')));
+    container.append(row);
+    if (item.readOnly) continue;
     const action = (label, fn) => {
       const button = element('button', label, 'quiet small');
       button.type = 'button';
@@ -150,6 +160,5 @@ export function renderQueue(container, items, change) {
       if (text) return change(item.id, { kind: 'edit', content: [{ type: 'text', text }] });
     });
     action('撤回', () => change(item.id, { kind: 'remove' }));
-    container.append(row);
   }
 }

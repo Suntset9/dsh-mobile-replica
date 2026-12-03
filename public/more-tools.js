@@ -1,5 +1,5 @@
 import { ask } from './text-input.js';
-import { isLanOrigin } from './computer-routes.js';
+import { isLanOrigin, publicLanRoute } from './computer-routes.js';
 import { zipFiles } from './archive.js';
 const row = (label, run, hint) => ({ label, run, hint });
 const bytes = (value) => Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
@@ -480,6 +480,13 @@ export function moreTools({
     ]);
   }
   function services() {
+    const certificate = async () => {
+      const {lanCertificate} = await client.call('routes/list',{lanCertificate:true});
+      if (!lanCertificate) throw new Error('请在电脑的手机网关中导出局域网证书');
+      download(new Blob([bytes(lanCertificate)],{type:'application/pkix-cert'}),'Codex-Mobile-LAN.cer');
+    };
+    const automaticTls = client.info?.capabilities?.automaticLanTls || client.entries.some(e => publicLanRoute(e.origin));
+    const certRows = !automaticTls && client.info?.capabilities?.lanCertificate ? [row('下载这台电脑的局域网证书',certificate)] : [];
     const change = async origin => {
       let blockedByPage = false;
       const policyViolation = event => {
@@ -497,8 +504,9 @@ export function moreTools({
         sheet('局域网连接未成功',[
           {label:reason,hint:origin},
           row('打开局域网检测页',()=>window.open(origin+'/api/m/v1/health','_blank','noopener,noreferrer')),
+          ...(!automaticTls && certRows.length ? [{label:'旧版局域网入口使用这台电脑签发的证书。'}] : []),
           row('自动选择可用线路',()=>change('')),
-          row('重试局域网',()=>change(origin)), row('返回线路列表',services)
+          ...certRows, row('重试局域网',()=>change(origin)), row('返回线路列表',services)
         ]);
         return;
       } finally { window.removeEventListener('securitypolicyviolation',policyViolation); }

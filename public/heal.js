@@ -1,5 +1,7 @@
 // Preserve the scope, active document and push subscription while a complete shell is staged.
-if ('serviceWorker' in navigator) {
+if (location.pathname === '/admin/conversation') {
+  document.documentElement.dataset.chatAccess = 'admin';
+} else if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/m/sw.js',{scope:'/m/',updateViaCache:'none'}).then(registration => {
     if (registration.active) registration.update().catch(() => {});
     let checked = Date.now();

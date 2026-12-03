@@ -1,11 +1,19 @@
-import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
+import { adminWorkspace } from './admin-workspace.js';
+import { preparePhoto, photoTray, maxPhotos } from './chat-photos.js';
+import { messageBubble, deepseekActivity } from './chat-content.js';
+import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
+import { actionSheet, composeViewport, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.22.0';
 import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
-import { openMobileDb, outbox, ownerOf } from './outbox.js';
+import { codexTools } from './codex-tools.js';
+import { queueComposer } from './queue-composer.js';
+import { codexUserText } from './codex-message.js';
+import { codexTranscript } from './codex-transcript.js';
+import { openMobileDb, outbox, ownerOf, tabDatabase } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.22.0';
 import { markdownView } from './markdown-controls.js?v=0.16.0-ui.1';
@@ -14,18 +22,26 @@ import { saveHistory, historyKey, clearHistory } from './offline-history.js';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
-import { questionCards, renderQueue } from './interactions.js?v=0.21.4';
+import { questionCards, renderQueue } from './interactions.js?v=codex-0.1.7';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
-import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, validAdmission, validReader } from './computer-routes.js';
+import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, tokenPattern, validAdmission, validReader } from './computer-routes.js';
 import { computerPushRegistration, removeComputerPush } from './push-registration.js';
 import { bindPairCamera } from './pair-camera.js';
 import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
+import { managerPath, syncOwnedFleet } from './computer-fleet.js';
 
 const $ = id => document.getElementById(id);
-const client = new MobileClient();
+const admin = adminWorkspace();
+const client = admin?.client || new MobileClient();
+const localStorage = admin?.storage || window.localStorage;
+const sessionStorage = admin?.storage || window.sessionStorage;
+const chatOnly = () => !!admin && client.scope !== 'workspace';
+let adminAccess;
 bindPairCamera($('camera-pair'),$('scan-pair'),$('code'));
 let db, current, chats = [], stream, noticeTimer, busy = false, sending = false, authGeneration = 0;
+let pairingFromManager = false;
+let registryTarget = location.pathname === '/admin/chat' ? new URLSearchParams(location.hash.slice(1)) : null;
 let historyWindow = new HistoryWindow();
 let loadingPage = null, nativeStats=null, statsRead=0;
 const drafts = new Map();
@@ -50,16 +66,79 @@ async function listedChats(remote, owner) {
 }
 const viewer = imageViewer($('viewer'), $('viewer-img'), $('thread'));
 const markdown = markdownView($('chat'), notice);
-const toolbars = messageTools({client, chat: () => current, fork: openBranch, save:(chat,message)=>ops.saveReply(chat,message), notice, failed});
+const toolbars = messageTools({client, chat: () => current, fork: openBranch, history: historyAction, save:(chat,message)=>ops.saveReply(chat,message), notice, failed});
 const modelWrites = new Map();
 let lastModelCatalog;
 const modelPopup = modelPicker({current: () => current, cached: cachedPickerCatalog, read: readPickerCatalog, apply: chooseModel, providerOptions:p=>ops.providerOptions(p).catch(failed),
-  hasProviderOptions:async provider=>(await client.call('preferences/list',{provider})).items.length>0});
+  hasProviderOptions:async provider=>client.engine!=='codex' && (await client.call('preferences/list',{provider})).items.length>0});
 const modePicker = composerModes({client,chat:()=>current,createDraft:()=>createChat(), failed,
   hasTurn:()=>busy || historyWindow.rows.some(row=>row.role==='user' || row.role==='assistant'),
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
+const activity = deepseekActivity($('messages'), markdown, {
+  inspectCommand:id=>ops.step(id).catch(failed), showChildren:()=>nativeTools.children().catch(failed),
+});
 const timeline = messageScroll($('thread'), $('latest'));
+const transcript = codexTranscript($('messages'), {
+  markdown, renderComment:renderAssistantBody, reading:timeline.hold,
+  inspectCommand:id=>ops.step(id).catch(failed), showChildren:()=>nativeTools.children().catch(failed),
+});
 const { show: openSheet, whileCurrent: onSheet, dismiss: closeSheet } = actionSheet($('sheet'), $('sheet-title'), $('sheet-list'), $('sheet-back'), $('sheet-close'), failed);
+let activeCodexTurn=null, nextMode=null, keepUnread='';
+const draftSkills=new Map();
+const scopeKey=(id=current?.id)=>JSON.stringify([ownerOf(client.device),id]);
+const modeKey=()=> 'codex-follow-up:'+ownerOf(client.device);
+function responseMode() { return localStorage.getItem(modeKey())==='steer'?'steer':'queue'; }
+function chooseResponseMode() {
+  openSheet('回复时发送消息',[['queue','排队，下一轮发送'],['steer','引导当前回复']].map(([value,label])=>({
+    label,selected:responseMode()===value,run:()=>{localStorage.setItem(modeKey(),value);controls();}
+  })));
+}
+function skillDraft() {
+  const key=scopeKey();
+  if(!draftSkills.has(key)) {
+    try { draftSkills.set(key,JSON.parse(sessionStorage.getItem('codex-skills:'+key) || '[]')); }
+    catch {draftSkills.set(key,[]);}
+  }
+  return draftSkills.get(key);
+}
+function setSkillDraft(rows,key=scopeKey()) {
+  draftSkills.set(key,rows);
+  if(rows.length) sessionStorage.setItem('codex-skills:'+key,JSON.stringify(rows));else sessionStorage.removeItem('codex-skills:'+key);
+  if(key===scopeKey()){paintSkills();controls();}
+}
+function paintSkills() {
+  const tray=$('codex-skills'), rows=client.engine==='codex'?skillDraft():[];
+  tray.replaceChildren();tray.hidden=!rows.length;
+  for(const s of rows) {
+    const b=document.createElement('button');b.className='quiet small';b.type='button';b.textContent='$'+s.name+' ×';
+    b.setAttribute('aria-label','移除技能 '+s.name);b.onclick=()=>setSkillDraft(rows.filter(r=>r.key!==s.key));tray.append(b);
+  }
+}
+function openNativeSide(session,title,parent) {
+  closeSheet();sidebar.dismissOverlay();
+  select({id:session,title:title || '侧边聊天',cwd:parent.cwd,desktopChat:session.startsWith('session-codex-'),sideParent:{id:parent.id,title:parent.title,cwd:parent.cwd,desktopChat:parent.desktopChat}});
+}
+const nativeTools = codexTools({client,chat:()=>current,sheet:openSheet,onSheet,notice,
+  openSide:openNativeSide,queueMode:chooseResponseMode,chooseSkill(s) {
+    if(!current) select(pendingChat(state.workspace));
+    const old=skillDraft();if(!old.some(r=>r.key===s.key)) setSkillDraft([...old,{key:s.key,name:s.name}]);
+    closeSheet();$('text').focus();
+  },projects:()=>state.workspaces,refresh:async()=>{await loadWorkspaces();await refreshList();},
+  async findItem(id,load=false) {
+    const selector='[data-codex-item="'+CSS.escape(id)+'"]',window=historyWindow;
+    let item=$('messages').querySelector(selector);
+    while(!item && load && window===historyWindow && window.older && $('sheet').open) {
+      const before=window.older.beforeSeq;
+      await onSheet(loadOlder());
+      item=$('messages').querySelector(selector);
+      if(before===window.older?.beforeSeq)break;
+    }
+    if(!item)return false;
+    closeSheet();timeline.hold();transcript.reveal(item);item.scrollIntoView({block:'center'});return true;
+  },
+});
+const available = action => (!admin || client.allows(action)) && (client.engine !== 'codex' || nativeTools.supported(action));
+const toolsMenu = () => client.engine === 'codex' ? nativeTools.menu() : ops.menu();
 function notice(message, sticky) {
   clearTimeout(noticeTimer);
   const toast = $('notice');
@@ -68,8 +147,8 @@ function notice(message, sticky) {
   if (message && !sticky) noticeTimer = setTimeout(() => { toast.hidden = true; }, 4500);
 }
 function placeNotice() {
-  const activeDialog = document.activeElement?.closest('dialog[open]');
-  const target = activeDialog || [...document.querySelectorAll('dialog[open]')].at(-1) || document.querySelector('main');
+  const activeDialog = document.activeElement?.closest('dialog:modal');
+  const target = activeDialog || [...document.querySelectorAll('dialog:modal')].at(-1) || document.querySelector('main');
   if ($('notice').parentElement !== target) target.append($('notice'));
 }
 document.addEventListener('close', placeNotice, true);
@@ -79,11 +158,17 @@ function status(text, live = false) {
   if ($('drawer').open) paintDevice();
 }
 function view(paired) {
-  if (!paired) { modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
+  setChatEngine(paired ? client.engine : 'dsh');
+  if (!paired) { queueEditor.detach(); modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
   if (!paired) for (const modal of document.querySelectorAll('dialog[open]')) modal.close();
-  $('pair').hidden = paired; $('chat').hidden = !paired; $('menu').hidden = !paired;
+  $('pair').hidden = paired; $('chat').hidden = !paired; $('menu').hidden = !paired; sidebar.enable(paired);
 }
 function identity(action, value, key = 'current') {
+  if (admin) {
+    if (action === 'put') db.device.set(key,structuredClone(value));
+    if (action === 'delete') db.device.delete(key);
+    return Promise.resolve(action === 'get' ? structuredClone(db.device.get(key)) : undefined);
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction('device', action === 'get' ? 'readonly' : 'readwrite');
     const store = tx.objectStore('device');
@@ -95,7 +180,10 @@ function identity(action, value, key = 'current') {
     tx.onabort = tx.onerror = () => reject(tx.error || new Error('此浏览器无法保存配对身份'));
   });
 }
-const hosts = () => listComputers(db);
+const hosts = () => admin ? Promise.resolve(client.device ? [client.device] : []) : listComputers(db);
+function syncFleet() {
+  if (!admin && db && navigator.onLine) void syncOwnedFleet(db).catch(() => { /* Retry on reconnect or in computer management. */ });
+}
 function computerName(entry, list) {
   const short = hostOf(entry).slice(0, 6);
   if (!entry?.label) return '电脑 · ' + short;
@@ -120,11 +208,13 @@ async function switchHost(entry, verified, fromNotification = false) {
   }
   if (serial !== switchSerial) return;
   await saveComputer(db, entry, { select: true, paired: !!verified });
+  if (verified) syncFleet();
   if (serial !== switchSerial) return;
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
   if ($('workspace-add').open) $('workspace-add').close();
+  queueEditor.detach();
   webPushActive = false; authGeneration++; stream?.abort(); current = null; chats = [];
-  client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
+  client.info=null; renderApprovals([]); ops.clearImages(); $('messages').replaceChildren(); clearDraft(); clearLocalDrafts(); sessionStorage.removeItem('replica-session');
   state.workspace = null; state.workspaces = []; state.defaultId = null;
   client.loadRoutes(entry.host);
   client.generation++; client.probe=null;
@@ -139,6 +229,7 @@ async function switchHost(entry, verified, fromNotification = false) {
   notice('已切到 ' + (entry.label || String(hostOf(entry)).slice(0, 8) + '…'));
 }
 async function hostSheet() {
+  if (admin) { location.assign('/admin'); return; }
   const list = await onSheet(hosts());
   const rows = list.map((entry, i) => ({
     group: i === 0 ? '本图标已配对 ' + list.length + ' 台' : undefined,
@@ -147,6 +238,7 @@ async function hostSheet() {
     selected: hostOf(entry) === hostOf(client.device),
     run: () => switchHost(entry),
   }));
+  rows.push({label:'电脑管理',hint:'查看全部服务状态',run:()=>location.assign(managerPath)});
   rows.push({ group: '这台手机', icon: '＋', label: '再连一台电脑', hint: '扫码配对或输入配对码', run: async () => {
     if (client.device) await saveComputer(db, client.device);
     void syncComputer().catch(()=>{});
@@ -158,7 +250,7 @@ async function hostSheet() {
   openSheet('选择连接的电脑', rows);
 }
 
-const pairingChanges = globalThis.BroadcastChannel && new BroadcastChannel('replica-pairings');
+const pairingChanges = !admin && globalThis.BroadcastChannel && new BroadcastChannel('replica-pairings');
 async function leaveRemovedComputer(host, id, savedSelection) {
   const selected = client.device || savedSelection;
   if (hostOf(selected) !== host || selected?.id !== id) return false;
@@ -189,6 +281,7 @@ async function removeHostSheet() {
         if (!confirm('从此主屏幕移除「' + name + '」（编号 ' + short + '）？\n\n将清除它在本机的配对、离线缓存、草稿和待发消息。电脑上的会话会保留。'))
           return removeHostSheet();
         const remaining = await removeComputer(db, device, {forgetLocally: true});
+        syncFleet();
         await removeComputerPush(navigator.serviceWorker,host).catch(()=>{});
         try {
           localStorage.removeItem('replica-routes:' + host);
@@ -209,7 +302,12 @@ async function removeHostSheet() {
     };
   }));
 }
+const reportedComputers = new Set();
 async function syncComputer() {
+  if (admin) {
+    if (!chatOnly()) { await client.refreshRoutes(); paintDevice(); }
+    return;
+  }
   const device=client.device;
   const value=await client.refreshRoutes();
   if (!value || device!==client.device) return;
@@ -219,7 +317,18 @@ async function syncComputer() {
     device.directoryEnrolled=true;
   }
   if (device!==client.device || !validReader(device.discovery)) return;
+  if (validAdmission(value.admission) && value.admission.parent === device.discovery.id &&
+      value.label && !reportedComputers.has(device.discovery.id)) {
+    const slot = device.discovery.id;
+    reportedComputers.add(slot);
+    void fetch(directoryOrigin + directoryPath + slot + '/identity', {
+      method:'POST', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(6000),
+      headers:{Authorization:'Bearer ' + value.admission.token,'Content-Type':'application/json'},
+      body:JSON.stringify({fingerprint:device.host, name:value.label.replace(/\s*·\s*Codex$/i,''),engine:client.info?.engine === 'codex' ? 'codex' : 'dsh'}),
+    }).then(response => { if (!response.ok) reportedComputers.delete(slot); }).catch(()=>reportedComputers.delete(slot));
+  }
   await saveComputer(db,device);
+  syncFleet();
   if (device!==client.device) return;
   paintDevice();
   if (device.directoryEnrolled) return;
@@ -260,6 +369,7 @@ async function forget(expected) {
   if (previous && db) {
     clearHistory(db, ownerOf(previous));
     await removeComputer(db, previous);
+    syncFleet();
   }
   if (active !== client.device) return;
   resetCurrentComputer();
@@ -273,9 +383,9 @@ function resetCurrentComputer() {
   state.workspace = null; state.workspaces = []; state.defaultId = null;
   renderApprovals([]); ops.clearImages();
   sessionStorage.removeItem('replica-pending'); sessionStorage.removeItem('replica-session');
-  $('messages').replaceChildren(); $('draft').textContent = ''; $('draft').hidden = true; $('text').value = '';
+  transcript.select(''); $('messages').replaceChildren(); clearDraft(); $('text').value = '';
   $('cancel-pair').hidden = true;
-  if ($('drawer').open) $('drawer').close();
+  sidebar.dismissOverlay();
   view(false); status('');
 }
 // 网关版本比手机壳旧时，新路由一律 404「接口不存在」。这句人话比原始报错有用得多。
@@ -286,6 +396,10 @@ function explain(error) {
   return error?.message || String(error);
 }
 async function failed(error) {
+  if (admin && error.name !== 'AbortError') {
+    if (error.status === 401 || error.status === 403) void adminAccess?.check(true);
+    notice(explain(error)); return;
+  }
   if (error.name === 'AbortError') return;
   if (error.status !== 401 || !error.requestOwner) { notice(explain(error)); return; }
   const device = client.device;
@@ -310,20 +424,36 @@ async function failed(error) {
   return check.promise;
 }
 let checkingPair;
+let stopping;
 function controls() {
   const send = $('send');
-  send.disabled = sending || !!photoBatch || !client.device?.id || !($('text').value.trim() || pendingPhotos.length);
-  $('composer').classList.toggle('is-busy', busy);
-  $('send').setAttribute('aria-label', busy ? '排队发送' : '发送');
-  $('send').title = busy ? '排队发送' : '发送';
-  send.querySelector('.send-icon').hidden = busy;
-  send.querySelector('.queue-label').hidden = !busy;
-  $('steer').hidden = !busy || !current;
-  $('steer').disabled = $('send').disabled || !navigator.onLine;
-  $('image').disabled = sending || !!photoBatch;
+  const readOnly = !!current?.readOnly;
+  $('text').readOnly = readOnly || queueEditor.locked || (sending && queueEditor.managesDraft);
+  $('text').placeholder = readOnly && current?.archived ? '取消归档后可继续对话' :
+    readOnly ? '桌面会话历史仅供查看' : '发消息…';
+  $('model-chip').disabled = readOnly || (current?.desktopChat && !available('session/select-model'));
+  const hasInput = !!($('text').value.trim() || pendingPhotos.length || queueEditor.attached || (client.engine==='codex' && skillDraft().length));
+  send.disabled = readOnly || queueEditor.locked || sending || !!photoBatch || !client.device?.id || !hasInput;
+  const codex = client.engine === 'codex';
+  const canStop = busy && current && (!current.desktopChat || available('session/stop'));
+  const showStop = canStop && (!codex || !hasInput);
+  const queueLabel = busy && !codex;
+  $('plus').hidden = !chatOnly() && !available('codex/image');
+  $('operations').hidden = !available('codex/progress');
+  $('ws-add').hidden = !available('workspace/register');
+  $('extensions').hidden = $('selfcheck').hidden = codex;
+  send.hidden = readOnly || (codex && showStop);
+  $('composer').classList.toggle('is-busy', busy && !codex);
+  send.title = queueLabel ? '排队发送' : '发送';
+  send.setAttribute('aria-label', send.title);
+  send.querySelector('.send-icon').hidden = queueLabel;
+  send.querySelector('.queue-label').hidden = !queueLabel;
+  $('steer').hidden = readOnly || codex || !busy || !current || !!client.info?.capabilities?.nativeQueue;
+  $('steer').disabled = send.disabled || !navigator.onLine;
+  $('image').disabled = sending || queueEditor.locked || !!photoBatch;
   $('new').disabled = sending || creatingChat;
-  $('stop').hidden = !busy || !current;
-  $('stop').disabled = false;
+  $('stop').hidden = readOnly || !showStop;
+  $('stop').disabled = !!stopping && stopping.chat === current?.id && stopping.owner === ownerOf(client.device);
 }
 // 宿主没在 5 秒内确认中断：放行继续发送，但正文上留痕，避免把「还在跑」当成「已停止」。
 function markUnconfirmed() {
@@ -334,7 +464,7 @@ function markUnconfirmed() {
 }
 
 // 流式正文：整段重绘 Markdown 太贵，攒到下一帧再画一次。
-let draftText = '';
+let draftText = '', draftPhase = null;
 let draftFrame = 0;
 let draftTimer = 0;
 function paintDraft() {
@@ -343,7 +473,9 @@ function paintDraft() {
     draftTimer = 0;
     draftFrame = requestAnimationFrame(() => {
       draftFrame = 0;
-      markdown.render($('draft'), draftText, 'draft');
+      const inline = client.engine === 'codex' && transcript.draft(draftText,draftPhase,activeCodexTurn);
+      $('draft').hidden = !draftText || inline;
+      if (!inline) markdown.render($('draft-body'), draftText, 'draft');
       timeline.update();
     });
   }
@@ -351,121 +483,15 @@ function paintDraft() {
   if (draftText.length > 20000) draftTimer = setTimeout(scheduleFrame, 180);
   else scheduleFrame();
 }
-// 一轮对话只允许一个执行链盒子：思考与步骤都往同一个 run-body 里塞。
-// 之前靠「事后扫描相邻节点」折叠，一旦流式顺序是 文本→步骤→文本→步骤，
-// 就会在中间断开，页面上留下散落的 ✓ 行和思考块。改成「往同一个桶里追加」，
-// 顺序怎么交错都不会散。
-let openRun = null;
-function runTarget() {
-  if (!openRun) {
-    const box = document.createElement('details');
-    box.className = 'run';
-    const body = document.createElement('div');
-    body.className = 'run-body';
-    box.append(document.createElement('summary'), body);
-    $('messages').append(box);
-    openRun = { box, body, startedAt: turnStarted };
-    summarizeRun(box, openRun.startedAt);
-  }
-  return openRun;
-}
-function closeRun() {
-  if (!openRun) return;
-  summarizeRun(openRun.box, openRun.startedAt);
-  openRun = null;
-}
-
-// 流式思考：攒成一段放进可折叠区，不占正文位置。
-let thinkText = '';
-let thinkBox = null;
-function liveThink(text) {
-  thinkText += text;
-  if (!thinkBox) {
-    thinkBox = document.createElement('details');
-    thinkBox.className = 'think live';
-    const summary = document.createElement('summary');
-    summary.textContent = '正在思考…';
-    thinkBox.append(summary, document.createElement('div'));
-    thinkBox.querySelector('div').className = 'md';
-    runTarget().body.append(thinkBox);
-  }
-  markdown.render(thinkBox.querySelector('div'), thinkText, 'live-thinking');
-}
-function resetThink() { thinkText = ''; thinkBox = null; markdown.forget('live-thinking'); }
 function clearDraft() {
-  draftText = '';
+  draftText = ''; draftPhase = null;
+  if (client.engine === 'codex') transcript.draft('',null,null);
   clearTimeout(draftTimer); draftTimer = 0;
   cancelAnimationFrame(draftFrame); draftFrame = 0;
   markdown.forget('draft');
-  const draft = $('draft');
-  draft.textContent = '';
-  draft.hidden = true;
+  $('draft-body').replaceChildren();
+  $('draft').hidden = true;
 }
-// 工具行按 callId 配对：先到的「调用」建行，后到的「结果」把状态补上。
-const stepRows = new Map();
-// 本轮开始时间：收起执行链时算「用时」。
-let turnStarted = 0;
-function stepRow(message) {
-  // 头部就带第一行摘要：手机上「有没有输出」是最常看的信息，不该再点两下才知道。
-  let row = message.callId ? stepRows.get(message.callId) : undefined;
-  if (!row) {
-    row = document.createElement('div');
-    row.className = 'step';
-    const head = document.createElement('button');
-    head.className = 'step-head';
-    const detail = document.createElement('pre');
-    detail.className = 'step-detail';
-    detail.hidden = true;
-    if (message.callId) {
-      const more=document.createElement('button'); more.type='button'; more.className='quiet small'; more.textContent='完整参数与结果';
-      more.onclick=()=>ops.step(message.callId).catch(failed);row.append(more);
-    }
-    head.addEventListener('click', () => { detail.hidden = !detail.hidden; row.classList.toggle('open', !detail.hidden); });
-    row.prepend(head, detail);
-    runTarget().body.append(row);
-    if (message.callId) stepRows.set(message.callId, row);
-    row.dataset.started = '1';
-  }
-  const head = row.querySelector('.step-head');
-  const detail = row.querySelector('.step-detail');
-  const name = message.name || row.dataset.name || '工具';
-  row.dataset.name = name;
-  if (message.phase === 'end') {
-    row.classList.toggle('failed', Boolean(message.isError));
-    row.dataset.state = message.isError ? '失败' : '完成';
-    if (message.brief) detail.textContent = message.brief;
-  } else if (message.brief) {
-    detail.textContent = message.brief;
-  }
-  const state = row.dataset.state || '运行中';
-  // 结果行如果配对不上调用行（对话窗口截断在调用之后），名字就是空的，给个兜底标题
-  const label = name || (message.phase === 'end' ? '工具输出' : '工具');
-  head.textContent = (row.classList.contains('failed') ? '✗ ' : message.phase === 'end' ? '✓ ' : '▸ ') + label + ' · ' + state;
-  detail.hidden = !row.classList.contains('open');
-  return row;
-}
-// 手机屏幕放不下二十行工具输出：一轮的思考与执行折成一行，点开才看明细。
-// 文案对齐桌面 App 的「执行了…· 已完成，用时 1 分 42 秒」。
-// 摘要从 box 里的真实内容重算 —— 合并后要跟着变，不能沿用旧数字。
-function summarizeRun(box, startedAt = 0, running = false) {
-  const body = box.querySelector('.run-body');
-  const steps = body.querySelectorAll('.step').length;
-  const thoughts = body.querySelectorAll('.think').length;
-  const failed = body.querySelectorAll('.step.failed').length;
-  const parts = [];
-  if (steps) parts.push('执行了 ' + steps + ' 个步骤');
-  if (thoughts) parts.push('含思考');
-  if (!steps && !thoughts) parts.push('过程');
-  parts.push(running ? '进行中' : '已完成');
-  if (failed) parts.push('其中 ' + failed + ' 步失败');
-  const mark = Number(box.dataset.startedAt || startedAt || 0);
-  if (mark) {
-    const seconds = Math.max(1, Math.round((Date.now() - mark) / 1000));
-    parts.push(seconds >= 60 ? '用时 ' + Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒' : '用时 ' + seconds + ' 秒');
-  }
-  box.querySelector('summary').textContent = parts.join(' · ');
-}
-
 // 历史里的图片：宿主附件库直读回来转 blob URL，带缓存（同一张只取一次）。
 const imageCache = new Map(), messageGroups = new Map();
 const galleryObserver = new IntersectionObserver(entries => {
@@ -492,15 +518,15 @@ function imageBubble(message) {
   const role = message.sender === 'assistant' ? 'assistant' : 'user', group = groupFor(message, role);
   let gallery = group.querySelector('.message-photos');
   if (!gallery) { gallery = document.createElement('div'); gallery.className = 'message-photos'; group.prepend(gallery); }
-  const holder = document.createElement('button'), key = message.attachmentId;
+  const holder = document.createElement('button'), ref=message.codexImage, key = ref ? JSON.stringify(ref) : message.attachmentId;
   holder.type = 'button'; holder.className = 'photo-thumb'; holder.disabled = true;
   holder.setAttribute('aria-label','正在读取图片'); gallery.append(holder);
   holder.loadPhoto = async () => {
     let request = imageCache.get(key);
     if (!request) {
-      request = client.attachment(key).then(({data}) => {
+      request = (ref ? client.call('codex/image',ref) : client.attachment(key)).then(({data,mediaType}) => {
         const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
-        return URL.createObjectURL(new Blob([bytes], {type:message.mediaType || 'image/png'}));
+        return URL.createObjectURL(new Blob([bytes], {type:mediaType || message.mediaType || 'image/png'}));
       });
       imageCache.set(key,request);
     }
@@ -510,20 +536,23 @@ function imageBubble(message) {
       const img = document.createElement('img'); img.src = url; img.alt = ''; img.decoding = 'async';
       holder.replaceChildren(img); holder.disabled = false; holder.setAttribute('aria-label','查看大图');
       holder.onclick = () => viewer.show(url,holder);
-    } catch {
+    } catch (error) {
       if (imageCache.get(key) === request) imageCache.delete(key);
-      holder.disabled = false; holder.textContent = '重试'; holder.setAttribute('aria-label','重新读取图片');
+      const unavailable = error.status === 404 || error.status === 413;
+      holder.disabled = false; holder.textContent = unavailable ? '图片不可用' : '重试';
+      holder.title = unavailable ? error.message : '重新读取图片';
+      holder.setAttribute('aria-label', holder.title + '，点击重试');
       holder.onclick = () => { holder.disabled = true; void holder.loadPhoto(); };
     }
   };
   galleryObserver.observe(holder);
 }
 
-async function openBranch(chat, atSeq) {
+async function openBranch(chat, atSeq, turnId) {
   const device = client.device, previous = current?.id;
-  const result = await onSheet(client.fork(chat.id, atSeq));
+  const result = await onSheet(client.fork(chat.id, atSeq, turnId));
   if (client.device !== device || current?.id !== previous) return;
-  if ($('drawer').open) $('drawer').close();
+  sidebar.dismissOverlay();
   select({ id: result.session, title: '新分支', cwd: chat.cwd });
   notice('已打开新分支');
   await refresh();
@@ -532,68 +561,92 @@ async function openBranch(chat, atSeq) {
     $('title').textContent = current.title;
   }
 }
+function renderAssistantBody(body,message,cached) {
+  markdown.render(body, message.text, 'assistant:' + message.seq);
+  for (const m of message.text.matchAll(/!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)/g)) {
+    const path=m[2]||m[3];
+    if (!current?.cwd || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path) || !/\.(?:png|jpe?g|gif|webp)$/i.test(path)) continue;
+    const el=document.createElement('button'); el.type='button';el.className='local-image';el.textContent=m[1]||'查看图片';body.append(el);
+    const cwd=current.cwd;el.onclick=()=>ops.inlineImage(el,path,cwd).catch(failed);
+    if (!cached) queueMicrotask(()=>{if(el.isConnected)void ops.inlineImage(el,path,cwd).catch(()=>{});});
+  }
+}
 function addMessage(message, cached = false) {
-  if (message.role === 'tool') { stepRow(message); return; }
+  if (client.engine === 'codex') {
+    if (transcript.add(message,cached)) return;
+    if (message.role === 'user') message = {...message, text:codexUserText(message.text)};
+  }
+  if(message.role==='user' && message.images?.length && nativeTools.supported('codex/image')) {
+    activity.finish();
+    for(const {index} of message.images)imageBubble({...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,index}});
+  }
+  if (message.role === 'tool') { activity.step(message); return; }
   if (message.role === 'image') {
-    if (message.sender !== 'assistant') { closeRun(); resetThink(); }
-    imageBubble(message); return;
+    if (message.sender !== 'assistant') { activity.finish(); }
+    imageBubble(message.generated ? {...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,generated:true}} : message); return;
   }
-  if (message.role === 'thinking') {
-    if (!message.text) return;
-    const box = thinkBox || document.createElement('details');
-    box.replaceChildren();
-    box.className = 'think';
-    const summary = document.createElement('summary');
-    summary.textContent = '思考过程';
-    const body = document.createElement('div');
-    body.className = 'md';
-    markdown.render(body, message.text, 'thinking:' + message.seq);
-    box.append(summary, body);
-    if (!box.parentNode) runTarget().body.append(box);
-    resetThink();
-    return;
-  }
-  if (!message.text || !['assistant', 'user'].includes(message.role)) return;
+  if (message.role === 'thinking') { activity.thought(message); return; }
+  if ((!message.text && !message.skills?.length && !message.images?.length) || !['assistant', 'user'].includes(message.role)) return;
   // 中间的助手说明保留在时间线上，同一轮的工具和思考继续写进原来的折叠区。
-  if (message.role === 'user') { closeRun(); resetThink(); }
-  const row = document.createElement('div');
-  row.className = 'bubble ' + message.role;
-  if (message.role === 'assistant') {
-    const label = document.createElement('span');
-    label.className = 'speaker'; label.textContent = 'DSH'; row.append(label);
-    // 助手回复按 Markdown 渲染；用户自己的话保持纯文本，所见即所发。
-    const body = document.createElement('div');
-    body.className = 'md';
-    markdown.render(body, message.text, 'assistant:' + message.seq);
-    row.append(body);
-    for (const m of message.text.matchAll(/!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)/g)) {
-      const path=m[2]||m[3];
-      if (!current?.cwd || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path) || !/\.(?:png|jpe?g|gif|webp)$/i.test(path)) continue;
-      const el=document.createElement('button'); el.type='button';el.className='local-image';el.textContent=m[1]||'查看图片';body.append(el);
-      const cwd=current.cwd;el.onclick=()=>ops.inlineImage(el,path,cwd).catch(failed);
-      if (!cached) queueMicrotask(()=>{if(el.isConnected)void ops.inlineImage(el,path,cwd).catch(()=>{});});
-    }
-    if (!cached && document.hidden) markUnread();
-  } else {
-    const body = document.createElement('span'); body.textContent = message.text;
-    row.append(body);
-  }
-  const group = groupFor(message, message.role); group.append(row);
-  if (Number.isSafeInteger(message.seq)) row.dataset.seq = message.seq;
+  if (message.role === 'user') { activity.finish(); }
+  const group = groupFor(message, message.role);
+  group.append(messageBubble(message, client.engine, renderAssistantBody, cached));
+  if (message.role === 'assistant' && !cached && document.hidden && message.phase !== 'commentary') markUnread();
   toolbars.attach(group, message);
 }
+// A history edit stays on the source until Send. Retries use the same durable
+// delivery path with the original native input, including retained attachments.
+const historyRequests = new Set();
+async function historyAction(chat, message, retry) {
+  const owner = ownerOf(client.device);
+  const visible = () => owner === ownerOf(client.device) && current?.id === chat.id;
+  if (!visible() || !db) return;
+  const {turnId,itemId} = message, kind = 'fork';
+  const key = JSON.stringify([owner,chat.id,turnId,itemId]);
+  if (historyRequests.has(key)) return;
+  historyRequests.add(key);
+  try {
+    if (retry && await delivery.hasHistory(owner,chat.id,itemId)) { notice('这次重新回答已在发件箱中'); return; }
+    const modern = nativeTools.supported('codex/history-draft');
+    const requestId = crypto.randomUUID();
+    const data = {session:chat.id,turnId,itemId};
+    const draft = modern
+      ? await client.call('codex/history-draft',data)
+      : await client.call('codex/history-edit',{...data,kind,requestId});
+    if (!visible()) return;
+    const history = modern ? {turnId,itemId,kind,...(draft.lastTurn ? {expectedLastTurnId:draft.lastTurn} : {})} : null;
+    const session = draft.session || chat.id;
+    if (!modern && session !== chat.id) select(historyBranch(session,chat));
+    if (retry) {
+      await delivery.put({owner,session,cwd:chat.cwd,messageId:requestId,created:Date.now(),mode:'queue',
+        text:draft.text,images:[],queueDraft:{id:requestId,omit:[]},history,modelSelection:modelSelection()});
+      await delivery.paint(); void delivery.flush().catch(failed);
+    } else {
+      await queueEditor.adopt(owner,session,{...draft,id:requestId,row:itemId,history});
+      $('text').focus({preventScroll:true});
+    }
+  } finally { historyRequests.delete(key); }
+}
+function historyBranch(id,source) {
+  return chats.find(c=>c.id===id) || {id,cwd:source.cwd,title:'新分支',desktopChat:id.startsWith('session-codex-')};
+}
 function renderHistory(messages, active, cached = false) {
-  galleryObserver.disconnect(); messageGroups.clear(); toolbars.clear();
-  $('messages').replaceChildren();
-  stepRows.clear(); resetThink(); openRun = null;
-  messages.forEach(message => addMessage(message, cached));
-  if (!cached) toolbars.schedule();
-  if (!active) closeRun();
-  else if (openRun) summarizeRun(openRun.box, openRun.startedAt, true);
+  const list = $('messages');
+  activity.rebuild(() => {
+    galleryObserver.disconnect(); messageGroups.clear(); toolbars.clear();
+    list.replaceChildren();
+    if (client.engine === 'codex') {
+      transcript.resetRows();
+      transcript.update(null,active ? activeCodexTurn || messages.at(-1)?.turnId : null);
+    }
+    messages.forEach(message => addMessage(message, cached));
+    if (client.engine==='codex' && historyWindow.older && !cached) transcript.earlier(loadOlder);
+    if (!cached) toolbars.schedule();
+  }, active);
 }
 function cacheCurrentHistory() {
-  if (!db || !current || current.newChat) return;
-  try { saveHistory(db, ownerOf(client.device), current.id, historyWindow); }
+  if (admin || !db || !current || current.newChat) return;
+  try { saveHistory(db, ownerOf(client.device), current.id, historyWindow, client.engine === 'codex'); }
   catch { /* Browsing and delivery still work when browser storage is unavailable. */ }
 }
 async function showSavedHistory(chat) {
@@ -606,9 +659,12 @@ async function showSavedHistory(chat) {
 }
 let readTimer;
 function paint(frame) {
+  if(['snapshot','working'].includes(frame.type)) activeCodexTurn=frame.busy ? frame.activeTurnId || (frame.type==='working'?activeCodexTurn:null) : null;
+  if (client.engine === 'codex' && (frame.turnActivity || frame.type === 'working'))
+    transcript.update(frame.turnActivity,activeCodexTurn);
   if (current && Number.isFinite(frame.readAt) && !document.hidden) {
     const c=current,at=frame.readAt;
-    clearTimeout(readTimer);readTimer=setTimeout(()=>{if (c===current && !document.hidden) void client.call('session/read',{session:c.id,at}).catch(()=>{});},350);
+    clearTimeout(readTimer);readTimer=setTimeout(()=>{if (c===current && keepUnread!==scopeKey(c.id) && !document.hidden) void client.call('session/read',{session:c.id,at}).catch(()=>{});},350);
   }
   const draft = $('draft');
   switch (frame.type) {
@@ -619,104 +675,78 @@ function paint(frame) {
       cacheCurrentHistory();
       renderHistory(historyWindow.rows, frame.busy);
       paintQueue(frame.queue || []);
-      draftText = frame.draft || ''; paintDraft(); busy = frame.busy;
+      draftText = frame.draft || ''; draftPhase = frame.draftPhase; paintDraft(); busy = frame.busy;
       if (frame.error) notice(frame.error);
       $('older').hidden = !historyWindow.older;
       if (frame.stop && !frame.stop.confirmed) markUnconfirmed();
       break;
+    case 'questions-changed': void pollQuestions(); break;
     case 'message':
+      if (frame.replaceStep && (client.engine === 'codex' ? transcript.hasTool(frame) : activity.hasTool(frame))) {
+        const saved = historyWindow.groups.get(frame.seq)?.find(row => row?.callId === frame.callId);
+        if (saved) saved.brief = frame.brief;
+        if (client.engine === 'codex') transcript.add(frame); else activity.step(frame);
+        break;
+      }
       if (!historyWindow.addLive(frame)) break;
       if (['user','assistant'].includes(frame.role)) cacheCurrentHistory();
       if (frame.role === 'assistant') markdown.move('draft', 'assistant:' + frame.seq);
       if (frame.role === 'thinking') markdown.move('live-thinking', 'thinking:' + frame.seq);
       addMessage(frame);
-      if (openRun) summarizeRun(openRun.box, openRun.startedAt, busy);
-      if (frame.role === 'assistant') { clearDraft(); resetThink(); $('spoken-reply').textContent = frame.text || ''; }
+      activity.update(busy);
+      if (frame.role === 'assistant') { clearDraft(); activity.resetThought(); $('spoken-reply').textContent = frame.text || ''; }
       break;
     case 'feedback-changed': toolbars.schedule(); break;
     case 'model-changed': void loadModels(); break;
     case 'queue': paintQueue(frame.items); break;
-    case 'delta': draftText += frame.text; paintDraft(); break;
-    case 'draft': draftText = frame.text; paintDraft(); break;
+    case 'delta': draftText += frame.text; draftPhase=frame.draftPhase; paintDraft(); break;
+    case 'draft': draftText = frame.text; draftPhase=frame.draftPhase; paintDraft(); break;
     case 'working':
       if(!frame.busy) { void syncStats(); toolbars.schedule(); }
-      if (frame.busy && !busy) { closeRun(); resetThink(); turnStarted = Date.now(); }
+      if (!frame.busy && client.engine === 'codex') void pollQuestions();
+      if (frame.busy && !busy) { activity.start(); }
       busy = frame.busy;
-      if (!busy) { clearDraft(); closeRun(); resetThink(); turnStarted = 0; paintStats(); }
+      if (!busy) { clearDraft(); activity.stop(); paintStats(); }
       if (frame.error) notice(frame.error);
       break;
-    case 'thinking': liveThink(frame.text); break;
+    case 'thinking': if(client.engine === 'codex') transcript.thinking(frame); else activity.thinking(frame.text); break;
     case 'tool-live': status('正在调用 ' + frame.name, true); break;
     case 'error': notice(frame.text); break;
   }
-  draft.hidden = !draftText;
+  draft.hidden = !draftText || (client.engine==='codex' && draftPhase==='commentary');
   if (!$('agent-chip').hidden) modePicker.syncAgent();
   $('empty').hidden = Boolean($('messages').childElementCount || draftText || busy);
-  status(!navigator.onLine ? '离线 · 等待重新连接' : busy ? 'DSH 正在回复' : '已连接', navigator.onLine);
+  status(!navigator.onLine ? '离线 · 等待重新连接' : busy ? (client.engine === 'codex' ? 'Codex 正在回复' : 'DSH 正在回复') : '已连接', navigator.onLine);
   controls(); timeline.update();
-}
-// 手机拍照动辄 4-12MP，直传既慢又容易撞体积上限。这里按「长边 + 质量」逐档试，
-// 直到 base64 落进 1.4MB 这个目标（网关允许 24MB，但小一点发得快、桌面也好看）。
-const PHOTO_STEPS = [[1600, 0.82], [1400, 0.72], [1200, 0.66], [1000, 0.6], [800, 0.55]];
-const PHOTO_TARGET = 1_400_000;
-async function loadBitmap(file) {
-  if (typeof createImageBitmap === 'function') {
-    try { return await createImageBitmap(file); } catch { /* 某些 HEIC/大图会失败，走下面的回退 */ }
-  }
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    return img;
-  } finally { setTimeout(() => URL.revokeObjectURL(url), 4000); }
-}
-async function compressPhoto(file, target = PHOTO_TARGET) {
-  const source = await loadBitmap(file);
-  const sourceW = source.width || source.naturalWidth;
-  const sourceH = source.height || source.naturalHeight;
-  let best = null;
-  for (const [edge, quality] of PHOTO_STEPS) {
-    const scale = Math.min(1, edge / Math.max(sourceW, sourceH));
-    const width = Math.max(1, Math.round(sourceW * scale));
-    const height = Math.max(1, Math.round(sourceH * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width; canvas.height = height;
-    canvas.getContext('2d').drawImage(source, 0, 0, width, height);
-    const url = canvas.toDataURL('image/jpeg', quality);
-    const data = url.slice(url.indexOf(',') + 1);
-    best = { data, width, height };
-    if (data.length <= target) break;
-  }
-  source.close?.();
-  return best;
 }
 // 选中的图片先落进「待发送」托盘，等用户按发送才真的发出去 ——
 // 之前的做法是一选就发，想配一句话都来不及。
 const pendingPhotos = [];
 let photoBatch = null;
-const maxPhotos = 10;
-function renderPending() {
+const queueEditor = queueComposer({
+  store:identity,field:$('text'),tray:$('queue-draft'),sender:() => client.forCurrentDevice(),onError:failed,
+  read:() => ({text:$('text').value,photos:pendingPhotos.map(({url,...p}) => p)}),
+  replace(value) {
+    $('text').value = value?.text || '';
+    for (const p of pendingPhotos.splice(0)) URL.revokeObjectURL(p.url);
+    for (const p of value?.photos || []) pendingPhotos.push({...p,url:'data:'+p.mediaType+';base64,'+p.data});
+    renderPending(false); fitText();
+  },
+  redraw:controls,
+  confirmRevert: confirm => openSheet('发送时回退当前会话？',[
+    {label:'使用回退模式',hint:'点发送后将移除这轮及之后的会话记录。磁盘文件不回退。',run:async()=>{await confirm();closeSheet();}}
+  ]),
+  onTaken(owner,chat,row) {
+    if (owner === ownerOf(client.device) && chat === current?.id && shownQueue.some(item => item.id === row))
+      paintQueue(shownQueue.filter(item => item.id !== row));
+  },
+});
+function renderPending(remember = true) {
+  if (remember) queueEditor.remember();
   controls();
-  const tray = $('pending');
-  tray.replaceChildren();
-  if (!pendingPhotos.length) { tray.hidden = true; return; }
-  tray.hidden = false;
-  pendingPhotos.forEach((photo, index) => {
-    const cell = document.createElement('div');
-    cell.className = 'thumb';
-    const img = document.createElement('img');
-    img.src = photo.url; img.alt = photo.name || '待发送图片';
-    const remove = document.createElement('button');
-    remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', '移除这张图片');
-    remove.onclick = () => { URL.revokeObjectURL(photo.url); pendingPhotos.splice(index, 1); renderPending(); };
-    cell.append(img, remove);
-    tray.append(cell);
+  photoTray($('pending'), pendingPhotos, index => {
+    URL.revokeObjectURL(pendingPhotos[index].url); pendingPhotos.splice(index,1); renderPending();
   });
-  const note = document.createElement('span');
-  note.className = 'note';
-  note.textContent = pendingPhotos.length + ' 张待发送';
-  tray.append(note);
 }
 
 $('image').addEventListener('change', async event => {
@@ -735,12 +765,9 @@ $('image').addEventListener('change', async event => {
       if (photoBatch !== batch) return;
       status('正在处理图片 ' + (index + 1) + ' / ' + batch.length, true);
       try {
-        const photo = await compressPhoto(file, pendingPhotos.length >= 4 ? 900_000 : PHOTO_TARGET);
-        const bytes = Uint8Array.from(atob(photo.data), ch => ch.charCodeAt(0));
-        const hash = b64(await crypto.subtle.digest('SHA-256', bytes));
-        if (photoBatch !== batch) return;
-        pendingPhotos.push({ ...photo, hash, mediaType: 'image/jpeg', name: file.name,
-          url: URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })) });
+        const photo = await preparePhoto(file,pendingPhotos.length);
+        if (photoBatch !== batch) { URL.revokeObjectURL(photo.url); return; }
+        pendingPhotos.push(photo);
         added++;
         renderPending();
       } catch { unreadable++; }
@@ -753,7 +780,7 @@ $('image').addEventListener('change', async event => {
     if (photoBatch === batch) {
       photoBatch = null;
       controls();
-      status(busy ? 'DSH 正在回复' : '已连接', true);
+      status(busy ? (client.engine === 'codex' ? 'Codex 正在回复' : 'DSH 正在回复') : '已连接', true);
     }
   }
 });
@@ -800,13 +827,19 @@ window.addEventListener('pagehide',()=>{
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
 });
 function select(chat) {
+  keepUnread='';activeCodexTurn=null;nextMode=null;
+  transcript.select(JSON.stringify([ownerOf(client.device),chat?.id]));
+  const managed = queueEditor.managesDraft;
+  queueEditor.detach();
   document.getElementById('child-view')?.close();
   modePicker.close(); refPicker.close(); markdown.clear();
   modelPopup.close(); toolbars.close(); toolbars.clear(); resetPhotos();
   timeline.reset(); $('spoken-reply').textContent = '';
   nativeStats=null;statsRead++;ops.clearImages();$('stop-summary').hidden=true;
   photoBatch = null;
-  if (current) {
+  if (current && managed) {
+    drafts.delete(current.id); localDrafts.delete(current.id);
+  } else if (current) {
     drafts.set(current.id, $('text').value);
     if (current.id !== chat?.id) {
       const photos = pendingPhotos.splice(0);
@@ -816,17 +849,19 @@ function select(chat) {
       } else { localDrafts.delete(current.id); drafts.delete(current.id); }
     }
   }
-  stream?.abort(); current = chat; state.model = null; state.effort = ''; state.explicit = null; paintModel(); renderApprovals([]); void delivery.paint(); busy = false; turnStarted = 0; controls();
+  stream?.abort(); current = chat;paintSkills(); state.model = null; state.effort = ''; state.explicit = null; paintModel(); renderApprovals([]); void delivery.paint(); busy = false; activity.stop(); controls();
   historyWindow = new HistoryWindow(); loadingPage = null; $('history-hint').hidden = true;
   void showSavedHistory(chat).catch(() => {});
   questionView.show([]); paintQueue([]); $('older').disabled = false; $('older').hidden = true; $('stop').hidden = true;
-  $('messages').replaceChildren(); stepRows.clear(); resetThink(); clearDraft(); openRun = null;
+  $('messages').replaceChildren(); activity.reset(); clearDraft();
   pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0;
   const savedDraft = chat && localDrafts.get(chat.id);
   if (savedDraft) { pendingPhotos.push(...savedDraft.photos); state.explicit = savedDraft.selection; localDrafts.delete(chat.id); }
   renderPending(); $('empty').hidden = false;
   $('title').textContent = chat?.title || '新对话'; $('text').value = chat ? drafts.get(chat.id) || '' : '';
+  if (chat && !chat.newChat && client.engine === 'codex' && db) void queueEditor.select(ownerOf(client.device),chat.id);
   fitText(); controls(); paintWorkspace(); paintStats(); modePicker.refresh();
+  if ($('drawer').open) paintLists();
   if (!chat) { status('已连接', true); void loadModels(); return; }
   if (!chat.newChat) sessionStorage.setItem('replica-session', chat.id);
   if (chat.updatedAt && client.info && !document.hidden) void client.call('session/read',{session:chat.id,at:chat.updatedAt}).catch(()=>{});
@@ -836,6 +871,7 @@ function select(chat) {
   else status('已存到手机 · 等待连接');
 }
 const notification = notificationOpen({
+  ignoreClicksBefore: registryTarget ? Date.now() : 0,
   async prepareHost(host) {
     if (!db || !client.device?.id) return false;
     if (host===hostOf(client.device)) return true;
@@ -867,9 +903,9 @@ const notification = notificationOpen({
     bar.lastElementChild.onclick = notification.dismiss;
   },
 });
-const resumeNotification = () => { void notification.sync().catch(failed); };
+const resumeNotification = () => { if (!admin && !registryTarget) void notification.sync().catch(failed); };
 navigator.serviceWorker?.addEventListener('message', event => {
-  if (event.data?.kind === 'push-open') {
+  if (!admin && event.data?.kind === 'push-open') {
     const id = event.data.sessionId;
     void notification.sync({message:id,hostId:event.data.hostId}).then(() => {
       if (current?.id === id && (!event.data.hostId || event.data.hostId===hostOf(client.device))) event.ports[0]?.postMessage(id);
@@ -888,6 +924,7 @@ async function refresh(sessions) {
   chats = merged;
   await identity('put',result.chats,'list:'+owner);
   notification.apply();
+  if ($('drawer').open) paintLists();
 }
 async function gatewayVersion() {
   try {
@@ -910,11 +947,17 @@ async function hasRoute(action, method = 'POST') {
   } catch { return true; }
 }
 async function start(sessions) {
+  const device = client.device;
+  if (!admin && client.info?.engine === 'codex' && device.engine !== 'codex') {
+    device.engine = 'codex';
+    await saveComputer(db, device);
+    if (device !== client.device) return;
+  }
   void syncComputer().catch(() => {});
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。
-  if (!await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
-  view(true); controls(); await refresh(sessions);
+  if (!admin && client.engine !== 'codex' && !await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
+  view(true); controls(); queueEditor.reconnect(); await refresh(sessions);
   await loadWorkspaces().catch(() => {});
   void foldedProjects.sync();
   if (notification.pending()) { notice('正在查找通知对应的会话'); }
@@ -922,8 +965,8 @@ async function start(sessions) {
   if ((!current || current.id!==target?.id) && !notification.pending()) select(target);
   else if (target && current?.id === target.id && !target.newChat) { current={...current,...target,newChat:undefined,initialModes:undefined};modePicker.refresh();followCurrent();void pollQuestions();void pollApprovals();void loadModels(); }
   void delivery.flush();
-  void incoming.open().catch(failed);
-  if (globalThis.Notification?.permission === 'granted') void restorePush();
+  if (!admin) void incoming.open().catch(failed);
+  if (!admin && globalThis.Notification?.permission === 'granted') void restorePush();
 }
 async function createChat(cwd = state.workspace || undefined) {
   if(current?.newChat && !current.queued && current.cwd===cwd)return current;
@@ -942,6 +985,8 @@ async function createChat(cwd = state.workspace || undefined) {
 }
 $('pair-form').onsubmit = async event => {
   event.preventDefault();
+  if ($('connect').disabled || $('pair-form').hidden) return;
+  if (registryTarget && !tokenPattern.test(registryTarget.get('computer') || '')) return;
   if (!isSecureContext || !crypto.subtle) {
     notice('扫码配对需要 HTTPS，请用 ' + phoneEntry, true); return;
   }
@@ -949,18 +994,24 @@ $('pair-form').onsubmit = async event => {
   try {
     const previousHost = hostOf(client.device);
     const connection=new MobileClient(client.origin);
-    await findAdmission().catch(()=>{});
-    const device = await connection.pair($('code').value);
+    if (!registryTarget) await findAdmission().catch(()=>{});
+    const device = await connection.pair($('code').value,registryTarget?.get('computer'));
     device.label ||= '电脑 · ' + device.host.slice(0,6);
     device.hid = device.host;
     if (validAdmission(connection.admission)) await identity('put',connection.admission,'directory-admission');
     $('code').value = ''; $('cancel-pair').hidden=true;
     await switchHost(device,connection);
-    if (previousHost && previousHost !== hostOf(device)) await hostSheet();
+    pairingFromManager = false;
+    $('cancel-pair').textContent = '返回原电脑';
+    if (registryTarget) enterRegisteredChats();
+    else if (previousHost && previousHost !== hostOf(device)) await hostSheet();
   } catch (error) { notice(error.message); }
   finally { $('connect').disabled = false; }
 };
-$('cancel-pair').onclick=()=>{ $('code').value=''; $('cancel-pair').hidden=true; view(true); resumeConnection(); };
+$('cancel-pair').onclick=()=>{
+  if (pairingFromManager) { location.replace(managerPath); return; }
+  $('code').value=''; $('cancel-pair').hidden=true; view(true); resumeConnection();
+};
 $('saved-computers').onclick=()=>hostSheet().catch(failed);
 let creatingChat = false;
 async function newChat(project) {
@@ -971,7 +1022,7 @@ async function newChat(project) {
     if (project) await useWorkspace(project);
     if (client.device !== device) return;
     await createChat(project?.path || state.workspace || undefined);
-    if ($('drawer').open) $('drawer').close();
+    sidebar.dismissOverlay();
     $('text').focus();
   } catch (error) { await failed(error); }
   finally { creatingChat = false; controls(); }
@@ -989,7 +1040,7 @@ async function renameTo(chat, title) {
 }
 function editTitle() {
   const chat = current, title = $('title');
-  if (!chat || chat.newChat || title.hidden) return;
+  if (!chat || chat.newChat || chat.readOnly || title.hidden) return;
   const box = document.createElement('input');
   box.value = chat.title; box.className = 'rename-input'; box.setAttribute('aria-label', '对话标题');
   box.maxLength = 160; title.hidden = true; title.after(box); box.focus(); box.select();
@@ -1023,6 +1074,7 @@ async function uploadFile(file, workspace) {
 }
 const incoming = shareImport({
   target:()=>({device:ownerOf(client.device),workspace:state.workspace,session:current?.id,name:currentWorkspaceName(),
+    textOnly:!available('codex/image'),
     otherWorkspace:!!(current?.cwd && state.workspace && current.cwd !== state.workspace)}),
   upload:uploadFile, notice,
   append:async (text, destination, hasFiles)=>{
@@ -1047,39 +1099,26 @@ $('file').onchange = async () => {
   finally { uploadingFile = false; }
 };
 
-$('menu').onclick = async () => {
+const sidebar = chatSidebar(async ({manual}) => {
   try {
-    if ($('drawer').open) return;
-    resetSearch(); paintLists(); $('drawer').showModal(); void foldedProjects.sync();
+    resetSearch(); paintLists();
+    if (!db || !client.device) return;
+    void foldedProjects.sync();
     await showOtherComputers();
-    if(client.info && navigator.onLine) await refreshList();
+    if (manual && client.info && navigator.onLine) await refreshList();
   } catch (error) { await failed(error); }
-};
+});
 // 侧栏按设备、工作区和会话组织。
 const state = { sort: 'updated', tab: 'work', model: null, effort: '', workspaces: [], workspace: null, defaultId: null };
 const byUpdated = (a, b) => (b.updatedAt || b.created || 0) - (a.updatedAt || a.created || 0);
 const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN');
-const foldedProjects = sidebarFolds(client, paintLists);
+const foldedProjects = sidebarFolds(client, paintLists, localStorage);
 const ordered = list => [...list].sort(state.sort === 'title' ? byTitle : byUpdated);
 
-function relTime(at) {
-  if (!at) return '';
-  const ms = Date.now() - Number(at);
-  if (ms < 60_000) return '刚刚';
-  if (ms < 3_600_000) return Math.floor(ms / 60_000) + '分钟';
-  if (ms < 86_400_000) return Math.floor(ms / 3_600_000) + '小时';
-  return Math.floor(ms / 86_400_000) + '天';
-}
 
 const expandedPreviews = new Set();
 const previewSize = 5;
 const pendingRowActions = new Set();
-const lineIcon = name => {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
-  svg.setAttribute('class', 'line-icon'); svg.setAttribute('aria-hidden', 'true');
-  use.setAttribute('href', '#i-' + name); svg.append(use); return svg;
-};
 function drawerButton(icon, label, action, className) {
   const button = document.createElement('button');
   button.type = 'button'; button.className = className;
@@ -1091,7 +1130,7 @@ async function showOtherComputers() {
   const active = client.device;
   const list = await hosts();
   if (client.device !== active || !$('drawer').open) return;
-  $('hosts').textContent = '切换电脑 · ' + list.length + ' 台';
+  $('hosts').textContent = admin ? '返回电脑管理' : '切换电脑 · ' + list.length + ' 台';
   const box = $('other-computers');
   box.replaceChildren();
   for (const device of list) {
@@ -1161,7 +1200,7 @@ async function changeChatFlag(chat, flag) {
 }
 function chatRow(chat, showProject = false) {
   const active = current?.id === chat.id;
-  const unread = !active && chat.readAt && chat.updatedAt > chat.readAt;
+  const unread = !active && (chat.nativeUnread ?? (chat.readAt && chat.updatedAt > chat.readAt));
   const row = document.createElement('div');
   row.className = 'chat-row'; row.dataset.chat = chat.id;
   row.classList.toggle('on', active); row.classList.toggle('unread', Boolean(unread)); row.classList.toggle('running', !!chat.running);
@@ -1171,10 +1210,11 @@ function chatRow(chat, showProject = false) {
   const title = document.createElement('b'); title.textContent = chat.title || '新对话'; main.title = title.textContent; main.append(title);
   const meta = [chat.running ? '正在回复…' : unread ? '未读' : '', showProject ? workspaceLabelOf(chat.cwd) : ''].filter(Boolean);
   if (meta.length) { const sub = document.createElement('i'); sub.textContent = meta.join(' · '); main.append(sub); }
-  main.onclick = () => { $('drawer').close(); if (!active) select(chat); };
+  main.onclick = () => { sidebar.dismissOverlay(); if (!active) select(chat);
+    if(chat.searchTerm)nativeTools.matches(chat.id,chat.searchTerm).catch(failed); };
   row.append(main);
   const when = document.createElement('span'); when.className = 'chat-when'; when.textContent = relTime(chat.updatedAt || chat.created);
-  if (chat.newChat) { row.append(when); return row; }
+  if (chatOnly() || chat.newChat || (chat.readOnly && !(chat.archived && nativeTools.supported('session/archive')))) { row.append(when); return row; }
   const more = drawerButton('more', '更多操作：' + title.textContent, () => sessionMenu(chat), 'icon-button more');
   more.dataset.drawerKey = 'more:' + chat.id;
   if (!active && when.textContent) { more.classList.add('with-time'); more.append(when); }
@@ -1255,19 +1295,24 @@ const addWorkspace = workspacePicker({ client, failed,
   },
 });
 function workspaceShortcuts(project) {
+  const codex = client.engine === 'codex';
   openSheet(workspaceTitle(project), [
-    { label: '用于新对话和上传', hint: project.path, selected: project.path === state.workspace, run: () => useWorkspace(project) },
-    { label: '浏览工作区文件', run: () => ops.files('.', project.path) },
-    { label: '管理工作区', run: () => ops.workspaceMenu() },
+    { label: codex ? '用于新对话' : '用于新对话和上传', hint: project.path, selected: project.path === state.workspace, run: () => useWorkspace(project) },
+    ...(codex ? [
+      ...(nativeTools.supported('file/list') ? [{label:'浏览工作区文件',run:()=>ops.files('.',project.path)}] : []),
+      ...(project.nativeProject && nativeTools.supported('codex/project-roots') ? [{label:'管理项目',run:()=>nativeTools.project(project)}] : []),
+    ] : [{ label: '浏览工作区文件', run: () => ops.files('.', project.path) },
+      { label: '管理工作区', run: () => ops.workspaceMenu() }]),
   ]);
 }
 async function pickWorkspace() {
-  const items = state.workspaces.map(item => ({
+  const codex = client.engine === 'codex';
+  const items = state.workspaces.filter(item => !item.readOnly).map(item => ({
     label: workspaceTitle(item), hint: item.path, selected: item.path === state.workspace,
-    run: async () => { await useWorkspace(item); notice('新对话和上传文件将使用 ' + item.name); },
+    run: async () => { await useWorkspace(item); notice((codex ? '新对话将使用 ' : '新对话和上传文件将使用 ') + item.name); },
   }));
-  items.push({ label: '添加工作区', run: addWorkspace });
-  openSheet('新对话与上传的工作区', items);
+  if (available('workspace/register')) items.push({ label: '添加工作区', run: addWorkspace });
+  openSheet(codex ? '新对话的工作区' : '新对话与上传的工作区', items);
 }
 
 function renderInto(box, list, emptyText) {
@@ -1295,12 +1340,21 @@ function drawChats() {
   renderInto($('focus-list'), pins, '');
   if (searching) { searchChats(); return; }
   const base = chats.filter(chat => archived ? chat.archived : !chat.archived && !chat.pinned);
+  const sections=new Map();
   const list = $('chats'); list.replaceChildren();
   const projects = state.workspaces.map(w => ({ ...w, rows: [] })), other = { name: '其他会话', rows: [] };
   for (const chat of ordered(base)) {
-    (projects.find(w => w.sessionIds?.includes(chat.id)) || projects.find(w => w.path === chat.cwd) || other).rows.push(chat);
+    if(client.engine==='codex' && chat.section && chat.section.name!=='Pinned') {
+      const {id,name}=chat.section;
+      if(!sections.has(id)) sections.set(id,{id:'section-'+id,name,rows:[]});
+      sections.get(id).rows.push(chat);
+    }
+    const group = projects.find(w => w.sessionIds?.includes(chat.id)) || projects.find(w => w.path === chat.cwd) || other;
+    group.rows.push(chat);
+    const recent = chat.desktopChat && projects.find(w => w.recent);
+    if (recent && recent !== group) recent.rows.push(chat);
   }
-  for (const project of [...projects, other]) {
+  for (const project of [...sections.values(),...projects, other]) {
     if (!project.rows.length && (archived || !project.path)) continue;
     const name = project.path ? workspaceTitle(project) : project.name;
     const key = JSON.stringify([state.tab, project.id || project.path || null]);
@@ -1315,7 +1369,7 @@ function drawChats() {
     head.append(toggle);
     if (project.path && !archived) {
       const options = drawerButton('more', name + '的工作区操作', () => workspaceShortcuts(project), 'icon-button group-menu');
-      options.dataset.drawerKey = 'options:' + key; head.append(options);
+      options.dataset.drawerKey = 'options:' + key; if (!chatOnly()) head.append(options);
       const add = drawerButton('chat-add', '在' + name + '新建对话', () => newChat(project), 'group-new');
       add.append(document.createTextNode('对话')); add.dataset.drawerKey = 'create:' + key; head.append(add);
     }
@@ -1344,12 +1398,24 @@ function drawChats() {
 function sessionMenu(chat) {
   const isCurrent = current?.id === chat.id;
   openSheet(chat.title || '当前会话', [
-    ...(isCurrent ? [{ label: '重命名对话', leave: true, run: () => { if ($('drawer').open) $('drawer').close(); editTitle(); } }] : []),
+    ...(chat.sideParent?[{label:'回到主会话',run:()=>{closeSheet();select(chat.sideParent);}}]:[]),
+    ...(nativeTools.supported('codex/read-state') && !chat.newChat?[{label:chat.nativeUnread?'标为已读':'标为未读',run:async()=>{
+      const read=!!chat.nativeUnread,host=client.device;
+      if(isCurrent&&!read){keepUnread=scopeKey(chat.id);clearTimeout(readTimer);}
+      try {
+        const r=await client.call('codex/read-state',{session:chat.id,read});
+        if(r.supported===false) throw new Error('这条会话还没有桌面阅读状态');
+        if(host===client.device) {chat.nativeUnread=!read;await refreshList();}
+      } catch(e){if(isCurrent) keepUnread='';throw e;}
+    }}]:[]),
+    ...(isCurrent ? [{ label: '重命名对话', leave: true, run: () => { sidebar.dismissOverlay(); editTitle(); } }] : []),
     { label: chat.pinned ? '取消置顶' : '置顶', run: () => changeChatFlag(chat, 'pinned') },
-    { label: '导出完整会话日志', run: () => ops.exportChat(chat) },
+    ...(nativeTools.supported('session/fork') ? [{label:'复制出分支',run:()=>openBranch(chat)}] : []),
+    ...(isCurrent && nativeTools.supported('codex/progress') ? [{label:'Codex 会话工具',run:toolsMenu}] : []),
+    ...(client.engine === 'codex' ? [] : [{ label: '导出完整会话日志', run: () => ops.exportChat(chat) },
     { label: '复制出分支', hint: '从当前进度开始', run: () => openBranch(chat) },
-    { label: '调整工作区内顺序', run: () => ops.placeChat(chat) },
-    ...(isCurrent ? [
+    { label: '调整工作区内顺序', run: () => ops.placeChat(chat) }]),
+    ...(isCurrent && client.engine !== 'codex' ? [
       { group: '工具', label: '会话统计与待办', hint: statsSummary(), run: () => ops.stats() },
       { group: '工具', label: '工作区与会话工具', run: () => ops.menu() },
     ] : []),
@@ -1377,14 +1443,16 @@ function searchChats() {
   const scope = chats.filter(chat => Boolean(chat.archived) === (state.tab === 'archived'));
   const hits = new Map(scope.filter(c => String(c.title || '').toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(c => [c.id,c]));
   const byId = new Map(scope.map(c => [c.id,c]));
+  if (!available('session/search')) return renderInto($('chats'),[...hits.values()],'没有匹配的对话');
   renderInto($('chats'),[...hits.values()],'正在检索正文');
   $('find').timer=setTimeout(async()=>{
     let after;
     try {
       do {
-        const found=await client.call('session/search',{query,after});
+        const found=await client.call('session/search',{query,after,archived:state.tab==='archived'});
         if (number!==searchNumber) return;
-        for(const hit of found.items) if(byId.has(hit.sessionId)) hits.set(hit.sessionId,byId.get(hit.sessionId));
+        for(const hit of found.items) if(byId.has(hit.sessionId)) hits.set(hit.sessionId,nativeTools.supported('codex/occurrences') ?
+          {...byId.get(hit.sessionId),searchTerm:query} : byId.get(hit.sessionId));
         const next=found.hasMore?found.after:null;
         renderInto($('chats'),[...hits.values()],next?'正在检索更早的会话':'没有匹配的对话');
         if (!next || next===after) break;
@@ -1394,8 +1462,7 @@ function searchChats() {
   },250);
 }
 $('find').oninput = paintLists;
-$('drawer').addEventListener('close', () => { resetSearch(); document.querySelector('.list-tools').open = false; });
-$('close').onclick = () => $('drawer').close();
+$('drawer').addEventListener('close', () => { if (!$('drawer').open) resetSearch(); document.querySelector('.list-tools').open = false; });
 const drawerTools = document.querySelector('.list-tools');
 $('drawer').addEventListener('click', event => {
   if (drawerTools.open && !drawerTools.querySelector('summary').contains(event.target)) drawerTools.open = false;
@@ -1418,7 +1485,7 @@ $('forget').onclick = () => removeHostSheet().catch(failed);
 // 设备密钥与 localStorage；所有能力调用都回到这里，用已鉴权的 client 兑现。
 const extStorage = {
   get: key => localStorage.getItem(key), set: (key, value) => localStorage.setItem(key, value),
-  delete: key => localStorage.removeItem(key), keys: () => Object.keys(localStorage),
+  delete: key => localStorage.removeItem(key), keys: () => admin ? localStorage.keys() : Object.keys(localStorage),
 };
 let extBridge = null, extCards = [];
 
@@ -1524,7 +1591,7 @@ window.addEventListener('message', async event => {
   if (message.cap === 'card.write' && reply.ok) renderCards();
 });
 
-const refPicker=referencePicker($('text'),$('references'),query=>client.call('references/search',{
+const refPicker=referencePicker($('text'),$('references'),query=>!available('references/search') ? {} : client.call('references/search',{
   session:current?.newChat?undefined:current?.id,workspace:current?.cwd || state.workspace || undefined,query
 }),()=>[ownerOf(client.device),current?.id,state.workspace].join('|'));
 const ops = operations({ client, openModes:modePicker.open, canPickAgent:modePicker.canPickAgent, startWorktreeChat:async path=>{
@@ -1535,11 +1602,17 @@ const ops = operations({ client, openModes:modePicker.open, canPickAgent:modePic
   refresh:refreshList, openChat:(id,read) => { const c=chats.find(v=>v.id===id); if (!read && c) select(c); return c; },
   compose:value=>{ $('text').value=value; fitText(); controls(); $('text').focus(); }, notice, failed });
 $('stop-summary').onclick=()=>ops.stopSummary().catch(failed);
-$('operations').onclick=()=>{ if ($('drawer').open) $('drawer').close(); ops.menu(); };
+$('operations').onclick=()=>{ sidebar.dismissOverlay(); toolsMenu(); };
 const delivery = phoneDelivery({ client, database: () => db, current: () => current, box: $('outbox'), onAuth: failed, onError: failed,
   onSent: async (row, result) => {
     const parked=localDrafts.get(row.session);if(parked){delete parked.chat.newChat;delete parked.chat.initialModes;}
     if (current?.id !== row.session) { await refreshList(); return; }
+    if (result.historySession) {
+      if (result.historySession !== row.session) select(historyBranch(result.historySession,current));
+      else followCurrent();
+      void refreshList().catch(failed);
+      return;
+    }
     if (current.newChat) {
       current={...current};delete current.newChat;delete current.initialModes;modePicker.refresh();
       sessionStorage.setItem('replica-session',current.id);
@@ -1553,11 +1626,18 @@ const delivery = phoneDelivery({ client, database: () => db, current: () => curr
 let lastEnqueue = 0;
 $('composer').onsubmit = async event => {
   event.preventDefault();
+  if (current?.readOnly) return;
   const input = $('text').value, text = input.trim();
-  if ((!text && !pendingPhotos.length) || sending || photoBatch || !client.device?.id) return;
-  const mode = event.submitter?.id === 'steer' ? 'steer' : 'queue';
+  const skillKey=scopeKey(),skills=client.engine==='codex'?skillDraft().map(s=>s.key):[];
+  if ((!text && !pendingPhotos.length && !queueEditor.attached && !skills.length) || sending || queueEditor.locked || photoBatch || !client.device?.id) return;
+  if (new TextEncoder().encode(input).length > 24000) { notice('消息过长，请缩短后发送'); return; }
+  const edit = queueEditor.checkout();
+  const legacySteer = client.engine === 'codex' && client.info && !client.info.capabilities?.nativeQueue && busy && !current?.desktopChat;
+  const guide=!edit?.history && client.engine==='codex' && busy && nativeTools.supported('codex/side-transfer') && (nextMode || responseMode())==='steer';
+  if(guide && !activeCodexTurn){notice('当前轮次暂不可引导，可在会话工具中改为排队');return;}
+  const mode = !edit?.history && (event.submitter?.id === 'steer' || legacySteer || guide) ? 'steer' : 'queue';
   const images = pendingPhotos.map(({ mediaType, data }) => ({ mediaType, data }));
-  const command = !images.length && text.startsWith('/');
+  const command = client.engine !== 'codex' && !images.length && text.startsWith('/');
   if ((mode === 'steer' || command) && (!navigator.onLine || !client.info)) { notice('插话和命令需要连接电脑，内容已保留'); return; }
   sending = true; controls();
   const owner = ownerOf(client.device);
@@ -1566,16 +1646,20 @@ $('composer').onsubmit = async event => {
     if (!chat) {
       chat = pendingChat(state.workspace || undefined);
     }
-    const messageId = crypto.randomUUID(), selection = modelSelection();
+    const messageId = edit?.ref?.id || crypto.randomUUID(), selection = modelSelection();
     lastEnqueue = Math.max(Date.now(), lastEnqueue + 1);
     await delivery.put({ owner, session: chat.id, cwd: chat.cwd, newChat: chat.newChat, created: lastEnqueue,
-      messageId, mode, command, text, images, modelSelection: selection, ...(chat.newChat && chat.initialModes ? {initialModes:{...chat.initialModes}} : {}) });
+      messageId, mode, command, ...(edit?.history?{history:edit.history}:{}), ...(guide?{expectedTurn:activeCodexTurn}:{}),...(skills.length?{skills}:{}),text:edit?.ref ? input : text, images, modelSelection: selection, ...(edit?.ref ? {queueDraft:edit.ref} : {}),
+      ...(chat.newChat && chat.initialModes ? {initialModes:{...chat.initialModes}} : {}) },edit);
+    edit?.finish();if(owner===ownerOf(client.device) && chat.id===current?.id)nextMode=null;if(skills.length)setSkillDraft([],skillKey);
     if (owner !== ownerOf(client.device)) return;
     if(chat.newChat){chat.queued=true;modePicker.syncAgent();void identity('delete',null,draftKey(chat)).catch(()=>{});}
     if (!current) select(chat);
     if (current.id === chat.id) {
-      if ($('text').value === input) $('text').value = '';
-      pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0; renderPending(); fitText();
+      if (!edit) {
+        if ($('text').value === input) $('text').value = '';
+        pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0; renderPending(); fitText();
+      }
       drafts.set(chat.id, $('text').value); timeline.toLatest();
       if (chat.newChat || chat.title === '新对话') { chat.title = Array.from(text || '图片消息').slice(0, 28).join(''); $('title').textContent = chat.title; }
     }
@@ -1584,12 +1668,42 @@ $('composer').onsubmit = async event => {
   finally { sending = false; controls(); }
 };
 setInterval(() => { void delivery.flush().catch(failed); }, 2500);
+let queuePaint = 0, shownQueue = [];
 function paintQueue(items) {
+  shownQueue = items;
+  ++queuePaint;
   const session = current?.id;
+  const owner = ownerOf(client.device);
+  const visible = () => session && session === current?.id && owner === ownerOf(client.device);
   renderQueue($('queue'), items, async (id, action) => {
-    try { await client.queue(session, id, action); }
-    catch (error) { await failed(error); }
-  });
+    if (!visible()) return;
+    const sender = client.forCurrentDevice();
+    try { await sender.queue(session, id, action); }
+    catch (error) {
+      if (visible()) await failed(error);
+      if (error.status !== 409) return;
+    }
+    if (!sender.info?.capabilities?.nativeQueue || !visible()) return;
+    // Refresh before re-enabling the edited row, even if its stream frame is still in transit.
+    const before = queuePaint;
+    const latest = await sender.messages(session,{limit:1}).catch(() => null);
+    if (visible() && queuePaint === before && latest?.queue) paintQueue(latest.queue);
+  }, client.info?.capabilities?.queueDrafts ? async item => {
+    if (!visible() || sending || photoBatch) return;
+    await queueEditor.take(item);
+    const before = queuePaint;
+    if (!visible()) return;
+    const latest = await client.messages(session,{limit:1}).catch(() => null);
+    if (visible() && queuePaint === before && latest?.queue) paintQueue(latest.queue);
+  } : undefined,nativeTools.supported('codex/side-transfer') ? {
+    mode:chooseResponseMode,side:async item=>{
+      if(!visible()) return;
+      const parent=current;
+      try {const result=await client.call('codex/side-transfer',{session,itemId:item.id,revision:item.revision});
+        if(visible()) openNativeSide(result.session,item.text?.slice(0,60),parent);
+      }catch(e){if(visible()) await failed(e);}
+    },
+  } : undefined);
 }
 
 async function loadOlder() {
@@ -1606,6 +1720,7 @@ async function loadOlder() {
     }
     const thread = $('thread'), before = thread.scrollHeight, top = thread.scrollTop;
     window.addPage(result, position.beforeSeq);
+    if (client.engine === 'codex') transcript.update(result.turnActivity);
     cacheCurrentHistory();
     renderHistory(window.rows, busy);
     button.hidden = !window.older;
@@ -1615,23 +1730,30 @@ async function loadOlder() {
 }
 $('older').onclick = () => { void loadOlder(); };
 $('stop').onclick = async () => {
-  if (!current || !busy) return;
-  $('stop').disabled = true;
+  if (!current || !busy || $('stop').disabled) return;
+  const request = {chat:current.id,owner:ownerOf(client.device)};
+  const visible = () => request.chat === current?.id && request.owner === ownerOf(client.device);
+  stopping = request;
+  controls();
   try {
-    const result = await client.stop(current.id);
+    const result = await client.stop(request.chat);
+    if (!visible()) return;
     if (result.stopped) {notice('已请求停止，等待电脑结束本轮。'); $('stop-summary').hidden=false;}
     else { markUnconfirmed(); notice(result.hint || '未确认中断，已放行继续发送。'); }
-  } catch (error) { await failed(error); }
-  finally { controls(); }
+  } catch (error) { if (visible()) await failed(error); }
+  finally { if (stopping === request) stopping = undefined; controls(); }
 };
 $('text').onkeydown = event => {
-  if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && (event.ctrlKey || event.metaKey)) {
+  if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && (event.ctrlKey || event.metaKey || matchMedia('(min-width: 900px) and (pointer: fine)').matches)) {
     event.preventDefault(); $('composer').requestSubmit();
   }
 };
-window.addEventListener('offline', () => { status('离线 · 等待重新连接'); controls(); });
+window.addEventListener('offline', () => {
+  if (client.engine === 'codex') { questionPoll++; questionView.show([]); }
+  status('离线 · 等待重新连接'); controls();
+});
 async function checkHomeNetwork() {
-  if (document.hidden || !navigator.onLine || $('chat').hidden) return;
+  if (chatOnly() || document.hidden || !navigator.onLine || $('chat').hidden) return;
   if (await client.preferLan()) {
     paintDevice(); resumeConnection();
   }
@@ -1644,16 +1766,97 @@ function resumeConnection() {
   else if (client.info && !$('chat').hidden) void refreshList().catch(failed);
 }
 window.addEventListener('online', () => { client.needsProbe = true; resumeConnection(); });
+window.addEventListener('online',syncFleet);
 window.addEventListener('replica-route-changed', resumeConnection);
 navigator.connection?.addEventListener?.('change',resumeConnection);
 setInterval(checkHomeNetwork,30000);
 window.addEventListener('pageshow', event => { if (event.persisted) resumeConnection(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeConnection(); });
 setInterval(()=>{if (!document.hidden && navigator.onLine && client.device?.discovery && !client.device.directoryEnrolled) void syncComputer().catch(()=>{});},30000);
+function enterRegisteredChats() {
+  registryTarget = null;
+  history.replaceState(null,'','/m/');
+  for (const id of ['pair-target','target-retry','admin-back']) $(id).hidden = true;
+  $('scan-pair').hidden = $('pair-form').hidden = false;
+  $('pair-description').hidden = false;
+  $('paired-manager').hidden = false;
+  $('saved-computers').hidden = false;
+  $('drawer').querySelector('a.fleet-entry').href = '/admin';
+  notice('');
+  sidebar.open();
+}
+async function openRegisteredService() {
+  const host = registryTarget.get('computer'), slot = registryTarget.get('registration');
+  const label = registryTarget.get('label')?.slice(0,120) || '所选网关';
+  const target = $('pair-target'), retry = $('target-retry');
+  target.hidden = $('admin-back').hidden = false;
+  $('pair-description').hidden = $('paired-manager').hidden = true;
+  $('saved-computers').hidden = $('scan-pair').hidden = $('pair-form').hidden = retry.hidden = true;
+  if (!tokenPattern.test(slot || '') || (host !== null && !tokenPattern.test(host))) {
+    target.textContent = '服务链接无效，请返回管理后台重新选择。';
+    return;
+  }
+  target.textContent = label + ' · ' + (host || slot).slice(0,12);
+  const saved = (await hosts()).find(device => host ? hostOf(device) === host : device.discovery?.id === slot);
+  if (saved) {
+    status('正在连接所选网关');
+    notice('正在打开这台电脑的会话…',true);
+    try {
+      await switchHost(saved);
+      enterRegisteredChats();
+      return;
+    } catch (error) {
+      retry.hidden = false;
+      notice(explain(error),true);
+    }
+  }
+  if (host) {
+    $('pair-description').hidden = false;
+    $('scan-pair').hidden = $('pair-form').hidden = false;
+  } else if (!saved) {
+    notice('这条登记尚未上报电脑编号。请在已配对的浏览器打开管理后台补全编号，再进入会话。',true);
+  }
+}
+$('target-retry').onclick = () => openRegisteredService().catch(failed);
 async function boot() {
   if (!isSecureContext || !crypto.subtle) throw new Error('请通过受信任的 HTTPS 地址或电脑本机 localhost 打开。');
+  if (admin) {
+    db = tabDatabase();
+    let opened = false;
+    $('back-to-admin').hidden = false;
+    $('drawer').querySelector('.fleet-entry').href = '/admin';
+    $('chat-reconnect').querySelector('button').onclick = () => location.reload();
+    adminAccess = admin.watch(message => {
+      resetCurrentComputer(); db.device.clear(); db.rows.clear();
+      $('chats').replaceChildren(); $('focus-list').replaceChildren(); $('composer').hidden = true;
+      $('pair').hidden = true; $('chat').hidden = false; $('empty').hidden = true;
+      $('title').textContent = '工作台已关闭'; $('chat-project').textContent = '';
+      $('open-more').hidden = true; $('questions').replaceChildren();
+      $('chat-reconnect').hidden = false;
+      $('chat-reconnect').querySelector('span').textContent = message || '请重新连接这台电脑。';
+      if (message && opened) location.reload();
+    });
+    try {
+      await client.open();
+      document.documentElement.dataset.adminScope = client.scope;
+      $('chat-scope-note').hidden = !chatOnly();
+      $('title').disabled = chatOnly();
+      await start(); opened = true;
+    } catch (error) { adminAccess.close(error.message); }
+    return;
+  }
   db = await openMobileDb();
+  syncFleet();
   $('saved-computers').hidden = !(await hosts()).length;
+  if (registryTarget) { await openRegisteredService(); return; }
+  if (location.hash === '#add-computer') {
+    history.replaceState(null,'',location.pathname);
+    $('cancel-pair').hidden = false;
+    $('cancel-pair').textContent = '返回电脑管理';
+    pairingFromManager = true;
+    $('scan-pair').focus({preventScroll:true});
+    return;
+  }
   // 扫 Mac 设置页的二维码进来：形如 /m/#pair=<配对码>，填好直接配，不用手输。
   const ticket = new URLSearchParams(location.hash.slice(1)).get('pair');
   if (ticket) {
@@ -1684,6 +1887,7 @@ async function restoreComputer(saved) {
   const cachedChats = await listedChats((savedList || []).filter(c=>!c.newChat),owner);
   if (generation !== authGeneration) return;
   chats = cachedChats;
+  if ($('drawer').open) paintLists();
   await notification.sync({reload:false});
   if (generation !== authGeneration) return;
   if (!current && !notification.pending() && last && (!last.newChat || chats.some(c=>c.id===last.id))) {
@@ -1729,7 +1933,7 @@ function insertAtCursor(text) {
   box.setSelectionRange(box.value.length, box.value.length);
 }
 async function browse(path = '.') {
-  const data = await onSheet(client.listDir(path, state.workspace || undefined));
+  const data = await onSheet(client.listDir(path, (client.engine==='codex' && current?.cwd) || state.workspace || undefined));
   const items = [];
   if (path !== '.') items.push({ label: '⬆︎ 上一级', hint: path, run: () => browse(parentOf(path)) });
   for (const entry of data.entries) {
@@ -1743,7 +1947,7 @@ async function browse(path = '.') {
 
 // ——— 斜杠命令：输入框里单独一个 / 时给出常用命令提示（命令本身交给 Mac 上的宿主执行）
 $('text').addEventListener('input', () => {
-  if ($('text').value === '/' && current) void ops.commands().catch(failed);
+  if ($('text').value === '/' && current && client.engine!=='codex') void ops.commands().catch(failed);
 });
 
 // ——— 未读角标：页面在后台时来消息，标题上加计数
@@ -1758,7 +1962,7 @@ function markUnread() {
   document.title = '(' + unread + ') ' + baseTitle;
   // 系统通知：iOS 16.4+ 装到主屏后才有 Notification；没授权就只留角标。
   try {
-    if (webPushActive || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (admin || webPushActive || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     const latest = $('messages').lastElementChild?.innerText?.slice(0, 120) || '电脑上有新回复';
     new Notification('DSH Mobile', { body: latest, tag: 'dsh-reply', icon: '/m/icon-192.png?v=whale', badge: '/m/whale-badge.png' });
   } catch { /* 通知不可用就当没有 */ }
@@ -1766,21 +1970,31 @@ function markUnread() {
 // ——— 审批卡：手机在看时由手机作答（网关握着宿主的 approval/request 钩子）
 const questionView = questionCards($('questions'), async (id, answers) => {
   const chat = current;
-  try { await client.answer(chat.id, id, answers); if (chat === current) notice('已提交给 DSH'); }
+  try { await client.answer(chat.id, id, answers); if (chat === current) notice(client.engine === 'codex' ? '提问已处理' : '回答已提交'); }
+  catch (error) {
+    if (chat !== current || error.status !== 409 || client.engine !== 'codex') throw error;
+    questionPoll++; questionView.show([]); notice('这道提问已结束');
+  }
   finally { if (chat === current) await pollQuestions(); }
 }, $('plan-review'));
 let questionPoll = 0;
 async function pollQuestions() {
+  if (chatOnly()) return;
   const chat = current;
   if (!chat || chat.newChat || document.hidden || !client.info || !client.device?.id) return;
   const sequence = ++questionPoll;
   try {
     const { items } = await client.questions(chat.id);
     if (chat === current && sequence === questionPoll) questionView.show(items);
-  } catch (error) { if (error.status === 401 && chat === current) await failed(error); }
+  } catch (error) {
+    if (chat !== current || sequence !== questionPoll) return;
+    if (client.engine === 'codex') questionView.show([]);
+    if (error.status === 401) await failed(error);
+  }
 }
 let approvalRead = 0;
 async function pollApprovals() {
+  if (chatOnly()) return;
   const chat = current;
   if (document.hidden || !chat || chat.newChat || !client.info) return;
   const revision = ++approvalRead;
@@ -1805,17 +2019,20 @@ function renderApprovals(items) {
     why.className = 'hint';
     why.textContent = item.reason || 'DSH 需要你的确认才能继续';
     const row = document.createElement('div'); row.className = 'approval-actions';
-    const yes = document.createElement('button'); yes.className = 'quiet small'; yes.textContent = '允许一次';
+    const yes = document.createElement('button'); yes.className = 'quiet small'; yes.textContent = item.onceLabel || '允许一次';
+    const sessionYes = document.createElement('button'); sessionYes.className='quiet small';sessionYes.textContent='本会话允许';
     const no = document.createElement('button'); no.className = 'quiet small danger'; no.textContent = '拒绝';
     const decide = async outcome => {
       if (current?.id !== item.session) return;
-      yes.disabled = no.disabled = true;
-      try { await client.respond(item.id, outcome, item.session); notice(outcome === 'rejected' ? '已拒绝' : '已允许一次'); }
+      yes.disabled = sessionYes.disabled = no.disabled = true;
+      try { await client.respond(item.id, outcome, item.session); notice(outcome === 'rejected' ? '已拒绝' : outcome==='allowed-session'?'已在本会话允许':'已允许'); }
       catch (error) { await failed(error); }
       finally { void pollApprovals(); }
     };
     yes.onclick = () => decide('allowed-once'); no.onclick = () => decide('rejected');
-    row.append(yes, no);
+    if(item.allowOnce!==false)row.append(yes);
+    if(item.allowSession){sessionYes.onclick=()=>decide('allowed-session'); row.append(sessionYes);}
+    row.append(no);
     card.append(title, why, row);
   }
 }
@@ -1919,32 +2136,8 @@ async function pushSettings() {
 }
 
 // ——— 主题：跟随系统 / 手动亮暗（对应 App 头部那颗太阳）
-const THEMES = ['system', 'light', 'dark'];
-const THEME_NAME = { system: '跟随系统', light: '浅色', dark: '深色' };
-function applyTheme(value) {
-  const mode = THEMES.includes(value) ? value : 'system';
-  localStorage.setItem('replica-theme', mode);
-  const dark = mode === 'dark'
-    || (mode === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.documentElement.dataset.themeMode = mode;
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#151619' : '#ffffff';
-  for (const button of document.querySelectorAll('[data-theme-control]')) {
-    if (button.id === 'theme') button.replaceChildren(lineIcon(dark ? 'moon' : 'sun'));
-    else button.textContent = '主题 · ' + THEME_NAME[mode];
-    button.title = '主题 · ' + THEME_NAME[mode];
-    button.setAttribute('aria-label', '主题：' + THEME_NAME[mode]);
-  }
-}
-for (const button of document.querySelectorAll('[data-theme-control]')) button.onclick = () => {
-  const now = document.documentElement.dataset.themeMode || 'system';
-  applyTheme(THEMES[(THEMES.indexOf(now) + 1) % THEMES.length]);
-  notice('主题：' + THEME_NAME[localStorage.getItem('replica-theme')]);
-};
-applyTheme(localStorage.getItem('replica-theme') || 'system');
-window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
-  if ((document.documentElement.dataset.themeMode || 'system') === 'system') applyTheme('system');
-});
+bindChatTheme(notice);
+
 
 // ——— 排序：最近更新 / 标题
 $('sort').onclick = () => {
@@ -2015,6 +2208,7 @@ async function chooseModel(chat, selection) {
 }
 $('model-chip').onclick = modelPopup.open;
 async function loadModels(propagate = false) {
+  if (chatOnly()) return;
   const chat = current, n = ++modelRead;
   if (!client.info || !navigator.onLine) return;
   try {
@@ -2038,7 +2232,7 @@ async function loadModels(propagate = false) {
 let statsAbort;
 async function syncStats() {
   const c=current, n=++statsRead;
-  if (!c || !client.info || c.newChat) return;
+  if (!c || !client.info || c.newChat || !available('session/stats')) return;
   statsAbort?.abort();statsAbort=new AbortController();
   try {const value=await client.call('session/stats',{session:c.id},{signal:statsAbort.signal});if(c===current && n===statsRead){nativeStats=value;paintStats();}} catch {}
 }
@@ -2057,12 +2251,17 @@ function statsSummary() {
 }
 // ——— ＋ 面板：添加（图片 / 文件 / 引用）与指令，合成一个面板
 $('plus').onclick = () => {
+  if (chatOnly()) { $('image').click(); return; }
   openSheet('添加', [
     { group: '添加', leave: true, label: '发图片', hint: '相册或相机', run: () => $('image').click() },
     { group: '添加', icon: '@', label: '引用工作区文件', hint: '插入 @路径', run: () => browse('.') },
-    { group: '添加', leave: true, label: '上传文件到工作区', run: () => uploadingFile ? notice('正在上传，请稍候') : $('file').click() },
-    { group:'工具', label:'工作区与会话工具', run:()=>ops.menu() },
-    { group:'指令', icon:'/', label:'命令面板', run:()=>ops.commands() },
+    ...(available('upload/begin')?[{ group: '添加', leave: true, label: '上传文件到工作区', run: () => uploadingFile ? notice('正在上传，请稍候') : $('file').click() }]:[]),
+    ...(busy && nativeTools.supported('codex/side-transfer')?[{group:'发送方式',label:(nextMode || responseMode())==='queue'?'仅这条引导当前回复':'仅这条排到下一轮',run:()=>{
+      nextMode=(nextMode || responseMode())==='queue'?'steer':'queue';notice(nextMode==='steer'?'下次发送会引导当前回复':'下次发送将进入队列');
+    }}]:[]),
+    ...(nativeTools.supported('codex/skills')?[{group:'添加',label:'选择技能',run:()=>{if(!current)select(pendingChat(state.workspace));return nativeTools.skills();}}]:[]),
+    { group:'工具', label:'工作区与会话工具', run:toolsMenu },
+    ...(client.engine==='codex'?[]:[{ group:'指令', icon:'/', label:'命令面板', run:()=>ops.commands() }]),
     { group:'指令', label:'模型与思考等级', leave:true, run:modelPopup.open },
   ]);
 };
@@ -2084,15 +2283,16 @@ const FEATURES = [
 ];
 async function selfCheck() {
   const version = await gatewayVersion();
-  const [paired, visited] = await Promise.all([hosts(), visitedComputers(db)]);
+  const [paired, visited] = await Promise.all([hosts(), admin ? [] : visitedComputers(db)]);
   const shortIds = ids => ids.map(id => id.slice(0, 6)).join('、');
   const rows = [
     { label:'当前页面入口', hint:location.origin + ' · ' + (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '主屏幕' : '浏览器') },
-    { label:'本图标已配对 ' + paired.length + ' 台', hint:shortIds(paired.map(hostOf)) || '暂无配对', run:hostSheet },
+    admin ? {label:'管理员工作台',hint:client.device?.label,run:hostSheet}
+      : { label:'本图标已配对 ' + paired.length + ' 台', hint:shortIds(paired.map(hostOf)) || '暂无配对', run:hostSheet },
   ];
   const missing = visited.filter(id => !paired.some(device => hostOf(device) === id));
   if (missing.length) rows.push({label:'有会话缓存、缺少配对的电脑', hint:shortIds(missing)});
-  const registration = await navigator.serviceWorker?.getRegistration('/m/');
+  const registration = !admin && await navigator.serviceWorker?.getRegistration('/m/');
   if (registration) {
     const worker = await pushWorkerVersion(registration);
     rows.push({ label:'后台通知版本', hint:worker || '当前后台版本未提供版本号' });
@@ -2110,21 +2310,16 @@ async function selfCheck() {
 }
 
 // ——— 输入框跟着行数长高（手机上占位文字会折行，固定一行会被裁掉）
-function fitText() {
-  const box = $('text');
-  if (!box.clientWidth) return;
-  box.style.height = 'auto';
-  box.style.height = box.scrollHeight + 'px';
-}
-$('text').addEventListener('input', () => { fitText(); controls(); });
+
+$('text').addEventListener('input', () => { queueEditor.remember(); fitText(); controls(); });
 composeViewport($('chat'), $('text'), fitText);
-drawerSwipe($('thread'), $('drawer'), () => $('menu').click());
 $('open-more').onclick = () => {
-  if (current && !current.newChat) sessionMenu(chats.find(chat => chat.id === current.id) || current);
+  if (current && !current.newChat && (!current.readOnly || (current.archived && nativeTools.supported('session/archive'))))
+    sessionMenu(chats.find(chat => chat.id === current.id) || current);
   else openSheet('对话操作', [
     { label: '新建对话', leave: true, run: () => newChat() },
     { label: '选择工作区', run: pickWorkspace },
-    { label: '工作区与会话工具', run: () => ops.menu() },
+    ...(client.engine === 'codex' ? [] : [{ label: '工作区与会话工具', run: () => ops.menu() }]),
   ]);
 };
 

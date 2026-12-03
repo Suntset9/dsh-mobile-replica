@@ -30,7 +30,7 @@ function clearLink(session) {
   if (url.href !== location.href) history.replaceState(history.state, '', url);
 }
 
-export function notificationOpen({ selectSession, prepareHost, refresh, showRecovery }) {
+export function notificationOpen({ selectSession, prepareHost, refresh, showRecovery, ignoreClicksBefore = 0 }) {
   let pending = linkedSession(), receipt = '', applied = '', revision = 0;
   let recovery = null;
   async function shown() {
@@ -76,12 +76,14 @@ export function notificationOpen({ selectSession, prepareHost, refresh, showReco
       const cache = await caches.open(cacheName);
       const keys = (await cache.keys()).map(req=>new URL(req.url).pathname).filter(path=>path.startsWith(prefix)).sort().reverse();
       const newest = keys[0];
-      const age = newest ? Date.now() - Number(newest.slice(prefix.length).split('-')[0]) : NaN;
-      if (age >= 0 && age < 15 * 60 * 1000) {
+      const stamp = newest ? Number(newest.slice(prefix.length).split('-')[0]) : NaN;
+      const age = Date.now() - stamp;
+      const fresh = age >= 0 && age < 15 * 60 * 1000;
+      if (fresh && stamp >= ignoreClicksBefore) {
         const saved = await cache.match(newest);
         if (saved) { clicked = parseReceipt(await saved.text()); key = newest; }
       }
-      await Promise.all(keys.filter(path=>path !== key).map(path=>cache.delete(path)));
+      await Promise.all(keys.filter(path=>!fresh || path !== newest).map(path=>cache.delete(path)));
     } catch { /* The navigation URL and live message also work with storage unavailable. */ }
     if (here !== revision) return;
     const next = explicit || pending || (key !== applied ? clicked : null);
