@@ -178,7 +178,7 @@ test('Codex updates follow their own channel and install only a matching signed 
   corrupt = false;
   await Promise.all([updater.start(target), updater.start(target)]);
   await updater.settled();
-  assert.equal(updater.status().phase, 'restart');
+  assert.equal(updater.status().phase, 'waiting');
   assert.equal(installs, 1);
   const reopened = codexUpdater({ root, version: target, check: checker });
   assert.equal(reopened.status().phase, 'active');

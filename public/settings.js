@@ -218,9 +218,11 @@ export function mountGateway(root) {
     const phase=status?.update?.phase;
     const active=['starting','downloading','verifying','installing','activating'].includes(phase);
     const log=status?.update?.log || [];
-    const needsAttention = active || ['restart','failed','rolled-back'].includes(phase);
+    const needsAttention = active || ['waiting','restart','failed','rolled-back'].includes(phase);
     const updateMessage = installError || (needsAttention ? status.update.message || log.at(-1) : '') || '';
-    ui.update.hidden=!status?.canUpdate || !latest?.available || (latest.unavailable && !latest.offlineReady) || phase==='restart' || status.version===latest.latest;
+    const installedTarget = phase === 'waiting' || phase === 'restart';
+    ui.update.hidden=!status?.canUpdate || !latest?.available || (latest.unavailable && !latest.offlineReady) ||
+      (installedTarget && (status.service !== 'codex-mobile' || status.update.target === latest.latest)) || status.version===latest.latest;
     ui['update-section'].hidden=ui.update.hidden && !log.length && !ui['check-state'].textContent && !updateMessage;
     ui.update.disabled=installing || active;
     ui.update.textContent=active ? '正在更新…' : (latest?.offlineReady ? '安装缓存版本 v' : '安装 v')+(latest?.latest || '');
@@ -270,6 +272,14 @@ export function mountGateway(root) {
   ui['copy-log'].onclick=()=>navigator.clipboard.writeText(ui['update-log'].textContent)
     .then(()=>{ui['copy-log'].textContent='已复制';}).catch(()=>{ui['update-log'].focus();});
   function renderStatus(data) {
+    if (status && data.service === 'codex-mobile' && status.version !== data.version) {
+      ++lookup;
+      latest=null; installError='';
+      ui.check.disabled=false;
+      ui.release.textContent='GitHub 发行版'; ui.release.classList.remove('gw-release-new');
+      ui['check-state'].textContent='已切换至 v'+data.version;
+      void checkRelease(false);
+    }
     status = data;renderUpdate();
     ui['admin-section'].hidden = !data.adminChat;
     if (data.adminChat) {

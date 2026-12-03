@@ -9,6 +9,7 @@ import { createStore, readStoredJson, saveStoredJson } from '../lib/store.js';
 import { defaultDesktop, findCodex, run, writeShortcut } from '../lib/codex/desktop.js';
 import { harnessEntry } from '../lib/codex/harness-install.js';
 import { entry, panelUrl } from '../lib/codex/lifecycle.js';
+import { nominateRuntime } from '../lib/codex/activation.js';
 import { pluginId } from '../lib/codex/rpc.js';
 import { codexMobileVersion } from '../lib/codex/version.js';
 
@@ -138,5 +139,6 @@ saveStoredJson(file, config);
 await call('plugin', 'marketplace', 'add', market, '--json');
 await call('plugin', 'add', pluginId, '--json');
 const shortcut = !values['from-harness'] && await writeShortcut({ ...config, root });
+nominateRuntime({...config,root}, values['from-harness'] ? 'harness' : 'standalone', entry, codexMobileVersion);
 console.log('已安装 Codex 手机插件。新建或恢复会话后可在本机打开配对面板。\n' + panelUrl(port));
 if (shortcut) console.log('停在首页时使用的桌面启动入口\n' + shortcut);

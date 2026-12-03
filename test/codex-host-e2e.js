@@ -4,8 +4,8 @@ import net from 'node:net';
 import { spawn, execFile } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
 import { createInterface } from 'node:readline';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -845,7 +845,75 @@ async function checkMacShortcut() {
   );
 }
 
-try {
+// Keep two native plugin owners and the original paired client open across a real installation.
+async function checkRuntimeUpdate(phone, chat, info) {
+  const original = fileURLToPath(new URL('..', import.meta.url));
+  const staged = join(root,'next version');
+  await mkdir(staged);
+  for (const part of ['lib','public','scripts','package.json'])
+    await cp(join(original,part),join(staged,part),{recursive:true});
+  await symlink(join(original,'node_modules'),join(staged,'node_modules'),'junction');
+  const panel = () => fetch(base+'/m/panel/status').then(r=>r.json());
+  const before = await panel(), target = before.version.replace(/\d+$/, value => String(Number(value)+1));
+  await writeFile(join(staged,'lib','codex','version.js'),"export const codexMobileVersion = '"+target+"';\n");
+  const mid = crypto.randomUUID(), second = await startSession();
+  let windowsClient, updatedHarness, disconnected = false;
+  if (windowsTransport) {
+    const {CodexRpc} = await import('../lib/codex/rpc.js');
+    const {desktopEndpoint} = await import('../lib/codex/windows-bridge.js');
+    const config=JSON.parse(await readFile(join(data,'gateway.json'),'utf8'));
+    windowsClient = new CodexRpc(null,cwd,null,{url:desktopEndpoint(config)});
+    await windowsClient.call('thread/loaded/list',{});
+    windowsClient.on('disconnect',()=>{disconnected=true;});
+  }
+  const stop = new AbortController();
+  const frames = phone.events(chat.id,AbortSignal.any([stop.signal,deadline]));
+  partialReply = Promise.withResolvers();
+  try {
+    await frames.next();
+    await phone.send(chat.id,'更新期间继续回复',mid);
+    while ((await frames.next()).value?.text !== '海风') deadline.throwIfAborted();
+    if (process.argv.includes('--bundled-update')) {
+      const {startCodexCompanion} = await import(pathToFileURL(join(staged,'lib','codex-companion.js')).href);
+      updatedHarness = startCodexCompanion({env:{...env,DSH_CODEX_MOBILE_DATA:data}});
+    } else {
+      await promisify(execFile)(process.execPath,[join(staged,'scripts','install-codex.js'),'--data',data],{env,timeout:30000});
+    }
+    let waiting;
+    do { waiting = await panel(); if (waiting.update.phase !== 'waiting') await delay(100,undefined,{signal:deadline}); }
+    while (waiting.update.phase !== 'waiting');
+    assert.equal(waiting.version,before.version);
+    assert.equal(waiting.update.target,target);
+    assert.equal((await online()).epoch,info.epoch);
+    partialReply.resolve(); partialReply=undefined;
+    let final;
+    for await (const frame of frames) {
+      if (frame.type === 'message' && frame.role === 'assistant') final=frame.text;
+      if (frame.type === 'working' && !frame.busy) break;
+    }
+    assert.equal(final,'海风收到');
+    let after;
+    do { after=await panel(); if(after.version!==target) await delay(100,undefined,{signal:deadline}); }
+    while(after.version!==target);
+    assert.equal(after.hostId,before.hostId); assert.deepEqual(after.devices,before.devices);
+    assert.notEqual((await online()).epoch,info.epoch);
+    assert.equal((await phone.messages(chat.id)).messages.at(-1).text,final);
+    const count=calls;
+    await phone.send(chat.id,'更新期间继续回复',mid);
+    assert.equal(calls,count);
+    const next=crypto.randomUUID();
+    await phone.send(chat.id,'升级后继续',next);
+    let page;
+    do { await delay(100,undefined,{signal:deadline}); page=await phone.messages(chat.id); }
+    while(page.busy || page.messages.at(-1)?.text !== '海风收到');
+    assert.equal(page.messages.filter(m=>m.text==='升级后继续').length,1);
+    assert.equal(calls,count+1);
+    if (windowsClient) { await windowsClient.call('thread/loaded/list',{}); assert.equal(disconnected,false); }
+    console.log('Live installation waited for the streamed turn, switched to '+target+' with both desktop owners open, and accepted a new reply from the original pairing. Windows WebSocket exercised: '+!!windowsClient);
+  } finally { stop.abort(); partialReply?.resolve(); partialReply=undefined; updatedHarness?.(); windowsClient?.close(); await second.close(); }
+}
+
+async function main() {
   await install();
   if(windowsTransport) {
     const file=join(data,'gateway.json'),config=JSON.parse(await readFile(file,'utf8'));
@@ -896,6 +964,10 @@ try {
     ['手机测试', deltas]
   );
   assert.equal((await phone.delivery(chat.id, mid)).state, 'accepted');
+  if (process.argv.includes('--hot-update')) {
+    try { await checkRuntimeUpdate(phone,chat,info); } finally { await first.close(); }
+    await online(false); return;
+  }
   const second = await startSession();
   assert.equal((await online()).epoch, info.epoch);
   await first.close();
@@ -1343,7 +1415,8 @@ try {
   console.log(
     'Codex App Server + installed session plugin + encrypted PWA client: pairing, duplicate starts/sends, streaming, restart, history, and revocation passed (loopback model).'
   );
-} catch (e) {
+}
+try { await main(); } catch (e) {
   const log = await readFile(join(data, 'gateway.log'), 'utf8').catch(() => '');
   if (log) console.error(log.slice(-2000));
   throw e;

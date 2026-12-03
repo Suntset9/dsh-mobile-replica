@@ -4,6 +4,8 @@ import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { keepOnline, panelUrl } from '../lib/codex/lifecycle.js';
+import { pathToFileURL } from 'node:url';
+import { nextRuntime } from '../lib/codex/activation.js';
 import { windows } from '../lib/codex/desktop.js';
 import { desktopEndpoint } from '../lib/codex/windows-bridge.js';
 import { codexMobileVersion } from '../lib/codex/version.js';
@@ -109,8 +111,19 @@ try {
     // Each engine owns a distinct data root even when both desktop applications are open.
     process.env.REPLICA_DATA = root;
     if (config.codexHome) process.env.CODEX_HOME = config.codexHome;
-    const { serve } = await import('../lib/codex/runtime.js');
-    await serve(config);
+    let runtime = await import('../lib/codex/runtime.js');
+    const target = nextRuntime(config,codexMobileVersion);
+    if (target) {
+      try {
+        const installed = await import(pathToFileURL(target.module).href);
+        if (installed.version === target.version && typeof installed.serve === 'function') runtime = installed;
+      } catch { /* The local supervisor can serve and report a failed hot activation. */ }
+    }
+    try { await runtime.serve(config); }
+    catch (error) {
+      if (runtime.version === codexMobileVersion) throw error;
+      await (await import('../lib/codex/runtime.js')).serve(config);
+    }
   } else if (action === 'mcp') await mcp();
   else if (action === 'launch') await launch();
   else throw new Error('未知启动方式');
