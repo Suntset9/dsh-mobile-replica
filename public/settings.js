@@ -42,6 +42,12 @@ const layout = `
       </div>
       <p class="gw-error-text" data-field="pair-error" role="alert" hidden></p>
     </section>
+    <section class="gw-section" data-field="admin-section" hidden>
+      <h2>网页后台</h2>
+      <label class="gw-admin-consent"><input type="checkbox" data-field="admin-enabled">允许后台聊天</label>
+      <p class="gw-hint" data-field="admin-account"></p>
+      <p class="gw-error-text" data-field="admin-error" role="alert" hidden></p>
+    </section>
     <section class="gw-section">
       <h2>已配对设备 <span class="gw-count" data-field="dev-count"></span></h2>
       <div class="gw-table">
@@ -101,6 +107,7 @@ export function mountGateway(root) {
   const rows = new Map();
   let latest, installing=false, installError='', lookup=0;
   let status, pair, generating = false, refreshId = 0, pollTimer, clock;
+  let savingConsent = false;
 
   async function request(action, body) {
     const response = await fetch('/m/panel/' + action, {
@@ -227,6 +234,11 @@ export function mountGateway(root) {
     .then(()=>{ui['copy-log'].textContent='已复制';}).catch(()=>{ui['update-log'].focus();});
   function renderStatus(data) {
     status = data;renderUpdate();
+    ui['admin-section'].hidden = !data.adminChat;
+    if (data.adminChat) {
+      if (!savingConsent) ui['admin-enabled'].checked = data.adminChat.enabled;
+      ui['admin-account'].textContent = '用 GitHub @' + data.adminChat.login + ' 登录管理后台后，可查看这台电脑的会话并收发消息。';
+    }
     ui['cert-row'].hidden=!!data.network?.automaticLanTls || !(data.network?.platform==='win32' && data.lanAddresses?.length);
     ui.version.textContent = data.version ? 'v' + data.version : '';
     ui.connection.textContent = [data.network?.label, data.network?.status].filter(Boolean).join(' · ') || '本机网关';
@@ -329,6 +341,16 @@ export function mountGateway(root) {
   ui['copy-code'].onclick = () => copy(pair?.code, '配对码');
   ui['copy-link'].onclick = () => copy(pair?.target, '配对链接');
   ui.retry.onclick = refresh;
+  ui['admin-enabled'].onchange = async () => {
+    const control = ui['admin-enabled'];
+    savingConsent = control.disabled = true;
+    ui['admin-error'].hidden = true;
+    try { await request('admin-chat', {enabled:control.checked}); }
+    catch (error) {
+      control.checked = !!status?.adminChat?.enabled;
+      ui['admin-error'].textContent = error.message; ui['admin-error'].hidden = false;
+    } finally { savingConsent = control.disabled = false; await refresh(); }
+  };
   void checkRelease(false);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(); }, { signal: life.signal });
   window.addEventListener('focus', refresh, { signal: life.signal });
