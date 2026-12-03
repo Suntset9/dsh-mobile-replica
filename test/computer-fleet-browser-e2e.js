@@ -356,6 +356,15 @@ try {
     await freshList.locator('#composer').waitFor({state:'hidden',timeout:35000});
     assert.equal(await freshList.locator('#messages article').count(),0);
   }
+  // Opening a second bookmarked service in the same tab changes only its fragment.
+  // The previous service must be cleared before that tab accepts another message.
+  for (const h of hosts) await setAccess(h,true);
+  for (const h of hosts) {
+    const target = new URLSearchParams({registration:h.slot, computer:h.store.hostId, label:h.label});
+    await freshList.goto(directoryOrigin+'/admin/conversation#'+target);
+    await freshList.getByRole('heading',{name:h.sessions[0].title}).waitFor();
+    assert.equal(await freshList.locator('#service').textContent(),h.label);
+  }
   await fresh.close();
   await dashboard.locator('#logout').click(); await dashboard.getByRole('link',{name:'使用 GitHub 登录'}).waitFor();
   assert.equal(await dashboard.locator('.row').count(),0);

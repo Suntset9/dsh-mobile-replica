@@ -3,12 +3,10 @@ import { HistoryWindow } from './history.js';
 import { markdownView } from './markdown-controls.js';
 
 const $ = id => document.getElementById(id);
-const target = new URLSearchParams(location.hash.slice(1));
 const notice = text => { $('notice').textContent = text; };
 const markdown = markdownView($('messages'), notice);
 let connection, chats = [], selected, stream, pending, saving = false, busy = false, ready = false;
 let history = new HistoryWindow();
-$('service').textContent = target.get('label')?.slice(0,120) || '网关';
 function controls() {
   $('new').disabled = !ready || saving;
   $('composer').hidden = !ready || !selected;
@@ -92,7 +90,9 @@ async function refreshList(client) {
   if (connection === client) { chats = rows; paintList(); }
 }
 async function start() {
+  const target = new URLSearchParams(location.hash.slice(1));
   clearPage(); $('retry').hidden = true; notice('正在核对后台登录和本机授权…');
+  $('service').textContent = target.get('label')?.slice(0,120) || '网关';
   let client;
   try {
     client = new AdminChatClient(target.get('registration'), target.get('computer')); connection = client;
@@ -164,5 +164,6 @@ async function checkAccess() {
 document.addEventListener('visibilitychange', checkAccess);
 setInterval(checkAccess, 30000);
 addEventListener('pagehide', clearPage);
+addEventListener('hashchange', start);
 addEventListener('pageshow', event => { if (event.persisted) void start(); });
 void start();
