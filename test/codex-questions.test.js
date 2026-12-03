@@ -23,6 +23,29 @@ test('desktop asynchronous question records keep their numbered options online a
   assert.equal(cachedBody([],[cached],[],false)[0].questionRecord,undefined);
 });
 
+test('an accepted reply keeps its own question and answer even on a history page without the question card', () => {
+  const questions = [
+    {questionItemId:'first', question:'Where should we release? <beta>', answer:'GitHub'},
+    {questionItemId:'second', question:'Anything else?', answer:''},
+  ];
+  const envelope = '<send_user_message_question_reply>' + JSON.stringify(questions) + '</send_user_message_question_reply>';
+  const native = text => activityRow({type:'userMessage',id:'reply',content:[{type:'text',text}]});
+  const expected = questions.map(({questionItemId, ...row}) => ({id:questionItemId,...row}));
+  const row = {...native(envelope),seq:20,itemId:'reply',turnId:'turn-2'};
+  assert.equal(row.text,'GitHub\n已跳过');
+  assert.deepEqual(row.questionAnswers,expected);
+  assert.deepEqual(cachedBody([],[row],[],true)[0].questionAnswers,expected);
+  assert.equal(cachedBody([],[row],[],false)[0].questionAnswers,undefined);
+  const bare = {...row,questionAnswers:undefined}, ranges = [{start:20,end:20}];
+  assert.deepEqual(cachedBody([row],[bare],ranges,true)[0].questionAnswers,expected);
+  assert.deepEqual(cachedBody([row],[{...bare,questionAnswers:expected.map(({id,answer})=>({id,answer}))}],ranges,true)[0].questionAnswers,expected);
+  assert.equal(cachedBody([row],[{...bare,itemId:'other'}],ranges,true)[0].questionAnswers,undefined);
+  assert.equal(cachedBody([row],[{...bare,text:'new reply'}],ranges,true)[0].questionAnswers,undefined);
+  assert.equal(native('GitHub').questionAnswers,undefined);
+  assert.equal(native('A sample: '+envelope).questionAnswers,undefined);
+  assert.equal(readableReply(null),null);
+});
+
 test('a historical async question never accepts a late submit or skip as a new chat message', async () => {
   const view = cards();
   assert.deepEqual(await view.list(session), []);
@@ -82,7 +105,7 @@ test('desktop async answers bind to the active native turn, share its original c
     assert.equal(results.filter(r=>r.status==='fulfilled').length,1); assert.equal(sent.length,index+1);
     const text=sent.at(-1).input[0].text;
     assert.equal(readableReply(text),answer || '已跳过');
-    assert.deepEqual(activityRow({type:'userMessage',id:'native',content:sent.at(-1).input}).questionAnswers,[{id,answer}]);
+    assert.deepEqual(activityRow({type:'userMessage',id:'native',content:sent.at(-1).input}).questionAnswers,[{id,question:original.questions[0].title,answer}]);
     assert.deepEqual(await asyncQuestions(access).list('s','thread'),[]);
   }
   turn={id:'other-turn',status:'inProgress',items:[original]};

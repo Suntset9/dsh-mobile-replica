@@ -99,7 +99,7 @@ export function messageTools({ client, chat, fork, history, save, failed, notice
       b.replaceChildren(icon('check')); b.setAttribute('aria-label','已复制');
       setTimeout(()=>{if(b.isConnected){b.replaceChildren(icon('copy')); b.setAttribute('aria-label','复制');}},1000);
     });
-    if(history && client.allows?.('codex/history-edit') !== false && client.info?.capabilities?.codexActions?.includes('codex/history-edit') &&
+    if(history && !message.questionAnswers?.length && client.allows?.('codex/history-edit') !== false && client.info?.capabilities?.codexActions?.includes('codex/history-edit') &&
         owner && !owner.readOnly && !owner.archived && !['readonly','approve'].includes(client.device?.tier) && message.turnId && message.itemId &&
         (message.role === 'user' || (message.role === 'assistant' && message.phase !== 'commentary' && !message.persistent && message.retryable !== false))) {
       const retry = message.role === 'assistant';
@@ -135,6 +135,7 @@ export function messageTools({ client, chat, fork, history, save, failed, notice
     const record={box,message,owner:chat(),turn:null};
     draw(record);
     if(readTurns && client.allows?.('session/turns') !== false && client.engine !== 'codex' && message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
+    return () => draw(record);
   }
   async function sync() {
     const keys=[...pending], owner=chat(), rev=revision, request=++read; pending.clear();

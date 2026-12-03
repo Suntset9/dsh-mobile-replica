@@ -8,6 +8,20 @@ export function cachedBody(previous, rows, ranges, codex = false) {
     .map(({seq, role, text, turnId, itemId, phase, persistent, questionRecord, questionAnswers}) => ({seq, role, text,
       ...(codex && turnId ? {turnId,itemId,...(phase ? {phase} : {}),...(persistent ? {persistent} : {}),
         ...(questionAnswers?.length ? {questionAnswers} : {}), ...(persistent && questionRecord?.length ? {questionRecord} : {})} : {})}));
+  // A legacy gateway can return just the answer the next time this range is fetched.
+  // Reuse a recovered quote only for the exact same native input and answer.
+  if (codex) {
+    const known = new Map(previous.filter(r => r.questionAnswers?.some(a => a.question)).map(r => [r.seq,r]));
+    for (const row of incoming) {
+      const prior = known.get(row.seq);
+      if (!prior || !row.itemId || row.itemId !== prior.itemId || row.turnId !== prior.turnId || row.text !== prior.text) continue;
+      if (!row.questionAnswers) row.questionAnswers = prior.questionAnswers;
+      else row.questionAnswers = row.questionAnswers.map(answer => {
+        const match = prior.questionAnswers.find(a => a.id===answer.id && a.answer===answer.answer && a.question);
+        return !answer.question && match ? {...answer,question:match.question} : answer;
+      });
+    }
+  }
   const merged = [...retained, ...incoming].sort((a,b) => a.seq - b.seq).slice(-maxRows);
   let room = maxChars;
   const result = [];

@@ -45,6 +45,51 @@ await withPhoneHost(async({base, client, store, a})=>{
       hold.resolve(); await clock.waitFor({state:'hidden'});
     } finally { hold.resolve();hold=undefined; }
     console.log(browserName+' DeepSeek preserved the original folded steps, nested thinking, tool details and final reply.');
+    // A 0.4.3 gateway only includes the answer in its mobile row. The original
+    // input preview is keyed by the native item and can arrive after switching chats.
+    const quotes = await page.evaluate(async () => {
+      const {legacyQuestionQuotes,messageBubble,renderQuestionReply} = await import('/m/chat-content.js');
+      const root = document.createElement('section');
+      root.style.cssText='position:fixed;inset:0;overflow:auto;background:white;z-index:100';
+      document.body.append(root);
+      const row = itemId => ({role:'user',itemId,turnId:'turn',text:'相同的答案'});
+      const original = id => '<send_user_message_question_reply>'+JSON.stringify([
+        {questionItemId:id,question:'原题 <b>'+id+'</b>',answer:row(id).text},
+      ])+'</send_user_message_question_reply>';
+      const calls=[], pending=new Map();
+      const view = legacyQuestionQuotes(root,async ({itemId})=>{
+        calls.push(itemId);
+        if (itemId==='pending') await new Promise(resolve=>pending.set(itemId,resolve));
+        return {text:itemId==='plain' ? row(itemId).text : original(itemId)};
+      });
+      function watch(id) {
+        const m=row(id), bubble=messageBubble(m,'codex'); root.append(bubble);
+        view.watch(bubble,m,answers=>renderQuestionReply(bubble,answers));
+        return bubble;
+      }
+      async function waitFor(read) {
+        for(let n=0;n<100;n++) {
+          if(read()) return;
+          await new Promise(resolve=>setTimeout(resolve,25));
+        }
+        throw Error('legacy quote did not settle');
+      }
+      try {
+        const plain=watch('plain'), a=watch('a'), b=watch('b');
+        await waitFor(()=>a.querySelector('blockquote') && b.querySelector('blockquote'));
+        view.reset();
+        const again=watch('a'), late=watch('pending');
+        await waitFor(()=>pending.has('pending'));
+        view.close(); pending.get('pending')(); await new Promise(resolve=>setTimeout(resolve,25));
+        const deepseek=messageBubble({...row('deepseek'),questionAnswers:[{question:'原题',answer:'不应出现在深度求索'}]},'deepseek');
+        return {calls,questions:[a,b,again].map(el=>el.querySelector('blockquote').textContent),
+          answers:[a,b].map(el=>el.querySelector('p').textContent),
+          ordinary:plain.textContent,plainQuoted:!!plain.querySelector('blockquote'),
+          markup:!!root.querySelector('blockquote b'),stale:!!late.querySelector('blockquote'),deepseek:deepseek.textContent};
+      } finally { view.close(); root.remove(); }
+    });
+    assert.deepEqual(quotes,{calls:['plain','a','b','pending'],questions:['原题 <b>a</b>','原题 <b>b</b>','原题 <b>a</b>'],
+      answers:['相同的答案','相同的答案'],ordinary:'相同的答案',plainQuoted:false,markup:false,stale:false,deepseek:'相同的答案'});
     const result=await page.evaluate(async()=>{
       const {codexTranscript}=await import('/m/codex-transcript.js');
       const list=document.createElement('section');document.body.append(list);

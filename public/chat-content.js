@@ -1,3 +1,78 @@
+import {quotedAnswers} from './codex-message.js?v=0.24.13';
+
+// An answered desktop question is one user message, at the position of its reply.
+export function renderQuestionReply(bubble, answers) {
+  if (!answers?.length) return;
+  bubble.classList.add('codex-question-reply');
+  bubble.replaceChildren();
+  for (const {question,answer} of answers) {
+    const pair = document.createElement('div');
+    if (question) {
+      const quote = document.createElement('blockquote');
+      quote.textContent = question;
+      pair.append(quote);
+    }
+    const body = document.createElement('p');
+    body.textContent = answer || '已跳过';
+    pair.append(body);
+    bubble.append(pair);
+  }
+}
+
+// 0.4.3 flattened the native reply; 0.4.4 kept its question ID. Their existing
+// draft-preview operation reads the original input without opening a draft or editing the chat.
+export function legacyQuestionQuotes(scroller, readPreview) {
+  let targets = new WeakMap();
+  const visible = new Set(), results = new Map(), life = new AbortController();
+  let reading = false;
+  const observer = new IntersectionObserver(entries => {
+    for (const {target,isIntersecting} of entries) {
+      if (isIntersecting) visible.add(target); else visible.delete(target);
+    }
+    void drain();
+  }, {root:scroller});
+  async function drain() {
+    if (reading) return;
+    reading = true;
+    try {
+      for (const element of visible) {
+        visible.delete(element);
+        const entry = targets.get(element);
+        if (life.signal.aborted || !entry || !element.isConnected) continue;
+        const {key, message, paint} = entry;
+        let answers = results.get(key);
+        if (!answers) {
+          try {
+            const preview = await readPreview(message,life.signal);
+            answers = quotedAnswers(preview.text);
+            // Never associate an ordinary user message by its position or by an option label.
+            if (answers.map(row=>row.answer || '已跳过').join('\n') !== message.text) answers = [];
+            if (life.signal.aborted) return;
+            if (results.size >= 256) results.delete(results.keys().next().value);
+            results.set(key, answers);
+          } catch { continue; }
+        }
+        if (answers.length && element.isConnected && targets.has(element)) paint(answers);
+        observer.unobserve(element);
+      }
+    } finally { reading = false; }
+  }
+  function reset() { observer.disconnect(); visible.clear(); targets = new WeakMap(); }
+  return {
+    watch(element,message,paint) {
+      const key = JSON.stringify([message.turnId,message.itemId]);
+      if (results.has(key)) {
+        const answers = results.get(key);
+        if (answers.length) paint(answers);
+        return;
+      }
+      targets.set(element,{key,message,paint}); observer.observe(element);
+    },
+    reset,
+    close() {life.abort(); reset(); results.clear();},
+  };
+}
+
 // Shared message and activity views. Host operations are supplied only by clients that support them.
 export function messageBubble(message, engine, renderAssistantBody, cached = false) {
   const row = document.createElement('div');
@@ -11,6 +86,8 @@ export function messageBubble(message, engine, renderAssistantBody, cached = fal
     body.className = 'md';
     renderAssistantBody(body,message,cached);
     row.append(body);
+  } else if (engine === 'codex' && message.questionAnswers?.length) {
+    renderQuestionReply(row,message.questionAnswers);
   } else {
     const body = document.createElement('span'); body.textContent = message.text;
     row.append(body);

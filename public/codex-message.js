@@ -29,3 +29,21 @@ export function codexUserText(text) {
   if (!prompt) return text;
   return [...prompt.files.filter(file => !file.image).map(file => file.name), prompt.request].filter(Boolean).join('\n\n');
 }
+
+const replyTag = 'send_user_message_question_reply';
+export function questionReplies(text) {
+  if (typeof text !== 'string') return [];
+  const clean = text.trim();
+  if (!clean.startsWith('<' + replyTag + '>') || !clean.endsWith('</' + replyTag + '>')) return [];
+  try {
+    const rows = JSON.parse(clean.slice(replyTag.length + 2, -(replyTag.length + 3)));
+    const list = Array.isArray(rows) ? rows : [rows];
+    return list.every(r => typeof r?.questionItemId === 'string' && (r.question === undefined || typeof r.question === 'string') && typeof r.answer === 'string') ? list : [];
+  } catch { return []; }
+}
+
+export function quotedAnswers(text) {
+  return questionReplies(text).map(({questionItemId,question,answer}) => ({
+    id:questionItemId, ...(question ? {question} : {}), answer,
+  }));
+}

@@ -1,24 +1,24 @@
 import { adminWorkspace } from './admin-workspace.js';
 import { preparePhoto, photoTray, maxPhotos } from './chat-photos.js';
-import { messageBubble, deepseekActivity, deepseekClock } from './chat-content.js';
+import { messageBubble, renderQuestionReply, legacyQuestionQuotes, deepseekActivity, deepseekClock } from './chat-content.js?v=0.24.13';
 import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
 import { actionSheet, composeViewport, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
-import { messageTools } from './message-tools.js?v=0.22.0';
+import { messageTools } from './message-tools.js?v=0.24.13';
 import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
 import { codexTools } from './codex-tools.js';
 import { queueComposer } from './queue-composer.js';
-import { codexUserText } from './codex-message.js';
+import { codexUserText } from './codex-message.js?v=0.24.13';
 import { codexTranscript } from './codex-transcript.js';
 import { openMobileDb, outbox, ownerOf, tabDatabase } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.22.0';
 import { markdownView } from './markdown-controls.js?v=0.16.0-ui.1';
 import { createBridge } from './bridge.js?v=0.15.2';
-import { saveHistory, historyKey, clearHistory } from './offline-history.js';
+import { saveHistory, historyKey, clearHistory } from './offline-history.js?v=0.24.13';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
@@ -45,7 +45,7 @@ let registryTarget = location.pathname === '/admin/chat' ? new URLSearchParams(l
 let historyWindow = new HistoryWindow();
 let loadingPage = null, nativeStats=null, statsRead=0;
 const drafts = new Map();
-let activeQuestionItems = new Set();
+let activeQuestionItems = new Set(), legacyQuotes;
 const localDrafts = new Map();
 function clearLocalDrafts() {
   for (const entry of localDrafts.values()) for (const photo of entry.photos) URL.revokeObjectURL(photo.url);
@@ -503,6 +503,7 @@ const galleryObserver = new IntersectionObserver(entries => {
   }
 }, { root: $('thread'), rootMargin: '480px' });
 function resetPhotos() {
+  legacyQuotes?.close(); legacyQuotes = undefined;
   galleryObserver.disconnect(); messageGroups.clear(); viewer.close();
   for (const request of imageCache.values()) request.then(url => URL.revokeObjectURL(url)).catch(() => {});
   imageCache.clear();
@@ -577,17 +578,16 @@ function renderAssistantBody(body,message,cached) {
 }
 function addMessage(message, cached = false) {
   if (client.engine === 'codex') {
-    if (message.questionAnswers?.length) {
-      for (const {id,answer} of message.questionAnswers) {
-        const field=$('messages').querySelector('[data-question-id="'+CSS.escape(id)+'"]');
-        if (!field) continue;
-        const note=field.querySelector('.decision-caption') || document.createElement('p');
-        note.className='decision-caption'; note.textContent=answer ? '已回答 · '+answer : '已跳过'; field.append(note);
-      }
-      return;
-    }
     if (transcript.add(message,cached)) return;
-    if (message.role === 'user') message = {...message, text:codexUserText(message.text)};
+    if (message.role === 'user') {
+      const answers = message.questionAnswers?.map(row => {
+        if (row.question) return row;
+        const field = $('messages').querySelector('[data-question-id="'+CSS.escape(row.id)+'"] h3');
+        return field ? {...row, question:field.textContent} : row;
+      });
+      if (answers) message.questionAnswers = answers;
+      message = {...message,text:codexUserText(message.text)};
+    }
   }
   if(message.role==='user' && message.images?.length && nativeTools.supported('codex/image')) {
     activity.finish();
@@ -603,13 +603,32 @@ function addMessage(message, cached = false) {
   // 中间的助手说明保留在时间线上，同一轮的工具和思考继续写进原来的折叠区。
   if (message.role === 'user') { activity.finish(); }
   const group = groupFor(message, message.role);
-  group.append(messageBubble(message, client.engine, renderAssistantBody, cached));
+  const bubble = messageBubble(message, client.engine, renderAssistantBody, cached);
+  group.append(bubble);
   if (client.engine === 'codex' && message.persistent && message.itemId) {
     group.dataset.questionItem = message.itemId;
     group.hidden = activeQuestionItems.has(message.itemId);
   }
   if (message.role === 'assistant' && !cached && document.hidden && message.phase !== 'commentary') markUnread();
-  toolbars.attach(group, message);
+  const refreshTools = toolbars.attach(group, message);
+  if (client.engine === 'codex' && !cached && !current?.archived && !current?.readOnly && message.role === 'user' && message.turnId && message.itemId &&
+      !message.images?.length && !message.skills?.length && !message.questionAnswers?.every(row=>row.question) &&
+      !client.info?.capabilities?.quotedQuestionReplies && nativeTools.supported('codex/history-draft') &&
+      !['readonly','approve'].includes(client.device?.tier)) {
+    const session = current.id;
+    legacyQuotes ??= legacyQuestionQuotes($('thread'), (row,signal)=>client.call('codex/history-draft',
+      {session,turnId:row.turnId,itemId:row.itemId},{signal}));
+    legacyQuotes.watch(bubble,message,answers=>{
+      message.questionAnswers = answers;
+      renderQuestionReply(bubble,answers);
+      refreshTools();
+      const saved = historyWindow.groups.get(message.seq)?.find(row=>row.itemId===message.itemId && row.turnId===message.turnId);
+      if (saved && !saved.questionAnswers?.every(row=>row.question)) {
+        saved.questionAnswers = answers;
+        cacheCurrentHistory();
+      }
+    });
+  }
 }
 // A history edit stays on the source until Send. Retries use the same durable
 // delivery path with the original native input, including retained attachments.
@@ -650,7 +669,7 @@ function historyBranch(id,source) {
 function renderHistory(messages, active, cached = false) {
   const list = $('messages');
   activity.rebuild(() => {
-    galleryObserver.disconnect(); messageGroups.clear(); toolbars.clear();
+    galleryObserver.disconnect(); legacyQuotes?.reset(); messageGroups.clear(); toolbars.clear();
     list.replaceChildren();
     if (client.engine === 'codex') {
       transcript.resetRows();

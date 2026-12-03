@@ -518,6 +518,10 @@ async function checkSharedDesktop(phone, browserCheck) {
           assert.equal(native.id,turn.id);
           const accepted=native.items.filter(i=>i.type==='userMessage' && i.content.some(p=>p.text?.includes('<send_user_message_question_reply>')));
           assert.equal(accepted.length,1); assert.ok(accepted[0].content.some(p=>p.text?.includes(JSON.stringify(answer))));
+          const saved=await until(async()=>(await phone.messages(session)).messages.find(m=>m.itemId===accepted[0].id));
+          assert.deepEqual(saved.questionAnswers,[{id:q.id,question:q.question,answer}]);
+          assert.equal(saved.text,answer || '已跳过');
+          if (browserCheck?.quotedReply) await browserCheck.quotedReply(session,saved);
           assert.deepEqual(await prompts.list(session,thread.id),[]);
           await assert.rejects(prompts.respond(session,thread.id,card.id,selection),{status:409});
         }
@@ -1087,6 +1091,17 @@ try {
           await page.locator('#messages .user').getByText('同步提问 0',{exact:true}).waitFor();
         },
         ...(!stable ? {
+          async quotedReply(session,row) {
+            await page.goto(base+'/m/open/'+session);
+            const bubble=page.locator('.bubble.user.codex-question-reply[data-codex-item="'+row.itemId+'"]');
+            await bubble.locator('blockquote').waitFor();
+            assert.equal(await bubble.locator('blockquote').innerText(),row.questionAnswers[0].question);
+            assert.equal(await bubble.locator('p').innerText(),row.text);
+            const group=bubble.locator('..');
+            assert.equal(await group.getByRole('button',{name:'编辑消息',exact:true}).count(),0);
+            assert.equal(await group.getByRole('button',{name:'复制',exact:true}).count(),1);
+            assert.equal(await bubble.count(),1);
+          },
           async permission(id, viaPhone) {
             await page.goto(base+'/m/open/'+id);
             const card = page.locator('#approval form');

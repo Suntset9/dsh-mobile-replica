@@ -127,6 +127,10 @@ details p{line-height:1.7} code{font-size:12px;background:var(--pill);padding:1p
 .bubble { font-size: 16px; line-height: 1.65; overflow-wrap: anywhere; min-width: 0; position: relative; }
 .bubble.user { margin: 0 0 20px auto; max-width: 87%; width: fit-content; padding: 10px 16px; border-radius: 18px 18px 6px 18px;
   background: var(--tint); color: var(--ink); white-space: pre-wrap; }
+.bubble.user.codex-question-reply { max-width:min(87%,36em); background:var(--pill); border-radius:18px; }
+.codex-question-reply blockquote { margin:0 0 .45em; color:var(--muted); font-size:.94em; line-height:1.45; }
+.codex-question-reply p { margin:0; line-height:1.5; }
+.codex-question-reply > div + div { margin-top:.7em; }
 .bubble.assistant { margin: 0 0 19px; }
 .speaker { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 7px; font-size: 12px; font-weight: 650; color: var(--pill-ink); letter-spacing: .015em; }
 .speaker::before { content: ""; width: 21px; height: 21px; }
