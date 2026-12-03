@@ -44,7 +44,7 @@ try {
       return {messages:rows,cursor:rows.length,busy:false,hasMore:false};
     };
     const host = {engine:i ? 'codex' : undefined,list:async()=>sessions,models:async()=>({groups:[]}),
-      resolveWorkspace:async cwd=>({path:cwd || root}),
+      search:async()=>({items:[],hasMore:false}), resolveWorkspace:async cwd=>({path:cwd || root}),
       async create(cwd,workspaceId,id) {
         sessions.push({id,cwd,title:'新对话',createdAt:1,updatedAt:1});
         addedSessions.set(id,[]); return id;
@@ -57,9 +57,17 @@ try {
         rows.push({seq:rows.length+1,role:'user',text},{seq:rows.length+2,role:'assistant',text:label+' 已收到 '+text});
         if (addedSessions.has(id)) chat.title = text;
       },
-      workspaces:async()=>({items:[], roots:[], defaultId:null}), workspaceFlags:()=>({archived:new Set(),pinned:new Set()})};
+      workspaces:async()=>({items:[
+        {id:'fixture-project',name:'桌面主项目',path:root,default:true,sessionIds:sessions.map(chat=>chat.id)},
+        {id:'empty-project',name:'尚无会话的项目',path:join(root,'empty'),sessionIds:[]},
+      ],roots:[root],defaultId:'fixture-project'}), workspaceFlags:()=>({archived:new Set(),pinned:new Set()})};
+    if (i) {
+      host.actions = new Set(('pair device/access session/read sessions events/stream session/new session/send session/delivery session/messages session/stop session/queue models session/select-model workspace/list routes/list sidebar/folds question/list approval/list file/list codex/image codex/progress session/search').split(' '));
+      host.capabilities = {nativeQueue:true,codexActions:[...host.actions]};
+    }
+    const files = {list:async()=>({entries:[{name:'工作台验收.txt',dir:false}]})};
     const panel = createPanel({store,network,root,version:'0.0.0'});
-    const gateway = createGateway(store,host,null,null,undefined,null,panel,null,null,null,network);
+    const gateway = createGateway(store,host,files,null,undefined,null,panel,null,null,null,network);
     const server = http.createServer(gateway.handle).listen(0,'127.0.0.1');
     await once(server,'listening');
     const base = 'http://127.0.0.1:' + server.address().port;
@@ -82,11 +90,11 @@ try {
     const controller = new AbortController(), count = 1 + host.liveFrames.length;
     try {
       const response = await fetch(host.base+url.pathname+url.search,{signal:controller.signal});
-      assert.equal(response.status,200);
+      if (!response.ok) return new Response(await response.arrayBuffer(),{status:response.status, headers:{'Content-Type':'application/json'}});
       let frame = '';
       for await (const chunk of response.body) {
         frame += Buffer.from(chunk).toString('utf8');
-        if (frame.split('\n\n').length > count) return Buffer.from(frame);
+        if (frame.split('\n\n').length > count) return new Response(frame,{headers:{'Content-Type':'text/event-stream'}});
       }
       throw new Error('Missing encrypted snapshot');
     } finally { controller.abort(); }
@@ -94,7 +102,8 @@ try {
   async function context(mobile=false) {
     const ctx=await browser.newContext({viewport:mobile ? {width:390,height:844} : {width:1150,height:820},serviceWorkers:'block'});
     await ctx.routeWebSocket(/^wss:\/\/office-fixture\.trycloudflare\.com\/api\/m\/v1\/events\/stream\?/,async socket=>{
-      socket.send(await firstSnapshot(hosts[1],new URL(socket.url())));
+      const response = await firstSnapshot(hosts[1],new URL(socket.url()));
+      if (response.ok) socket.send(Buffer.from(await response.arrayBuffer()));
       socket.close();
     });
     await ctx.route('**/*',async route => {
@@ -105,7 +114,7 @@ try {
       let res;
       if(url.pathname.startsWith('/api/m/v1/')) {
         if(options.method==='OPTIONS') res = new Response(null,{status:204});
-        else if (url.pathname.endsWith('/events/stream')) res = new Response(await firstSnapshot(host,url),{headers:{'Content-Type':'text/event-stream'}});
+        else if (url.pathname.endsWith('/events/stream')) res = await firstSnapshot(host,url);
         else res = await fetch(host.base+url.pathname+url.search,{...options,headers:{'Content-Type':'application/json'}});
       } else {
         const headers=await req.allHeaders();
@@ -302,7 +311,7 @@ try {
     const key='route:'+h.slot, record=values.get(key);
     values.set(key,{...record,stamp:Date.now(),seenAt:Date.now(),stoppedAt:0,
       meta:{name:'同名电脑',engine:h===home?'dsh':'codex',fingerprint:h.store.hostId}});
-    h.sessions.push({id:'session-same-id',title:h.label+'的会话',desktop:true});
+    h.sessions.push({id:'session-same-id',title:h.label+'的会话',cwd:join(root,'internal-worktree'),desktop:true});
   }
   const linkFor = h => dashboard.locator('a.chat-link[data-service-id="'+h.slot+'"]');
   await dashboard.locator('#refresh').click();
@@ -346,8 +355,8 @@ try {
   const fresh = await context();
   await fresh.addCookies(await adminContext.cookies());
   const freshList = await fresh.newPage();
-  const setAccess = async (h, enabled) => {
-    const res = await fetch(h.base+'/m/panel/admin-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+  const setAccess = async (h, enabled, scope) => {
+    const res = await fetch(h.base+'/m/panel/admin-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,scope})});
     assert.equal(res.status,200); await h.announce();
   };
   for (const h of hosts) {
@@ -356,6 +365,27 @@ try {
     await freshList.goto(directoryOrigin+'/admin');
     await freshList.locator('a.chat-link[data-service-id="'+h.slot+'"]').click();
     await freshList.getByRole('heading',{name:h.sessions[0].title}).waitFor();
+    await freshList.locator('#chat-scope-note').waitFor();
+    await freshList.locator('#chats').getByText('桌面主项目',{exact:true}).waitFor();
+    assert.equal(await freshList.locator('#chats').getByText('尚无会话的项目').count(),0);
+    assert.equal(await freshList.locator('#model-chip').isVisible(),false);
+    await setAccess(h,true,'workspace'); await freshList.reload();
+    await freshList.locator('html[data-admin-scope="workspace"] #chats').getByText('尚无会话的项目').waitFor();
+    await freshList.locator('#chats').getByRole('button',{name:'桌面主项目的工作区操作'}).click();
+    await freshList.getByRole('button',{name:'浏览工作区文件'}).click();
+    await freshList.getByRole('button',{name:'工作台验收.txt'}).waitFor();
+    await freshList.locator('#sheet-close').click();
+    assert.ok(await freshList.locator('#model-chip').isVisible());
+    // A paired browser opens the very same project tree and composer for this host.
+    const pairedTarget = new URLSearchParams({registration:h.slot,computer:h.store.hostId,label:h.label});
+    await dashboard.goto(directoryOrigin+'/admin/chat#'+pairedTarget);
+    await dashboard.waitForURL('**/m/');
+    await dashboard.locator('#chats').getByText('尚无会话的项目').waitFor();
+    const groups = page => page.locator('#chats .group-toggle span').allTextContents();
+    assert.deepEqual(await groups(freshList),await groups(dashboard));
+    const entry = page => page.locator('script[type=module]').getAttribute('src');
+    assert.equal(await entry(freshList),await entry(dashboard));
+    await dashboard.goto(directoryOrigin+'/admin');
     await freshList.locator('body[data-docked] #drawer').waitFor();
     const expected = h === home ? 'DSH' : 'Codex';
     assert.equal(await freshList.locator('body').getAttribute('data-engine'),h === home ? 'dsh' : 'codex');
@@ -403,10 +433,10 @@ try {
     assert.equal(await freshList.locator('#text').inputValue(),'旋转时的草稿');
     await freshList.locator('#text').fill('');
     await freshList.locator('#find-toggle').click(); await freshList.locator('#find').fill('不存在的标题');
-    await freshList.locator('#chats').getByText('没有匹配的会话').waitFor();
+    await freshList.locator('#chats').getByText('没有匹配的对话').waitFor();
     await freshList.locator('#find-toggle').click();
     await freshList.locator('[data-tab="archived"]').click();
-    await freshList.locator('#chats').getByText('还没有已归档的会话').waitFor();
+    await freshList.locator('#chats').getByText('还没有归档的会话').waitFor();
     await freshList.locator('[data-tab="work"]').click();
     h.liveFrames.push({type:'working',busy:true},{type:'delta',text:'第一段'});
     await freshList.locator('#draft-body').getByText('第一段',{exact:true}).waitFor();
@@ -431,7 +461,10 @@ try {
     assert.equal(h.store.devices().length,deviceCount);
     assert.equal(await freshList.evaluate(async()=>{
       const {listComputers}=await import('/m/paired-computers.js'),{openMobileDb}=await import('/m/outbox.js');
-      return (await listComputers(await openMobileDb())).length;
+      const db=await openMobileDb();
+      const keys=await new Promise((ok,no)=>{const op=db.transaction('device').objectStore('device').getAllKeys();op.onsuccess=()=>ok(op.result);op.onerror=()=>no(op.error);});
+      if (keys.some(key=>String(key).includes('github-admin-chat') || String(key).startsWith('history:'))) throw new Error('Administrator data persisted in device storage');
+      return (await listComputers(db)).length;
     }),0);
     await setAccess(h,false);
     await freshList.locator('#composer').waitFor({state:'hidden',timeout:35000});
@@ -445,13 +478,13 @@ try {
     await freshList.goto(directoryOrigin+'/admin/conversation#'+target);
     await freshList.locator('#chats').getByRole('button',{name:h.sessions[0].title,exact:true}).click();
     await freshList.getByRole('heading',{name:h.sessions[0].title}).waitFor();
-    assert.equal(await freshList.locator('#service').textContent(),h.label);
+    assert.equal(await freshList.locator('#device-label').textContent(),h.label);
   }
   await fresh.close();
   await dashboard.locator('#logout').click(); await dashboard.getByRole('link',{name:'使用 GitHub 登录'}).waitFor();
   assert.equal(await dashboard.locator('.row').count(),0);
   await adminContext.close();
-  console.log('PASS '+engine+' shared chat shell for DSH/Codex: responsive navigation, draft across rotation, Markdown, activity, streamed text, new conversation.');
+  console.log('PASS '+engine+' shared mobile controller, identical paired/admin workspace groups, scoped file browsing and mobile composer for DSH/Codex: responsive navigation, draft across rotation, Markdown, activity, streamed text, new conversation.');
   console.log('PASS '+engine+' central admin, pending admission, historical and live unidentified registrations, offline paired identity shared across browsers, rename, responsive layout, logout.');
   console.log('PASS '+engine+' registry row, keyboard, blank area, wrong code preserved, first pairing, switch between same-name gateways and read encrypted replies.');
   console.log('PASS '+engine+' signed-in fresh browser opens both services, sends, reads replies and loses access on local revocation, with zero new device pairings.');

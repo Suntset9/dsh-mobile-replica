@@ -1,3 +1,4 @@
+import { adminWorkspace } from './admin-workspace.js';
 import { preparePhoto, photoTray, maxPhotos } from './chat-photos.js';
 import { messageBubble, deepseekActivity } from './chat-content.js';
 import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
@@ -12,7 +13,7 @@ import { codexTools } from './codex-tools.js';
 import { queueComposer } from './queue-composer.js';
 import { codexUserText } from './codex-message.js';
 import { codexTranscript } from './codex-transcript.js';
-import { openMobileDb, outbox, ownerOf } from './outbox.js';
+import { openMobileDb, outbox, ownerOf, tabDatabase } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.22.0';
 import { markdownView } from './markdown-controls.js?v=0.16.0-ui.1';
@@ -31,7 +32,12 @@ import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, v
 import { managerPath, syncOwnedFleet } from './computer-fleet.js';
 
 const $ = id => document.getElementById(id);
-const client = new MobileClient();
+const admin = adminWorkspace();
+const client = admin?.client || new MobileClient();
+const localStorage = admin?.storage || window.localStorage;
+const sessionStorage = admin?.storage || window.sessionStorage;
+const chatOnly = () => !!admin && client.scope !== 'workspace';
+let adminAccess;
 bindPairCamera($('camera-pair'),$('scan-pair'),$('code'));
 let db, current, chats = [], stream, noticeTimer, busy = false, sending = false, authGeneration = 0;
 let pairingFromManager = false;
@@ -131,7 +137,7 @@ const nativeTools = codexTools({client,chat:()=>current,sheet:openSheet,onSheet,
     closeSheet();timeline.hold();transcript.reveal(item);item.scrollIntoView({block:'center'});return true;
   },
 });
-const available = action => client.engine !== 'codex' || nativeTools.supported(action);
+const available = action => (!admin || client.allows(action)) && (client.engine !== 'codex' || nativeTools.supported(action));
 const toolsMenu = () => client.engine === 'codex' ? nativeTools.menu() : ops.menu();
 function notice(message, sticky) {
   clearTimeout(noticeTimer);
@@ -158,6 +164,11 @@ function view(paired) {
   $('pair').hidden = paired; $('chat').hidden = !paired; $('menu').hidden = !paired; sidebar.enable(paired);
 }
 function identity(action, value, key = 'current') {
+  if (admin) {
+    if (action === 'put') db.device.set(key,structuredClone(value));
+    if (action === 'delete') db.device.delete(key);
+    return Promise.resolve(action === 'get' ? structuredClone(db.device.get(key)) : undefined);
+  }
   return new Promise((resolve, reject) => {
     const tx = db.transaction('device', action === 'get' ? 'readonly' : 'readwrite');
     const store = tx.objectStore('device');
@@ -169,9 +180,9 @@ function identity(action, value, key = 'current') {
     tx.onabort = tx.onerror = () => reject(tx.error || new Error('此浏览器无法保存配对身份'));
   });
 }
-const hosts = () => listComputers(db);
+const hosts = () => admin ? Promise.resolve(client.device ? [client.device] : []) : listComputers(db);
 function syncFleet() {
-  if (db && navigator.onLine) void syncOwnedFleet(db).catch(() => { /* Retry on reconnect or in computer management. */ });
+  if (!admin && db && navigator.onLine) void syncOwnedFleet(db).catch(() => { /* Retry on reconnect or in computer management. */ });
 }
 function computerName(entry, list) {
   const short = hostOf(entry).slice(0, 6);
@@ -218,6 +229,7 @@ async function switchHost(entry, verified, fromNotification = false) {
   notice('已切到 ' + (entry.label || String(hostOf(entry)).slice(0, 8) + '…'));
 }
 async function hostSheet() {
+  if (admin) { location.assign('/admin'); return; }
   const list = await onSheet(hosts());
   const rows = list.map((entry, i) => ({
     group: i === 0 ? '本图标已配对 ' + list.length + ' 台' : undefined,
@@ -238,7 +250,7 @@ async function hostSheet() {
   openSheet('选择连接的电脑', rows);
 }
 
-const pairingChanges = globalThis.BroadcastChannel && new BroadcastChannel('replica-pairings');
+const pairingChanges = !admin && globalThis.BroadcastChannel && new BroadcastChannel('replica-pairings');
 async function leaveRemovedComputer(host, id, savedSelection) {
   const selected = client.device || savedSelection;
   if (hostOf(selected) !== host || selected?.id !== id) return false;
@@ -292,6 +304,10 @@ async function removeHostSheet() {
 }
 const reportedComputers = new Set();
 async function syncComputer() {
+  if (admin) {
+    if (!chatOnly()) { await client.refreshRoutes(); paintDevice(); }
+    return;
+  }
   const device=client.device;
   const value=await client.refreshRoutes();
   if (!value || device!==client.device) return;
@@ -380,6 +396,10 @@ function explain(error) {
   return error?.message || String(error);
 }
 async function failed(error) {
+  if (admin && error.name !== 'AbortError') {
+    if (error.status === 401 || error.status === 403) void adminAccess?.check(true);
+    notice(explain(error)); return;
+  }
   if (error.name === 'AbortError') return;
   if (error.status !== 401 || !error.requestOwner) { notice(explain(error)); return; }
   const device = client.device;
@@ -418,7 +438,7 @@ function controls() {
   const canStop = busy && current && (!current.desktopChat || available('session/stop'));
   const showStop = canStop && (!codex || !hasInput);
   const queueLabel = busy && !codex;
-  $('plus').hidden = !available('codex/image');
+  $('plus').hidden = !chatOnly() && !available('codex/image');
   $('operations').hidden = !available('codex/progress');
   $('ws-add').hidden = !available('workspace/register');
   $('extensions').hidden = $('selfcheck').hidden = codex;
@@ -625,7 +645,7 @@ function renderHistory(messages, active, cached = false) {
   }, active);
 }
 function cacheCurrentHistory() {
-  if (!db || !current || current.newChat) return;
+  if (admin || !db || !current || current.newChat) return;
   try { saveHistory(db, ownerOf(client.device), current.id, historyWindow, client.engine === 'codex'); }
   catch { /* Browsing and delivery still work when browser storage is unavailable. */ }
 }
@@ -883,9 +903,9 @@ const notification = notificationOpen({
     bar.lastElementChild.onclick = notification.dismiss;
   },
 });
-const resumeNotification = () => { if (!registryTarget) void notification.sync().catch(failed); };
+const resumeNotification = () => { if (!admin && !registryTarget) void notification.sync().catch(failed); };
 navigator.serviceWorker?.addEventListener('message', event => {
-  if (event.data?.kind === 'push-open') {
+  if (!admin && event.data?.kind === 'push-open') {
     const id = event.data.sessionId;
     void notification.sync({message:id,hostId:event.data.hostId}).then(() => {
       if (current?.id === id && (!event.data.hostId || event.data.hostId===hostOf(client.device))) event.ports[0]?.postMessage(id);
@@ -928,7 +948,7 @@ async function hasRoute(action, method = 'POST') {
 }
 async function start(sessions) {
   const device = client.device;
-  if (client.info?.engine === 'codex' && device.engine !== 'codex') {
+  if (!admin && client.info?.engine === 'codex' && device.engine !== 'codex') {
     device.engine = 'codex';
     await saveComputer(db, device);
     if (device !== client.device) return;
@@ -936,7 +956,7 @@ async function start(sessions) {
   void syncComputer().catch(() => {});
   // 宿主没重启时新路由不存在，先主动提醒一次，省得点了没反应去猜原因。
   // 判断依据是「路由在不在」，不是版本号字符串比较。
-  if (client.engine !== 'codex' && !await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
+  if (!admin && client.engine !== 'codex' && !await hasRoute('file/list')) notice('电脑上的网关版本较早，重启 DSH Desktop 后新功能（@引用、图片、命令、审批）才生效。', true);
   view(true); controls(); queueEditor.reconnect(); await refresh(sessions);
   await loadWorkspaces().catch(() => {});
   void foldedProjects.sync();
@@ -945,8 +965,8 @@ async function start(sessions) {
   if ((!current || current.id!==target?.id) && !notification.pending()) select(target);
   else if (target && current?.id === target.id && !target.newChat) { current={...current,...target,newChat:undefined,initialModes:undefined};modePicker.refresh();followCurrent();void pollQuestions();void pollApprovals();void loadModels(); }
   void delivery.flush();
-  void incoming.open().catch(failed);
-  if (globalThis.Notification?.permission === 'granted') void restorePush();
+  if (!admin) void incoming.open().catch(failed);
+  if (!admin && globalThis.Notification?.permission === 'granted') void restorePush();
 }
 async function createChat(cwd = state.workspace || undefined) {
   if(current?.newChat && !current.queued && current.cwd===cwd)return current;
@@ -1092,7 +1112,7 @@ const sidebar = chatSidebar(async ({manual}) => {
 const state = { sort: 'updated', tab: 'work', model: null, effort: '', workspaces: [], workspace: null, defaultId: null };
 const byUpdated = (a, b) => (b.updatedAt || b.created || 0) - (a.updatedAt || a.created || 0);
 const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || ''), 'zh-Hans-CN');
-const foldedProjects = sidebarFolds(client, paintLists);
+const foldedProjects = sidebarFolds(client, paintLists, localStorage);
 const ordered = list => [...list].sort(state.sort === 'title' ? byTitle : byUpdated);
 
 
@@ -1110,7 +1130,7 @@ async function showOtherComputers() {
   const active = client.device;
   const list = await hosts();
   if (client.device !== active || !$('drawer').open) return;
-  $('hosts').textContent = '切换电脑 · ' + list.length + ' 台';
+  $('hosts').textContent = admin ? '返回电脑管理' : '切换电脑 · ' + list.length + ' 台';
   const box = $('other-computers');
   box.replaceChildren();
   for (const device of list) {
@@ -1194,7 +1214,7 @@ function chatRow(chat, showProject = false) {
     if(chat.searchTerm)nativeTools.matches(chat.id,chat.searchTerm).catch(failed); };
   row.append(main);
   const when = document.createElement('span'); when.className = 'chat-when'; when.textContent = relTime(chat.updatedAt || chat.created);
-  if (chat.newChat || (chat.readOnly && !(chat.archived && nativeTools.supported('session/archive')))) { row.append(when); return row; }
+  if (chatOnly() || chat.newChat || (chat.readOnly && !(chat.archived && nativeTools.supported('session/archive')))) { row.append(when); return row; }
   const more = drawerButton('more', '更多操作：' + title.textContent, () => sessionMenu(chat), 'icon-button more');
   more.dataset.drawerKey = 'more:' + chat.id;
   if (!active && when.textContent) { more.classList.add('with-time'); more.append(when); }
@@ -1349,7 +1369,7 @@ function drawChats() {
     head.append(toggle);
     if (project.path && !archived) {
       const options = drawerButton('more', name + '的工作区操作', () => workspaceShortcuts(project), 'icon-button group-menu');
-      options.dataset.drawerKey = 'options:' + key; head.append(options);
+      options.dataset.drawerKey = 'options:' + key; if (!chatOnly()) head.append(options);
       const add = drawerButton('chat-add', '在' + name + '新建对话', () => newChat(project), 'group-new');
       add.append(document.createTextNode('对话')); add.dataset.drawerKey = 'create:' + key; head.append(add);
     }
@@ -1465,7 +1485,7 @@ $('forget').onclick = () => removeHostSheet().catch(failed);
 // 设备密钥与 localStorage；所有能力调用都回到这里，用已鉴权的 client 兑现。
 const extStorage = {
   get: key => localStorage.getItem(key), set: (key, value) => localStorage.setItem(key, value),
-  delete: key => localStorage.removeItem(key), keys: () => Object.keys(localStorage),
+  delete: key => localStorage.removeItem(key), keys: () => admin ? localStorage.keys() : Object.keys(localStorage),
 };
 let extBridge = null, extCards = [];
 
@@ -1724,7 +1744,7 @@ $('stop').onclick = async () => {
   finally { if (stopping === request) stopping = undefined; controls(); }
 };
 $('text').onkeydown = event => {
-  if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && (event.ctrlKey || event.metaKey)) {
+  if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && (event.ctrlKey || event.metaKey || matchMedia('(min-width: 900px) and (pointer: fine)').matches)) {
     event.preventDefault(); $('composer').requestSubmit();
   }
 };
@@ -1733,7 +1753,7 @@ window.addEventListener('offline', () => {
   status('离线 · 等待重新连接'); controls();
 });
 async function checkHomeNetwork() {
-  if (document.hidden || !navigator.onLine || $('chat').hidden) return;
+  if (chatOnly() || document.hidden || !navigator.onLine || $('chat').hidden) return;
   if (await client.preferLan()) {
     paintDevice(); resumeConnection();
   }
@@ -1800,6 +1820,31 @@ async function openRegisteredService() {
 $('target-retry').onclick = () => openRegisteredService().catch(failed);
 async function boot() {
   if (!isSecureContext || !crypto.subtle) throw new Error('请通过受信任的 HTTPS 地址或电脑本机 localhost 打开。');
+  if (admin) {
+    db = tabDatabase();
+    let opened = false;
+    $('back-to-admin').hidden = false;
+    $('drawer').querySelector('.fleet-entry').href = '/admin';
+    $('chat-reconnect').querySelector('button').onclick = () => location.reload();
+    adminAccess = admin.watch(message => {
+      resetCurrentComputer(); db.device.clear(); db.rows.clear();
+      $('chats').replaceChildren(); $('focus-list').replaceChildren(); $('composer').hidden = true;
+      $('pair').hidden = true; $('chat').hidden = false; $('empty').hidden = true;
+      $('title').textContent = '工作台已关闭'; $('chat-project').textContent = '';
+      $('open-more').hidden = true; $('questions').replaceChildren();
+      $('chat-reconnect').hidden = false;
+      $('chat-reconnect').querySelector('span').textContent = message || '请重新连接这台电脑。';
+      if (message && opened) location.reload();
+    });
+    try {
+      await client.open();
+      document.documentElement.dataset.adminScope = client.scope;
+      $('chat-scope-note').hidden = !chatOnly();
+      $('title').disabled = chatOnly();
+      await start(); opened = true;
+    } catch (error) { adminAccess.close(error.message); }
+    return;
+  }
   db = await openMobileDb();
   syncFleet();
   $('saved-computers').hidden = !(await hosts()).length;
@@ -1917,7 +1962,7 @@ function markUnread() {
   document.title = '(' + unread + ') ' + baseTitle;
   // 系统通知：iOS 16.4+ 装到主屏后才有 Notification；没授权就只留角标。
   try {
-    if (webPushActive || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (admin || webPushActive || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     const latest = $('messages').lastElementChild?.innerText?.slice(0, 120) || '电脑上有新回复';
     new Notification('DSH Mobile', { body: latest, tag: 'dsh-reply', icon: '/m/icon-192.png?v=whale', badge: '/m/whale-badge.png' });
   } catch { /* 通知不可用就当没有 */ }
@@ -1934,6 +1979,7 @@ const questionView = questionCards($('questions'), async (id, answers) => {
 }, $('plan-review'));
 let questionPoll = 0;
 async function pollQuestions() {
+  if (chatOnly()) return;
   const chat = current;
   if (!chat || chat.newChat || document.hidden || !client.info || !client.device?.id) return;
   const sequence = ++questionPoll;
@@ -1948,6 +1994,7 @@ async function pollQuestions() {
 }
 let approvalRead = 0;
 async function pollApprovals() {
+  if (chatOnly()) return;
   const chat = current;
   if (document.hidden || !chat || chat.newChat || !client.info) return;
   const revision = ++approvalRead;
@@ -2161,6 +2208,7 @@ async function chooseModel(chat, selection) {
 }
 $('model-chip').onclick = modelPopup.open;
 async function loadModels(propagate = false) {
+  if (chatOnly()) return;
   const chat = current, n = ++modelRead;
   if (!client.info || !navigator.onLine) return;
   try {
@@ -2203,6 +2251,7 @@ function statsSummary() {
 }
 // ——— ＋ 面板：添加（图片 / 文件 / 引用）与指令，合成一个面板
 $('plus').onclick = () => {
+  if (chatOnly()) { $('image').click(); return; }
   openSheet('添加', [
     { group: '添加', leave: true, label: '发图片', hint: '相册或相机', run: () => $('image').click() },
     { group: '添加', icon: '@', label: '引用工作区文件', hint: '插入 @路径', run: () => browse('.') },
@@ -2234,15 +2283,16 @@ const FEATURES = [
 ];
 async function selfCheck() {
   const version = await gatewayVersion();
-  const [paired, visited] = await Promise.all([hosts(), visitedComputers(db)]);
+  const [paired, visited] = await Promise.all([hosts(), admin ? [] : visitedComputers(db)]);
   const shortIds = ids => ids.map(id => id.slice(0, 6)).join('、');
   const rows = [
     { label:'当前页面入口', hint:location.origin + ' · ' + (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '主屏幕' : '浏览器') },
-    { label:'本图标已配对 ' + paired.length + ' 台', hint:shortIds(paired.map(hostOf)) || '暂无配对', run:hostSheet },
+    admin ? {label:'管理员工作台',hint:client.device?.label,run:hostSheet}
+      : { label:'本图标已配对 ' + paired.length + ' 台', hint:shortIds(paired.map(hostOf)) || '暂无配对', run:hostSheet },
   ];
   const missing = visited.filter(id => !paired.some(device => hostOf(device) === id));
   if (missing.length) rows.push({label:'有会话缓存、缺少配对的电脑', hint:shortIds(missing)});
-  const registration = await navigator.serviceWorker?.getRegistration('/m/');
+  const registration = !admin && await navigator.serviceWorker?.getRegistration('/m/');
   if (registration) {
     const worker = await pushWorkerVersion(registration);
     rows.push({ label:'后台通知版本', hint:worker || '当前后台版本未提供版本号' });

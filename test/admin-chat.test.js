@@ -33,7 +33,9 @@ test('admin chat requires local opt-in, the numeric owner, a live login and the 
   assert.equal((await open()).status,401);
   values.set(sessionKey,session);
   const opened = await open(); assert.equal(opened.status,200);
-  const {grant,until} = await opened.json();
+  const {grant,until,scope} = await opened.json();
+  assert.equal(scope,'chat');
+  assert.equal((await (await open({scope:'workspace'})).json()).scope,'chat');
   assert.ok(until > Date.now() && until <= Date.now() + 300_000);
   assert.equal((await verify(grant)).status,200);
   assert.equal((await verify(grant,{},delegate)).status,403);
@@ -48,6 +50,12 @@ test('admin chat requires local opt-in, the numeric owner, a live login and the 
   values.delete('blocked:' + id);
   await publish(); assert.equal((await verify(grant)).status,403);
   local.generation = random(); await publish(local); assert.equal((await verify(grant)).status,401);
+  local.scope = 'workspace'; await publish(local);
+  const workspace = await (await open()).json();
+  assert.equal(workspace.scope,'workspace');
+  assert.equal((await (await verify(workspace.grant)).json()).scope,'workspace');
+  local.scope = 'chat'; await publish(local);
+  assert.equal((await verify(workspace.grant)).status,401);
   const fresh = (await (await open()).json()).grant;
   const active = values.get(sessionKey);
   values.set(sessionKey,{...active,chatGrants:active.chatGrants.map(g=>({...g,until:Date.now()-1}))});

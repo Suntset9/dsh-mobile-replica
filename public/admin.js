@@ -65,7 +65,7 @@ function serviceRows(items) {
       link.lastChild.setAttribute('aria-hidden','true');
       info.append(link);
     } else info.append(title);
-    if (s.adminChat) detail.push('后台可聊');
+    if (s.adminChat) detail.push(s.adminWorkspace ? '完整工作台' : '后台可聊');
     info.append(el('span','detail',detail.filter(Boolean).join(' · ')),identifiers(s));
     identity.append(icon,info);
     const manage = el('button','manage','管理');

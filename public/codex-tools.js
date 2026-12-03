@@ -13,7 +13,7 @@ const count = (n) => Number(n || 0).toLocaleString();
 const row = (label, run, hint) => ({ label, run, hint });
 
 export function codexTools({ client, chat, sheet, onSheet, refresh, projects, notice, findItem,openSide,chooseSkill,queueMode }) {
-  const supported = (action) => client.info?.capabilities?.codexActions?.includes(action);
+  const supported = (action) => client.allows?.(action) !== false && client.info?.capabilities?.codexActions?.includes(action);
   function scoped(session) {
     const host = client.device;
     return async (action, data = {}) => {

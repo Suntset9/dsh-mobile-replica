@@ -1,6 +1,6 @@
 import { b64 } from '../public/protocol.js';
 import { digestToken, tokenPattern } from '../public/computer-routes.js';
-import { chatOrigin, chatOwner, chatPublicKey } from '../public/admin-chat-policy.js';
+import { adminScope, chatOrigin, chatOwner, chatPublicKey } from '../public/admin-chat-policy.js';
 
 const grantMs = 5 * 60_000;
 const json = (status, data = {}) => Response.json(data, {status, headers:{'Cache-Control':'no-store'}});
@@ -8,7 +8,7 @@ const json = (status, data = {}) => Response.json(data, {status, headers:{'Cache
 export function chatPublication(value, host) {
   if (value?.owner !== chatOwner.id || !tokenPattern.test(value.generation || '') ||
       !tokenPattern.test(host || '') || !chatOrigin(value.origin)) return undefined;
-  return {owner:chatOwner.id, generation:value.generation, origin:value.origin, host};
+  return {owner:chatOwner.id, generation:value.generation, origin:value.origin, host, scope:adminScope(value.scope)};
 }
 
 async function enabledRoute(tx, env, id, host) {
@@ -32,9 +32,10 @@ export async function issueChat(storage, env, sessionKey, id, input) {
     if (!route) return json(403, {error:'请确认网关在线，并在本机开启「允许后台聊天」。'});
     const until = Math.min(session.until, now + grantMs);
     const grants = (session.chatGrants || []).filter(g => g.until > now).slice(-63);
-    grants.push({hash, id, host:input.host, publicKey:input.publicKey, generation:route.generation, until});
+    const scope = adminScope(route.scope);
+    grants.push({hash, id, host:input.host, publicKey:input.publicKey, generation:route.generation, scope, until});
     await tx.put(sessionKey, {...session, chatGrants:grants});
-    return json(200, {host:input.host, origin:route.origin, until, validForMs:until - now,
+    return json(200, {host:input.host, origin:route.origin, until, validForMs:until - now, scope,
       grant:sessionKey.slice('admin-session:'.length) + '.' + bytes});
   });
 }
@@ -51,8 +52,8 @@ export async function verifyChat(storage, env, id, input) {
     const session = await tx.get('admin-session:' + sessionId), now = Date.now();
     if (session?.id !== chatOwner.id || !(session.until > now)) return json(401);
     const grant = session.chatGrants?.find(g => g.hash === hash && g.id === id && g.host === input.host &&
-      g.generation === route.generation && g.publicKey === input.publicKey && g.until > now);
+      g.generation === route.generation && adminScope(g.scope) === adminScope(route.scope) && g.publicKey === input.publicKey && g.until > now);
     // Streams reconnect with fresh authorization. Ordinary operations verify every time.
-    return grant ? json(200, {validForMs:Math.min(grant.until - now, session.until - now, 30_000)}) : json(401);
+    return grant ? json(200, {scope:adminScope(grant.scope), validForMs:Math.min(grant.until - now, session.until - now, 30_000)}) : json(401);
   });
 }

@@ -16,6 +16,7 @@ test('temporary browser chats without device enrollment and cannot change gatewa
   const store = await createStore(root), identity = await newIdentity();
   const publicKey = await publicText(identity.publicKey);
   const slot = 's'.repeat(43), writer = 'w'.repeat(43), grant = 'a'.repeat(43) + '.' + 'b'.repeat(43);
+  let verifiedScope;
   async function listen(server) {
     server.listen(0,'127.0.0.1'); await once(server,'listening');
     t.after(() => { server.closeAllConnections(); return new Promise(done => server.close(done)); });
@@ -28,11 +29,12 @@ test('temporary browser chats without device enrollment and cannot change gatewa
     const valid = req.url === '/directory/v1/' + slot + '/verify-chat' &&
       req.headers.authorization === 'Bearer ' + writer && data.grant === grant && data.publicKey === publicKey &&
       data.generation === store.setting('githubAdminChat').generation && data.host === store.hostId;
-    res.writeHead(valid ? 200 : 401,{'Content-Type':'application/json'}).end(JSON.stringify({validForMs:30000}));
+    res.writeHead(valid ? 200 : 401,{'Content-Type':'application/json'}).end(JSON.stringify({validForMs:30000, scope:verifiedScope}));
   }));
   const chat = localAdminChat({store,slot,writer,directory,changed:()=>{},signal:new AbortController().signal});
   const sent = [];
-  const gateway = createGateway(store,{send:async (id,text) => sent.push(text)},null,null,undefined,null,null,null,null,null,{adminChat:chat});
+  const network = {adminChat:chat,descriptor:()=>({items:[],label:'Mac',discovery:{},admission:{}})};
+  const gateway = createGateway(store,{send:async (id,text) => sent.push(text)},null,null,undefined,null,null,null,null,null,network);
   t.after(() => gateway.close());
   const origin = await listen(createServer(gateway.handle));
   const info = await (await fetch(origin+'/api/m/v1/info')).json();
@@ -53,6 +55,20 @@ test('temporary browser chats without device enrollment and cannot change gatewa
     assert.equal((await request(action)).response.status,403,action);
   }
   assert.equal((await request('session/send',{session:'session-owner',text:'/permission full',messageId:crypto.randomUUID()})).response.status,403);
+  const old = store.setting('githubAdminChat');
+  store.setting('githubAdminChat',{owner:old.owner,generation:old.generation});
+  assert.equal(chat.status().scope,'chat');
+  assert.equal((await request('device/access',{scope:'workspace'})).response.status,403);
+  chat.set(true,'workspace');
+  assert.notEqual(store.setting('githubAdminChat').generation,old.generation);
+  assert.equal((await request('device/access')).response.status,403);
+  verifiedScope = 'workspace';
+  assert.equal((await (await request('device/access')).read()).tier,'full');
+  assert.deepEqual(await (await request('routes/list')).read(),{items:[],label:'Mac',tier:'full'});
+  for (const action of ['pair','device/restrict','push/subscribe']) assert.equal((await request(action)).response.status,403,action);
+  chat.set(true,'chat');
+  assert.equal((await request('device/access')).response.status,403);
+  assert.equal((await request('sessions')).response.status,200);
   chat.set(false);
   assert.equal((await request('sessions')).response.status,403);
   assert.equal(store.devices().length,0);

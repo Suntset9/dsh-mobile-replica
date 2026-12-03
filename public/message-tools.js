@@ -99,13 +99,13 @@ export function messageTools({ client, chat, fork, history, save, failed, notice
       b.replaceChildren(icon('check')); b.setAttribute('aria-label','已复制');
       setTimeout(()=>{if(b.isConnected){b.replaceChildren(icon('copy')); b.setAttribute('aria-label','复制');}},1000);
     });
-    if(history && client.info?.capabilities?.codexActions?.includes('codex/history-edit') &&
+    if(history && client.allows?.('codex/history-edit') !== false && client.info?.capabilities?.codexActions?.includes('codex/history-edit') &&
         owner && !owner.readOnly && !owner.archived && !['readonly','approve'].includes(client.device?.tier) && message.turnId && message.itemId &&
         (message.role === 'user' || (message.role === 'assistant' && message.phase !== 'commentary' && !message.persistent && message.retryable !== false))) {
       const retry = message.role === 'assistant';
       action(box, retry ? 'retry' : 'edit', retry ? '重新回答' : '编辑消息', () => history(owner,message,retry));
     }
-    if(fork && client.info?.capabilities?.codexActions?.includes('session/fork') && message.role==='assistant' &&
+    if(fork && client.allows?.('session/fork') !== false && client.info?.capabilities?.codexActions?.includes('session/fork') && message.role==='assistant' &&
         message.phase!=='commentary' && message.turnId && !owner?.readOnly) {
       action(box,'branch','从这一轮创建分支',()=>fork(owner,message.seq,message.turnId));
     }
@@ -134,7 +134,7 @@ export function messageTools({ client, chat, fork, history, save, failed, notice
     const box=document.createElement('div');box.className='message-tools '+message.role+'-tools';group.append(box);
     const record={box,message,owner:chat(),turn:null};
     draw(record);
-    if(readTurns && client.engine !== 'codex' && message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
+    if(readTurns && client.allows?.('session/turns') !== false && client.engine !== 'codex' && message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
   }
   async function sync() {
     const keys=[...pending], owner=chat(), rev=revision, request=++read; pending.clear();

@@ -51,6 +51,7 @@ export async function adminRegistryList(storage, owner) {
       id, owner:id === owner, registration:suspended ? 'disabled' : registered ? 'approved' : 'pending',
       alias:names.get(id) || '', ...meta, seen:route?.seenAt || route?.stamp || candidate?.seen || suspended?.seen || 0,
       stopped:route?.stoppedAt || 0, published:!!route, adminChat:!!route?.adminChat && registered && !suspended,
+      ...(registered && !suspended && route?.adminChat?.scope === 'workspace' ? {adminWorkspace:true} : {}),
     };
   });
   services.sort((a,b) => Number(b.owner) - Number(a.owner) || b.seen - a.seen || a.id.localeCompare(b.id));

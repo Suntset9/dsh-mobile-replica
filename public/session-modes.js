@@ -43,7 +43,7 @@ export function composerModes({ client, chat, hasTurn, createDraft, remember, fa
     anchor;
   const draft = () => !chat() || !!chat().newChat;
   function canPickAgent() {
-    if (client.engine === 'codex') return false;
+    if (client.engine === 'codex' || client.allows?.('session/modes') === false) return false;
     if (draft()) return !chat()?.queued;
     return dataKey === stateKey() && catalog?.agentLocked === false && !hasTurn();
   }
@@ -95,7 +95,7 @@ export function composerModes({ client, chat, hasTurn, createDraft, remember, fa
   async function read() {
     const key = stateKey(),
       device = client.device;
-    if (!device?.id) return null;
+    if (!device?.id || client.allows?.('session/modes') === false) return null;
     if (!client.info || !navigator.onLine) {
       if (draft() && catalogOwner === owner() && catalog)
         return {

@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.5-codex.4.1.1">
-  <script src="/m/heal.js?v=0.24.5-codex.4.1.1"></script>
-  <script type="module" src="/m/chat-entry.js?v=0.24.5-codex.4.1.1"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.5-codex.4.2">
+  <script src="/m/heal.js?v=0.24.5-codex.4.2"></script>
+  <script type="module" src="/m/app.js?v=0.24.5-codex.4.2"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -74,10 +74,13 @@
           <h1><button id="title" type="button" title="重命名当前对话">新对话</button></h1>
           <div class="chat-status"><span id="chat-project" hidden></span><i id="dot"></i><span id="status" role="status">正在连接</span></div>
         </div>
-        <a id="back-to-admin" href="/admin" class="registry-back" aria-label="返回电脑管理" title="返回电脑管理" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-back"></use></svg><span>电脑管理</span></a>
-        <button id="open-more" class="icon-button" type="button" aria-label="当前会话操作" aria-haspopup="dialog"><span class="symbol dots-icon" aria-hidden="true"></span></button>
+        <div class="chat-actions">
+          <a id="back-to-admin" href="/admin" class="registry-back" aria-label="返回电脑管理" title="返回电脑管理" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-back"></use></svg><span>电脑管理</span></a>
+          <button id="open-more" class="icon-button" type="button" aria-label="当前会话操作" aria-haspopup="dialog"><span class="symbol dots-icon" aria-hidden="true"></span></button>
+        </div>
       </header>
       <div id="chat-reconnect" hidden><span role="status"></span><button type="button" class="quiet small">重新连接</button></div>
+      <details id="chat-scope-note" hidden><summary>此电脑已授权聊天 · 查看权限</summary><p>要使用文件、终端和审批，请在这台电脑的「手机网关 → 网页后台」开启「完整工作台」。如果面板只有聊天开关，请先更新网关。</p></details>
       <div id="notification-return" hidden><button type="button"></button><button type="button" aria-label="忽略这条通知">×</button></div>
 
       <div class="conversation">
