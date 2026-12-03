@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.5-codex.4.0.1">
-  <script src="/m/heal.js?v=0.24.5-codex.4.0.1"></script>
-  <script type="module" src="/m/app.js?v=0.24.5-codex.4.0.1"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.5-codex.4.1">
+  <script src="/m/heal.js?v=0.24.5-codex.4.1"></script>
+  <script type="module" src="/m/app.js?v=0.24.5-codex.4.1"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -39,7 +39,9 @@
     <section id="pair" class="pair-card">
       <div class="device-art" aria-hidden="true"><div class="mac"><i class="brand-mark"></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
       <h1>连接到你的电脑</h1>
-      <p class="sub">在电脑的 DeepSeek Harness 中打开「手机网关」，点击「生成配对码」。</p>
+      <p id="pair-target" hidden></p>
+      <p id="pair-description" class="sub">在电脑上打开 Codex Mobile 的「手机配对」或 DeepSeek Harness 的「手机网关」，点「生成配对码」。</p>
+      <button id="target-retry" class="primary wide" type="button" hidden>重新连接所选服务</button>
       <button id="scan-pair" class="primary wide" type="button" aria-haspopup="dialog">扫码配对</button>
       <form id="pair-form">
         <label for="code">或输入配对码</label>
@@ -48,6 +50,8 @@
         <button type="button" class="ghost" id="cancel-pair" hidden>返回原电脑</button>
       </form>
       <button id="saved-computers" class="ghost wide" type="button" hidden>选择已配对的电脑</button>
+      <a class="fleet-entry" id="admin-back" href="/admin" hidden>返回管理后台</a>
+      <a class="fleet-entry" id="paired-manager" href="/m/computers.html">电脑管理</a>
       <dialog id="camera-pair" aria-labelledby="pair-camera-title">
         <header><h2 id="pair-camera-title">扫码配对</h2><button type="button" class="icon-button" id="pair-scan-close" aria-label="关闭扫码"><svg class="line-icon" aria-hidden="true"><use href="#i-close"></use></svg></button></header>
         <video autoplay playsinline muted hidden></video>
@@ -157,6 +161,7 @@
       </div>
     </div>
     <label class="search-field" id="drawer-search" hidden><svg class="line-icon" aria-hidden="true"><use href="#i-search"></use></svg><span class="sr">搜索对话</span><input id="find" type="search" placeholder="搜索对话" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+    <a class="fleet-entry" href="/m/computers.html"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg>电脑管理<span aria-hidden="true">›</span></a>
     <nav id="other-computers" aria-label="其他已配对的电脑" hidden></nav>
     <div class="device-row">
       <button id="drawer-computer-picker" type="button" aria-haspopup="dialog" title="切换电脑"><svg class="line-icon" aria-hidden="true"><use href="#i-display"></use></svg><span id="device-label">我的电脑</span></button>

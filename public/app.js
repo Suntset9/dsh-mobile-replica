@@ -21,15 +21,18 @@ import { HistoryWindow } from './history.js?v=0.15.2';
 import { questionCards, renderQueue } from './interactions.js?v=codex-0.1.7';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
-import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, validAdmission, validReader } from './computer-routes.js';
+import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, tokenPattern, validAdmission, validReader } from './computer-routes.js';
 import { computerPushRegistration, removeComputerPush } from './push-registration.js';
 import { bindPairCamera } from './pair-camera.js';
 import { hostOf, listComputers, currentComputer, saveComputer, removeComputer, visitedComputers } from './paired-computers.js';
+import { managerPath, syncOwnedFleet } from './computer-fleet.js';
 
 const $ = id => document.getElementById(id);
 const client = new MobileClient();
 bindPairCamera($('camera-pair'),$('scan-pair'),$('code'));
 let db, current, chats = [], stream, noticeTimer, busy = false, sending = false, authGeneration = 0;
+let pairingFromManager = false;
+let registryTarget = location.pathname === '/admin/chat' ? new URLSearchParams(location.hash.slice(1)) : null;
 let historyWindow = new HistoryWindow();
 let loadingPage = null, nativeStats=null, statsRead=0;
 const drafts = new Map();
@@ -167,6 +170,9 @@ function identity(action, value, key = 'current') {
   });
 }
 const hosts = () => listComputers(db);
+function syncFleet() {
+  if (db && navigator.onLine) void syncOwnedFleet(db).catch(() => { /* Retry on reconnect or in computer management. */ });
+}
 function computerName(entry, list) {
   const short = hostOf(entry).slice(0, 6);
   if (!entry?.label) return '电脑 · ' + short;
@@ -191,6 +197,7 @@ async function switchHost(entry, verified, fromNotification = false) {
   }
   if (serial !== switchSerial) return;
   await saveComputer(db, entry, { select: true, paired: !!verified });
+  if (verified) syncFleet();
   if (serial !== switchSerial) return;
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
   if ($('workspace-add').open) $('workspace-add').close();
@@ -219,6 +226,7 @@ async function hostSheet() {
     selected: hostOf(entry) === hostOf(client.device),
     run: () => switchHost(entry),
   }));
+  rows.push({label:'电脑管理',hint:'查看全部服务状态',run:()=>location.assign(managerPath)});
   rows.push({ group: '这台手机', icon: '＋', label: '再连一台电脑', hint: '扫码配对或输入配对码', run: async () => {
     if (client.device) await saveComputer(db, client.device);
     void syncComputer().catch(()=>{});
@@ -261,6 +269,7 @@ async function removeHostSheet() {
         if (!confirm('从此主屏幕移除「' + name + '」（编号 ' + short + '）？\n\n将清除它在本机的配对、离线缓存、草稿和待发消息。电脑上的会话会保留。'))
           return removeHostSheet();
         const remaining = await removeComputer(db, device, {forgetLocally: true});
+        syncFleet();
         await removeComputerPush(navigator.serviceWorker,host).catch(()=>{});
         try {
           localStorage.removeItem('replica-routes:' + host);
@@ -281,6 +290,7 @@ async function removeHostSheet() {
     };
   }));
 }
+const reportedComputers = new Set();
 async function syncComputer() {
   const device=client.device;
   const value=await client.refreshRoutes();
@@ -291,7 +301,18 @@ async function syncComputer() {
     device.directoryEnrolled=true;
   }
   if (device!==client.device || !validReader(device.discovery)) return;
+  if (validAdmission(value.admission) && value.admission.parent === device.discovery.id &&
+      value.label && !reportedComputers.has(device.discovery.id)) {
+    const slot = device.discovery.id;
+    reportedComputers.add(slot);
+    void fetch(directoryOrigin + directoryPath + slot + '/identity', {
+      method:'POST', credentials:'omit', redirect:'error', signal:AbortSignal.timeout(6000),
+      headers:{Authorization:'Bearer ' + value.admission.token,'Content-Type':'application/json'},
+      body:JSON.stringify({fingerprint:device.host, name:value.label.replace(/\s*·\s*Codex$/i,''),engine:client.info?.engine === 'codex' ? 'codex' : 'dsh'}),
+    }).then(response => { if (!response.ok) reportedComputers.delete(slot); }).catch(()=>reportedComputers.delete(slot));
+  }
   await saveComputer(db,device);
+  syncFleet();
   if (device!==client.device) return;
   paintDevice();
   if (device.directoryEnrolled) return;
@@ -332,6 +353,7 @@ async function forget(expected) {
   if (previous && db) {
     clearHistory(db, ownerOf(previous));
     await removeComputer(db, previous);
+    syncFleet();
   }
   if (active !== client.device) return;
   resetCurrentComputer();
@@ -1049,6 +1071,7 @@ function select(chat) {
   else status('已存到手机 · 等待连接');
 }
 const notification = notificationOpen({
+  ignoreClicksBefore: registryTarget ? Date.now() : 0,
   async prepareHost(host) {
     if (!db || !client.device?.id) return false;
     if (host===hostOf(client.device)) return true;
@@ -1080,7 +1103,7 @@ const notification = notificationOpen({
     bar.lastElementChild.onclick = notification.dismiss;
   },
 });
-const resumeNotification = () => { void notification.sync().catch(failed); };
+const resumeNotification = () => { if (!registryTarget) void notification.sync().catch(failed); };
 navigator.serviceWorker?.addEventListener('message', event => {
   if (event.data?.kind === 'push-open') {
     const id = event.data.sessionId;
@@ -1161,6 +1184,8 @@ async function createChat(cwd = state.workspace || undefined) {
 }
 $('pair-form').onsubmit = async event => {
   event.preventDefault();
+  if ($('connect').disabled || $('pair-form').hidden) return;
+  if (registryTarget && !tokenPattern.test(registryTarget.get('computer') || '')) return;
   if (!isSecureContext || !crypto.subtle) {
     notice('扫码配对需要 HTTPS，请用 ' + phoneEntry, true); return;
   }
@@ -1168,18 +1193,24 @@ $('pair-form').onsubmit = async event => {
   try {
     const previousHost = hostOf(client.device);
     const connection=new MobileClient(client.origin);
-    await findAdmission().catch(()=>{});
-    const device = await connection.pair($('code').value);
+    if (!registryTarget) await findAdmission().catch(()=>{});
+    const device = await connection.pair($('code').value,registryTarget?.get('computer'));
     device.label ||= '电脑 · ' + device.host.slice(0,6);
     device.hid = device.host;
     if (validAdmission(connection.admission)) await identity('put',connection.admission,'directory-admission');
     $('code').value = ''; $('cancel-pair').hidden=true;
     await switchHost(device,connection);
-    if (previousHost && previousHost !== hostOf(device)) await hostSheet();
+    pairingFromManager = false;
+    $('cancel-pair').textContent = '返回原电脑';
+    if (registryTarget) enterRegisteredChats();
+    else if (previousHost && previousHost !== hostOf(device)) await hostSheet();
   } catch (error) { notice(error.message); }
   finally { $('connect').disabled = false; }
 };
-$('cancel-pair').onclick=()=>{ $('code').value=''; $('cancel-pair').hidden=true; view(true); resumeConnection(); };
+$('cancel-pair').onclick=()=>{
+  if (pairingFromManager) { location.replace(managerPath); return; }
+  $('code').value=''; $('cancel-pair').hidden=true; view(true); resumeConnection();
+};
 $('saved-computers').onclick=()=>hostSheet().catch(failed);
 let creatingChat = false;
 async function newChat(project) {
@@ -1948,16 +1979,72 @@ function resumeConnection() {
   else if (client.info && !$('chat').hidden) void refreshList().catch(failed);
 }
 window.addEventListener('online', () => { client.needsProbe = true; resumeConnection(); });
+window.addEventListener('online',syncFleet);
 window.addEventListener('replica-route-changed', resumeConnection);
 navigator.connection?.addEventListener?.('change',resumeConnection);
 setInterval(checkHomeNetwork,30000);
 window.addEventListener('pageshow', event => { if (event.persisted) resumeConnection(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) resumeConnection(); });
 setInterval(()=>{if (!document.hidden && navigator.onLine && client.device?.discovery && !client.device.directoryEnrolled) void syncComputer().catch(()=>{});},30000);
+function enterRegisteredChats() {
+  registryTarget = null;
+  history.replaceState(null,'','/m/');
+  for (const id of ['pair-target','target-retry','admin-back']) $(id).hidden = true;
+  $('scan-pair').hidden = $('pair-form').hidden = false;
+  $('pair-description').hidden = false;
+  $('paired-manager').hidden = false;
+  $('saved-computers').hidden = false;
+  $('drawer').querySelector('a.fleet-entry').href = '/admin';
+  notice('');
+  $('menu').click();
+}
+async function openRegisteredService() {
+  const host = registryTarget.get('computer'), slot = registryTarget.get('registration');
+  const label = registryTarget.get('label')?.slice(0,120) || '所选网关';
+  const target = $('pair-target'), retry = $('target-retry');
+  target.hidden = $('admin-back').hidden = false;
+  $('pair-description').hidden = $('paired-manager').hidden = true;
+  $('saved-computers').hidden = $('scan-pair').hidden = $('pair-form').hidden = retry.hidden = true;
+  if (!tokenPattern.test(slot || '') || (host !== null && !tokenPattern.test(host))) {
+    target.textContent = '服务链接无效，请返回管理后台重新选择。';
+    return;
+  }
+  target.textContent = label + ' · ' + (host || slot).slice(0,12);
+  const saved = (await hosts()).find(device => host ? hostOf(device) === host : device.discovery?.id === slot);
+  if (saved) {
+    status('正在连接所选网关');
+    notice('正在打开这台电脑的会话…',true);
+    try {
+      await switchHost(saved);
+      enterRegisteredChats();
+      return;
+    } catch (error) {
+      retry.hidden = false;
+      notice(explain(error),true);
+    }
+  }
+  if (host) {
+    $('pair-description').hidden = false;
+    $('scan-pair').hidden = $('pair-form').hidden = false;
+  } else if (!saved) {
+    notice('这条登记尚未上报电脑编号。请在已配对的浏览器打开管理后台补全编号，再进入会话。',true);
+  }
+}
+$('target-retry').onclick = () => openRegisteredService().catch(failed);
 async function boot() {
   if (!isSecureContext || !crypto.subtle) throw new Error('请通过受信任的 HTTPS 地址或电脑本机 localhost 打开。');
   db = await openMobileDb();
+  syncFleet();
   $('saved-computers').hidden = !(await hosts()).length;
+  if (registryTarget) { await openRegisteredService(); return; }
+  if (location.hash === '#add-computer') {
+    history.replaceState(null,'',location.pathname);
+    $('cancel-pair').hidden = false;
+    $('cancel-pair').textContent = '返回电脑管理';
+    pairingFromManager = true;
+    $('scan-pair').focus({preventScroll:true});
+    return;
+  }
   // 扫 Mac 设置页的二维码进来：形如 /m/#pair=<配对码>，填好直接配，不用手输。
   const ticket = new URLSearchParams(location.hash.slice(1)).get('pair');
   if (ticket) {

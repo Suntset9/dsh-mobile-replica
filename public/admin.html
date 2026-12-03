@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f8fa"><meta name="referrer" content="no-referrer">
+  <title>电脑管理 · Sunsetfield</title>
+  <link rel="stylesheet" href="/m/admin.css">
+  <script type="module" src="/m/admin.js"></script>
+</head>
+<body>
+  <header class="top"><div class="bar">
+    <a href="/admin" class="brand"><i class="mark" aria-hidden="true"></i>Sunsetfield</a>
+    <nav><a href="/m/computers.html">已配对电脑</a><a href="/m/">手机会话</a></nav>
+  </div></header>
+  <main>
+    <section id="gate" class="login" hidden>
+      <div class="login-mark" aria-hidden="true"><i class="mark"></i></div>
+      <h1>电脑管理</h1><p>用 GitHub 登录，查看各台电脑的网关状态并管理服务登记。</p>
+      <a class="primary" href="/directory/v1/admin/github/start">使用 GitHub 登录</a>
+      <p class="notice" id="login-message" role="status"></p>
+    </section>
+    <section id="console" hidden>
+      <div class="heading"><div><h1>电脑管理</h1><p>每个 Codex 或 DeepSeek 网关独立上报状态。</p></div>
+        <div class="account"><span id="account"></span><button id="logout">退出登录</button></div>
+      </div>
+      <div class="tools"><div id="filters" class="filters" aria-label="筛选服务">
+        <button data-filter="all" aria-pressed="true">服务清单 <span></span></button>
+        <button data-filter="running" aria-pressed="false">运行中 <span></span></button>
+        <button data-filter="pending" aria-pressed="false">待批准申请 <span></span></button>
+      </div><span id="search-results" role="status" hidden></span>
+        <input id="lookup" type="search" aria-label="搜索电脑名称、电脑编号或登记编号" placeholder="搜索名称或编号" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="refresh" class="secondary">刷新</button></div>
+      <div class="table"><div class="headrow"><span>电脑与服务</span><span>状态</span><span>最近上报</span><span></span></div>
+        <div id="services"></div><p id="empty" hidden></p>
+      </div>
+      <details id="history" hidden>
+        <summary>未识别的历史登记 <span id="history-count"></span></summary>
+        <p>这些登记缺少电脑名称和服务类型，已经停止或超过五分钟未上报。用保存了配对的浏览器登录后台可补全名称，也可以在这里手动命名。</p>
+        <div id="history-services" class="table"></div>
+      </details>
+      <p class="footnote" id="stamp"></p>
+    </section>
+    <p id="notice" role="status">正在连接管理后台…</p>
+    <button id="retry" class="secondary" hidden>重新连接</button>
+  </main>
+  <dialog id="editor"><form method="dialog"><div class="modal-head"><h2 id="service-title">管理服务</h2>
+    <button class="close" aria-label="关闭">×</button></div></form>
+    <div id="service-id"></div>
+    <p class="detail" id="identity-help" hidden></p>
+    <details id="legacy-lookup" hidden><summary>核对旧版网关的登记</summary>
+      <p>使用自动局域网证书的网关会在本机数据目录的 <code>tls</code> 下创建同名文件夹。可在申请电脑上核对文件夹名。</p>
+      <code id="lan-folder"></code>
+    </details>
+    <form id="rename"><label for="alias">显示名称</label>
+      <div class="edit-line"><input id="alias" maxlength="80" autocomplete="off"><button class="secondary">保存</button></div>
+    </form>
+    <div id="admission"><p id="action-detail"></p><button id="action" type="button"></button></div>
+    <p class="notice" id="edit-result" role="status"></p>
+  </dialog>
+</body>
+</html>

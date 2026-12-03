@@ -1,4 +1,6 @@
 /* This stylesheet is also loaded inside Harness. Only the gateway owns these rules. */
+.dsh-gateway .gw-admin-consent {display:flex;align-items:center;gap:10px;min-height:40px;width:fit-content;font-weight:600;cursor:pointer}
+.dsh-gateway .gw-admin-consent input {width:18px;height:18px;accent-color:var(--gw-accent)}
 .dsh-gateway-nav-icon { display: inline-flex; width: 20px; height: 20px; flex-shrink: 0; }
 .dsh-gateway-nav-icon svg { display: block; width: 100%; height: 100%; }
 .dsh-gateway-nav-icon path { fill: currentColor; }
@@ -89,6 +91,7 @@
   margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--gw-border);
 }
 .dsh-gateway .gw-qr { display: block; width: 168px; max-width: 100%; aspect-ratio: 1; border-radius: 10px; background: #fff; padding: 9px; }
+.dsh-gateway .gw-qr svg { display: block; width: 100%; height: 100%; background: #fff; forced-color-adjust: none; }
 .dsh-gateway .gw-pair-body { min-width: 0; flex: 1 1 220px; }
 .dsh-gateway .gw-pair-body > p:first-child { font-weight: 600; }
 .dsh-gateway .gw-time { color: var(--gw-ink); font-variant-numeric: tabular-nums; }

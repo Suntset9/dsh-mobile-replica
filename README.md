@@ -8,7 +8,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.5 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.5/dsh-mobile-replica-0.24.5.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.8 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.8/dsh-mobile-replica-0.24.8.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -27,10 +27,10 @@
 
 如果 Windows 的插件详情已经显示 0.24.3，侧栏却只显示「手机网关页面加载失败」，可通过下方「添加插件」入口安装当前稳定版。等安装完成后，从系统托盘退出 Harness 再打开。用原 iPhone 图标即可继续访问已有会话。
 
-**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.5 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.5/dsh-mobile-replica-0.24.5.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
+**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.8 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.8/dsh-mobile-replica-0.24.8.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
 
 ```sh
-dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.5
+dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.8
 ```
 
 桌面页面或样式有改动时，运行 `pnpm build:client` 并一并提交生成的 `lib/client.js`，供直接从 GitHub 安装使用。发行维护者用 `node scripts/package-desktop.js` 校验客户端并构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
@@ -38,6 +38,28 @@ dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-repl
 Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端口 3443 被占用时顺次试到 3450。电脑面板显示固定的 `.local` 名称和当前地址。首次走家中 Wi-Fi，可在 Windows 面板导出此电脑的局域网证书，传到 iPhone 安装，并在「设置 → 通用 → 关于本机 → 证书信任设置」启用完全信任。如果 Windows 询问防火墙访问权限，选择家庭专用网络。5G 使用现有 Cloudflare 线路，直接扫码即可。
 
 在 iPhone 的同一个主屏幕图标里，分别选 Mac 和 Windows，各进入一次「后台推送」并开启。各台电脑保管自己的推送签名密钥。点锁屏通知会切到发出通知的电脑和会话。原来已在 Mac 开启的通知可继续使用。
+
+### 在其他浏览器管理全部电脑
+
+打开 [Sunsetfield 电脑管理后台](https://dsh.sunsetfield.xyz/admin)，用管理员的 GitHub 账号登录。不同浏览器读取同一份登记清单。启用了公网发现的 Windows 或 Mac 启动网关后会自动上报。新申请单独列在「待批准申请」，批准后进入「服务清单」，网关首次发布线路后可以看到运行状态。在「管理」中可修改显示名称、停用和恢复公网登记。原有登记继续生效，管理员登录和手机聊天配对分别授权。停用登记会停止该服务发布和查询公网线路，已经建立的连接和本地进程由电脑管理。
+
+可用桌面「手机网关」里的 12 位电脑编号在后台搜索，对照名称相同的电脑或同一台电脑上的不同网关。每项另列 8 位登记编号。搜索覆盖已登记服务、待批准申请和历史登记。旧网关尚未提供电脑编号时显示「未上报」。在「管理 → 核对旧版网关的登记」可以看到该项对应的局域网域名，用于核对网关数据目录里的 `tls` 文件夹。用保存原配对的浏览器登录后台，可以按登记编号补全电脑编号、名称和服务类型，电脑离线也能匹配。
+
+需要从新浏览器直接聊天时，在目标电脑的「手机网关 → 网页后台」开启「允许后台聊天」。用 GitHub `@Suntset9` 登录管理后台，点击标有「后台可聊」的服务即可查看历史、新建会话、发送消息和接收流式回复。同一台电脑上的 Codex 和 DeepSeek Harness 可以独立授权。回到本机关掉开关即可收回访问。
+
+网页聊天使用当前 GitHub 登录和仅在标签页内保存的临时密钥，按请求核对权限。退出后台后续请求会要求重新登录，已打开的回复流最长 30 秒后重新校验。扫码配对仍可用于手机主屏幕和其他浏览器。尚未开启后台聊天的网关会沿用已有配对，或在首次连接时提示配对。行右侧的「管理」用于维护登记。
+
+清单会保留已识别的离线服务。网关通常每分钟上报，连续两分钟没有心跳会显示「心跳超时」。支持退出上报的版本正常关闭时显示「已停止」。已登记但缺少名称和服务类型的网关在上报时显示为「未命名网关」，停止或超过五分钟没有心跳后折叠到「未识别的历史登记」。也可在历史登记里手动命名。纯离线、从未成功联系目录的服务要等首次联网后才会出现。
+
+自托管时为 Worker 配置 `ADMIN_GITHUB_USER_ID`、`ADMIN_GITHUB_CLIENT_ID` 和 `ADMIN_GITHUB_SECRET`。绑定管理员的 GitHub 数字 ID。使用私有 GitHub App，回调地址为 `https://dsh.sunsetfield.xyz/directory/v1/admin/github/callback`，登录仅获取当前用户身份。服务端向浏览器签发七天有效的独立登录会话。
+
+### 在其他浏览器查看手机已配对的电脑
+
+从原 iPhone 图标打开侧栏的「电脑管理」。页面按电脑名称列出每项已配对的 Codex 或 DeepSeek Harness 网关，并用现有配对检查连接。点「授权其他浏览器」，把五分钟内有效的一次性链接复制到另一台电脑的浏览器。授权成功后可以收藏[电脑管理页](https://dsh.sunsetfield.xyz/m/computers.html)，以后直接打开。
+
+获得查看授权的浏览器每 30 秒读取电脑清单和网关上报的状态，手机可以关闭。已登记公网线路的网关每分钟发送心跳。超过两分钟没有心跳时显示「心跳超时」，收到网关主动退出的报告时显示「已停止」。较早版本和突然断电的电脑通过心跳超时识别。仅在本机使用、没有登记公网线路的网关仍列在清单内，状态由配对端检查。
+
+查看授权仅开放清单和服务状态。原手机增减配对后会同步清单，也可以在这里「收回查看授权」。查看浏览器里的聊天继续使用它自己独立扫码建立的配对。
 
 ## 在 Mac 从源码安装桌面插件
 
@@ -112,6 +134,8 @@ node test/workspace-picker-e2e.js
 node test/phone-layout-e2e.js
 node test/phone-details-e2e.js
 node test/mobile-gaps-browser-e2e.js
+node test/computer-fleet-browser-e2e.js
+node test/computer-admin-workerd-e2e.js
 ```
 
 第一条验证配对、鉴权、消息去重和隔离。第二条新建临时数据目录，启动本机真实 DSH，用回环模型服务产生可重复的流式结果，检查收发、历史恢复及运行中撤销，然后关闭进程并清理临时数据。它不会消耗在线模型额度。真实模型及真机检查使用上面的正常入口。
@@ -119,6 +143,8 @@ node test/mobile-gaps-browser-e2e.js
 第三条用两个临时工作区和回环模型，驱动本机 DSH 的真实提问、计划评审和队列，再逐页读回记录并核对分支截点。
 
 第四条使用两个临时项目，验证会话模型、工作区管理、文件、Git、定时任务、子代理、渠道凭据与设备权限。第五条使用 Playwright 的手机尺寸浏览器，覆盖离线图片、刷新和丢回包。可通过 `REPLICA_PLAYWRIGHT_PATH` 指定 Playwright 的模块路径，通过 `REPLICA_BROWSER_PATH` 指定 Chromium 可执行文件。第六条启动只绑定回环的测试市场与包源，用两个版本实测固定安装、受支持的更新和卸载。第七条从手机尺寸浏览器添加临时目录，再核对新会话与上传文件的实际落点。各宿主测试自行创建临时 DSH 配置、工作区、密钥和模型服务。
+
+电脑清单的浏览器测试覆盖两台网关、历史登记以及离线补全名称。登录测试用本机 workerd 和模拟的 GitHub 响应验证授权回调、会话和退出。可将 `REPLICA_WRANGLER_PATH` 设为本机 Wrangler CLI 的绝对路径，以使用其 Miniflare 依赖。
 
 ### 手机聊天页
 

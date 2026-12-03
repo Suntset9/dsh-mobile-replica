@@ -69,8 +69,9 @@ await withPhoneHost(async ({client,store,base:upstream,a}) => {
     await page.locator('.list-tools summary').click();
     await page.locator('#selfcheck').click();
     await page.locator('#sheet[open]').waitFor();
-    assert.equal(await page.locator('#sheet-title').textContent(), '功能自检 · 网关 ' + release.version + ' · 手机页面 ' + release.version);
-    assert.equal(await page.getByRole('button', { name: /后台通知版本/ }).locator('em').textContent(), release.version);
+    const shellVersion = release.mobileShellVersion || release.version;
+    assert.equal(await page.locator('#sheet-title').textContent(), '功能自检 · 网关 ' + release.version + ' · 手机页面 ' + shellVersion);
+    assert.equal(await page.getByRole('button', { name: /后台通知版本/ }).locator('em').textContent(), shellVersion);
     await page.goto(base+'/m/');
     await selected('之前打开的会话');
     // If iOS restores its start URL with neither link nor click, an explicit recovery action

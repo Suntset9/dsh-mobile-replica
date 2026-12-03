@@ -32,7 +32,7 @@ const config = {
   workers_dev: false,
   preview_urls: false,
   assets: { directory: './assets', binding: 'ASSETS', run_worker_first: true, html_handling: 'none' },
-  routes: ['/m', '/m/*', '/directory/*', '/'].map((path) => ({
+  routes: ['/m', '/m/*', '/directory/*', '/', '/admin', '/admin/*'].map((path) => ({
     pattern: host + path,
     zone_name: host.split('.').slice(1).join('.'),
   })),

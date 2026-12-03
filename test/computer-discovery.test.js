@@ -39,7 +39,9 @@ import {
 const random = () => randomBytes(32).toString('base64url');
 async function memoryDirectory(owner) {
   const map = new Map();
-  const storage = { get: (k) => map.get(k), put: (k, v) => map.set(k, v), transaction: (f) => f(storage) };
+  const storage = { get: (k) => map.get(k), put: (k, v) => map.set(k, v), delete:k=>map.delete(k),
+    list:({prefix,limit})=>new Map([...map].filter(([k])=>k.startsWith(prefix)).slice(0,limit)),
+    transaction: (f) => f(storage) };
   return new ComputerDirectory({ storage }, { OWNER_SLOT: owner });
 }
 test('only enrolled computers publish encrypted routes and delegate enrollment', async () => {

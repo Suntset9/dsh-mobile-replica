@@ -1,0 +1,37 @@
+body {height:100dvh;min-height:0;display:flex;flex-direction:column}
+.top .bar {max-width:1400px;gap:16px}
+#service {margin-inline-end:auto;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.conversation {display:grid;grid-template-columns:minmax(220px,28%) minmax(0,1fr);max-width:1400px;width:100%;margin:0 auto;padding:0;flex:1;min-height:0;background:var(--card)}
+aside,.chat {min-height:0;display:flex;flex-direction:column}
+aside {border-inline-end:1px solid var(--line);padding:18px 14px;gap:12px;background:var(--bg)}
+.list-head,.chat-head,#composer {display:flex;align-items:center;gap:10px}
+.list-head {justify-content:space-between}
+.list-head h1,.chat-head h2 {font-size:19px;letter-spacing:-.02em}
+#threads,#scroll {overflow:auto;overscroll-behavior:contain}
+#threads button {display:block;width:100%;padding:12px;border-radius:9px;text-align:start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#threads button:hover,#threads button[aria-current=true] {background:var(--accent-soft)}
+.chat-head {min-height:63px;border-bottom:1px solid var(--line);padding:10px clamp(14px,4vw,48px)}
+.chat-head h2 {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scroll {padding:clamp(18px,4vw,44px);flex:1;overflow-wrap:anywhere}
+#messages article {margin:0 0 22px}
+#messages article.user {border-radius:14px;background:var(--soft);padding:10px 15px;margin-inline-start:auto;width:fit-content;max-width:88%;white-space:pre-wrap}
+#scroll p {margin:0 0 .7em}
+#scroll pre {overflow-x:auto}
+#scroll [data-wrapped] pre {white-space:pre-wrap}
+.md-code-bar {display:flex;gap:8px;align-items:center}
+.code-language {margin-inline-end:auto}
+.md-code-bar svg {width:16px;height:16px}
+.code-done-icon,[data-copied] .code-copy-icon {display:none}
+[data-copied] .code-done-icon {display:inline}
+#draft {white-space:pre-wrap}
+.reply {border-top:1px solid var(--line);padding:12px clamp(14px,4vw,48px) max(16px,env(safe-area-inset-bottom))}
+#notice {margin:0 0 8px}
+#composer {align-items:flex-end}
+textarea {flex:1;min-width:0;resize:vertical;max-height:28vh;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);padding:10px 14px;font:inherit}
+#toggle {display:none}
+@media(max-width:680px){
+  .brand,.top .secondary {flex:none}.top .bar {gap:10px}.top .secondary {padding:6px 10px}
+  .conversation {display:flex}.chat,aside {width:100%}.chat {flex:1}aside {display:none;border:0;flex:1}
+  body.list-open aside {display:flex}body.list-open .chat {display:none}#toggle {display:inline-flex;flex:none}
+  body.list-open:has(#retry:not([hidden])) .chat {display:flex}body.list-open:has(#retry:not([hidden])) aside {display:none}
+}

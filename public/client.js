@@ -134,7 +134,7 @@ export class MobileClient {
     } catch { return false; }
     finally { clearTimeout(timer); stop.abort(); this.lanProbe = null; }
   }
-  async connect(expected, choice) {
+  async connect(expected, choice, {signal:callerSignal, persist=true} = {}) {
     this.loadRoutes(expected);
     const preferred = choice ?? this.preferred;
     const candidates = preferred ? [preferred] : [...new Set([this.origin,...this.entries.map(e => e.origin)])];
@@ -151,7 +151,8 @@ export class MobileClient {
         return this.connect(expected);
       });
     }
-    const generation = ++this.generation, stop = new AbortController(), signal = stop.signal;
+    const generation = ++this.generation, stop = new AbortController();
+    const signal = callerSignal ? AbortSignal.any([stop.signal,callerSignal]) : stop.signal;
     this.lanProbe?.abort();
     const timer = setTimeout(() => stop.abort(),6500);
     let graceTimer, refreshed;
@@ -192,7 +193,7 @@ export class MobileClient {
       if (generation !== this.generation) throw new DOMException('连接已变化','AbortError');
       if (refreshed) this.entries = refreshed;
       if (preferred && result.origin !== preferred) this.preferred=result.origin;
-      if (refreshed || (preferred && result.origin!==preferred)) this.saveRoutes();
+      if (persist && (refreshed || (preferred && result.origin!==preferred))) this.saveRoutes();
       this.useRoute(result);
     },error=>{
       const flatten = e=>e?.errors ? e.errors.flatMap(flatten) : [e];
@@ -217,8 +218,10 @@ export class MobileClient {
     return browser ? model + ' · ' + browser : model;
   }
 
-  async pair(code) {
+  async pair(code, expectedHost) {
     const {host,secret,origin}=await readInvitation(code);
+    if (expectedHost && host !== expectedHost)
+      throw new Error('这个配对码属于另一台网关。请使用当前所选服务的配对码。');
     this.loadRoutes(host);
     if (origin) this.entries=[{name:'公网 · 自动隧道',origin},...this.entries.filter(e=>e.origin!==origin)];
     else if (!this.allowedRoute(directoryOrigin) && await trustedLanShell(this.origin))
