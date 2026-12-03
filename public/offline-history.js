@@ -5,8 +5,9 @@ const prefix = owner => 'offline-history:' + owner + ':';
 export function cachedBody(previous, rows, ranges, codex = false) {
   const retained = previous.filter(row => !ranges.some(r => r.start <= row.seq && row.seq <= r.end));
   const incoming = rows.filter(row => Number.isSafeInteger(row.seq) && row.text && ['user','assistant'].includes(row.role))
-    .map(({seq, role, text, turnId, itemId, phase, persistent}) => ({seq, role, text,
-      ...(codex && turnId ? {turnId,itemId,...(phase ? {phase} : {}),...(persistent ? {persistent} : {})} : {})}));
+    .map(({seq, role, text, turnId, itemId, phase, persistent, questionRecord, questionAnswers}) => ({seq, role, text,
+      ...(codex && turnId ? {turnId,itemId,...(phase ? {phase} : {}),...(persistent ? {persistent} : {}),
+        ...(questionAnswers?.length ? {questionAnswers} : {}), ...(persistent && questionRecord?.length ? {questionRecord} : {})} : {})}));
   const merged = [...retained, ...incoming].sort((a,b) => a.seq - b.seq).slice(-maxRows);
   let room = maxChars;
   const result = [];
@@ -14,7 +15,14 @@ export function cachedBody(previous, rows, ranges, codex = false) {
     const row = merged[i];
     if (row.text.length > room && result.length) break;
     const text = row.text.length > room ? row.text.slice(0, room - 12) + '…（离线节选）' : row.text;
-    result.push({...row, text}); room -= text.length;
+    const saved = {...row, text};
+    room -= text.length;
+    for (const field of ['questionRecord','questionAnswers']) if (saved[field]) {
+      const extra = JSON.stringify(saved[field]).length;
+      if (extra > room || row.text !== text) delete saved[field];
+      else room -= extra;
+    }
+    result.push(saved);
   }
   return result.reverse();
 }

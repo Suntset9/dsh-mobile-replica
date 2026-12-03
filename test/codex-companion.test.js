@@ -10,11 +10,11 @@ test('Harness discovers a later Codex Mobile install, checks its registration an
   const userHome = await mkdtemp(join(tmpdir(), 'harness-codex-'));
   t.after(() => rm(userHome, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 }));
   const root = join(userHome, '.dsh-mobile-codex');
-  const env = { ...process.env, DSH_HOME: join(userHome, '.dsh'), REPLICA_DATA: '', DSH_CODEX_GATEWAY_CHILD: '',
+  const env = { ...process.env, HOME:userHome, USERPROFILE:userHome, DSH_HOME: join(userHome, '.dsh'), REPLICA_DATA: '', DSH_CODEX_GATEWAY_CHILD: '',
     DSH_CODEX_MOBILE_DATA: '', DEEPSEEK_API_KEY: 'fixture-only', NODE_OPTIONS: '--no-warnings' };
   assert.equal(startCodexCompanion({ userHome, env: { ...env, REPLICA_DATA: join(userHome, 'isolated') } }), undefined);
   const warnings = [];
-  const close = startCodexCompanion({ userHome, env, intervalMs: 50, warn: msg => warnings.push(msg) });
+  const close = startCodexCompanion({ userHome, env, discover:async()=>{throw Object.assign(new Error('fixture: no Codex installed'),{code:'NO_CODEX'});}, intervalMs: 50, warn: msg => warnings.push(msg) });
   t.after(close);
   const scripts = join(userHome, 'installation with spaces', 'scripts');
   const registration = join(root, 'marketplace', 'plugins', 'codex-mobile');

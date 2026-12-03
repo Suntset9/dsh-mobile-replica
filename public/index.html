@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.11">
-  <script src="/m/heal.js?v=0.24.11"></script>
-  <script type="module" src="/m/app.js?v=0.24.11"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.12">
+  <script src="/m/heal.js?v=0.24.12"></script>
+  <script type="module" src="/m/app.js?v=0.24.12"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -91,13 +91,14 @@
           <div class="sr" id="spoken-reply" role="status" aria-atomic="true"></div>
           <div id="messages" role="log" aria-live="off"></div>
           <div id="draft" class="bubble assistant" hidden><span class="speaker">DSH</span><div id="draft-body" class="md"></div></div>
+          <div id="deepseek-running" hidden><span class="brand-mark" aria-hidden="true"></span><span></span></div>
         </section>
         <button id="latest" class="latest" type="button" hidden><span aria-hidden="true">↓</span> 回到最新</button>
       </div>
 
       <div class="composer-wrap">
         <div class="activity-tray">
-          <div id="approval"></div>
+          <div id="approval" aria-live="polite" hidden></div>
           <div id="questions" aria-live="polite" hidden></div>
           <button id="stop-summary" class="quiet small" type="button" hidden>查看停止位置</button>
           <div id="outbox" class="delivery-list" aria-live="polite" hidden></div>

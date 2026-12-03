@@ -1,4 +1,7 @@
 import test from 'node:test';
+import { createServer } from 'node:http';
+import { computerDiscovery, computerKeys } from '../lib/computer-discovery.js';
+import { adminRegistryList, registryAction } from '../cloud/computer-registry.js';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -39,7 +42,9 @@ import {
 const random = () => randomBytes(32).toString('base64url');
 async function memoryDirectory(owner) {
   const map = new Map();
-  const storage = { get: (k) => map.get(k), put: (k, v) => map.set(k, v), transaction: (f) => f(storage) };
+  const storage = { get: (k) => map.get(k), put: (k, v) => map.set(k, v), delete:k=>map.delete(k),
+    list:({prefix,limit})=>new Map([...map].filter(([k])=>k.startsWith(prefix)).slice(0,limit)),
+    transaction: (f) => f(storage) };
   return new ComputerDirectory({ storage }, { OWNER_SLOT: owner });
 }
 test('only enrolled computers publish encrypted routes and delegate enrollment', async () => {
@@ -67,9 +72,14 @@ test('only enrolled computers publish encrypted routes and delegate enrollment',
     delegateHash: await digestToken(delegation),
   };
   assert.equal((await fetch(id, 'PUT', child, record)).status, 403);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', child, {action:'addresses',addresses:[]})).status, 403);
   assert.equal((await fetch(owner, 'PUT', writer, record)).status, 200);
   assert.equal((await fetch(id + '/allow', 'POST', stranger, null, owner)).status, 403);
   assert.equal((await fetch(id + '/allow', 'POST', delegation, null, owner)).status, 200);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', stranger, {action:'addresses',addresses:[]})).status, 403);
+  assert.equal((await fetch(owner + '/lan-dns', 'POST', child, {action:'addresses',addresses:[]})).status, 403);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', child, {action:'addresses',addresses:['8.8.8.8']})).status, 400);
+  assert.equal((await fetch(id + '/lan-dns', 'POST', child, {action:'addresses',addresses:[]})).status, 503);
   assert.equal((await fetch(id, 'PUT', child, record)).status, 200);
   assert.equal((await fetch(id, 'PUT', child, record)).status, 409);
   const wire = await (await fetch(id, 'GET')).json();
@@ -243,4 +253,40 @@ test('mobile-only tunnel carries separate authenticated event frames over WebSoc
     ),
     ['一', '二']
   );
+});
+
+test('an enrolled Harness registers only its companion and both services appear on the same computer',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'paired-services-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const parent=join(root,'dsh'), child=join(root,'codex');
+  const owner=await digestToken(computerKeys(parent).writer);
+  const directory=await memoryDirectory(owner);
+  const server=createServer(async(req,res)=>{
+    const chunks=[]; for await(const c of req) chunks.push(c);
+    const response=await directory.fetch(new Request(directoryOrigin+req.url,{
+      method:req.method,headers:req.headers, ...(chunks.length ? {body:Buffer.concat(chunks)} : {})}));
+    res.writeHead(response.status,Object.fromEntries(response.headers));res.end(Buffer.from(await response.arrayBuffer()));
+  });
+  server.listen(0,'127.0.0.1'); await once(server,'listening');
+  const publishTo='http://127.0.0.1:'+server.address().port;
+  const services=[];
+  try {
+    for (const [state,engine,version] of [[parent,'dsh','0.24.12'],[child,'codex','0.4.4']]) {
+      const store=await createStore(state);
+      services.push(await computerDiscovery({root:state,state,engine,version,store,publishTo}));
+    }
+    const [dsh,codex]=services, slot=codex.descriptor('full').discovery.id;
+    await codex.publish(); assert.equal(codex.status().enrolled,false);
+    assert.equal(await dsh.admitCompanion(slot),false);
+    await dsh.publish(); assert.equal(await dsh.admitCompanion(slot),true); await codex.publish();
+    assert.equal(codex.status().enrolled,true);
+    const list=await adminRegistryList(directory.storage,owner);
+    assert.equal(list.length,2);assert.deepEqual(list.map(r=>r.engine),['dsh','codex']);
+    assert.ok(list.every(r=>r.registration==='approved' && r.published && r.name===list[0].name));
+    assert.notEqual(list[0].fingerprint,list[1].fingerprint);
+    assert.equal(await registryAction(directory.storage,owner,slot,'disable'),200);
+    assert.equal(await dsh.admitCompanion(slot),false);
+  } finally {
+    await Promise.all(services.map(s=>s.close()));await new Promise(resolve=>server.close(resolve));
+  }
 });

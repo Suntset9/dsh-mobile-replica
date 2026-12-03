@@ -55,7 +55,9 @@ try {
   await writeFile(patch, JSON.stringify([{insert:[{id:'test-release-feed',name:join(repo,'test','release-feed-fixture.js')}]}]));
   await publish(next);
   child = spawn(cli, ['--profile','gateway-ui','--patch',patch,'--no-open','--host','127.0.0.1','--port','0'], {
-    cwd:workspace, env:{...process.env, DSH_PROFILE:'desktop', DSH_HOME:home, REPLICA_DATA:root, REPLICA_TEST_RELEASE_FEED:feed, REPLICA_DISCOVERY:'off', REPLICA_VERBOSE:'1',
+    cwd:workspace, env:{...process.env,
+      ...(process.env.REPLICA_TEST_CODEX_CONTROL ? {HOME:root,USERPROFILE:root,DSH_CODEX_MOBILE_DATA:join(root,'codex-data')} : {}),
+      DSH_PROFILE:'desktop', DSH_HOME:home, REPLICA_DATA:root, REPLICA_TEST_RELEASE_FEED:feed, REPLICA_DISCOVERY:'off', REPLICA_VERBOSE:'1',
       DEEPSEEK_API_KEY:'fixture-only', DEEPSEEK_BASE_URL:model.url, DSH_TELEMETRY_DISABLED:'1'},
     stdio:['ignore','pipe','pipe'],
   });
@@ -158,6 +160,16 @@ try {
   assert.equal(await main.getByRole('alert').filter({hasText:'HTTP 503'}).isVisible(),false);
   await main.getByRole('heading',{name:'手机网关',exact:true}).waitFor();
   await main.getByRole('link',{name:'有新版 v'+next}).waitFor();
+  if(process.env.REPLICA_TEST_CODEX_CONTROL){
+    const panel=main.locator('[data-field="codex-section"]');
+    const status=panel.locator('[data-field="codex-state"]');
+    await panel.getByRole('link',{name:'打开 Codex 网关'}).waitFor({timeout:60000});
+    await panel.getByRole('button',{name:'停止托管'}).click();
+    await status.filter({hasText:'已停止随 Harness 启动'}).waitFor();
+    await panel.getByRole('button',{name:'启动服务'}).click();
+    await status.filter({hasText:'Codex 服务运行中'}).waitFor({timeout:60000});
+    console.log('Harness desktop gateway: bundled Codex visible, stop and start applied through the local panel.');
+  }
   const manual = main.getByRole('button',{name:'检查更新'});
   await publish(null);
   await manual.click(); await main.getByText('无法检查 GitHub，请稍后重试').waitFor();

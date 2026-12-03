@@ -69,8 +69,9 @@ await withPhoneHost(async ({client,store,base:upstream,a}) => {
     await page.locator('.list-tools summary').click();
     await page.locator('#selfcheck').click();
     await page.locator('#sheet[open]').waitFor();
-    assert.equal(await page.locator('#sheet-title').textContent(), '功能自检 · 网关 ' + release.version + ' · 手机页面 ' + release.version);
-    assert.equal(await page.getByRole('button', { name: /后台通知版本/ }).locator('em').textContent(), release.version);
+    const shellVersion = release.mobileShellVersion || release.version;
+    assert.equal(await page.locator('#sheet-title').textContent(), '功能自检 · 网关 ' + release.version + ' · 手机页面 ' + shellVersion);
+    assert.equal(await page.getByRole('button', { name: /后台通知版本/ }).locator('em').textContent(), shellVersion);
     await page.goto(base+'/m/');
     await selected('之前打开的会话');
     // If iOS restores its start URL with neither link nor click, an explicit recovery action
@@ -100,6 +101,8 @@ await withPhoneHost(async ({client,store,base:upstream,a}) => {
     const sheet=page.locator('#plan-review[open]'), body=sheet.locator('.review-body');
     await sheet.waitFor();
     const submit=sheet.getByRole('button',{name:'提交评审'});
+    assert.equal(await submit.isDisabled(),true, 'a plan requires an explicit choice');
+    await sheet.getByText('批准计划',{exact:true}).tap();
     const hittable=()=>submit.evaluate(el=>{
       const r=el.getBoundingClientRect();
       return r.height >= 44 && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
@@ -114,8 +117,7 @@ await withPhoneHost(async ({client,store,base:upstream,a}) => {
     await page.waitForResponse(polled);
     await page.waitForResponse(polled);
     assert.equal(await body.evaluate(el=>el.scrollTop),180);
-    await submit.tap(); await sheet.getByText('请选择批准计划或继续修改').waitFor();
-    await sheet.getByText('批准计划',{exact:true}).tap();
+    assert.equal(await submit.isEnabled(),true);
     await sheet.getByRole('button',{name:'稍后处理'}).tap();
     await page.getByRole('button',{name:'查看待评审计划'}).tap();
     assert.equal(await sheet.getByRole('radio',{name:'批准计划'}).isChecked(),true);

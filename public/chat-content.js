@@ -22,10 +22,58 @@ export function messageBubble(message, engine, renderAssistantBody, cached = fal
   return row;
 }
 
+function elapsed(ms) {
+  const seconds = Math.max(1, Math.floor(ms / 1000));
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+  return (h ? h + ' 小时 ' : '') + (h || m ? m + ' 分 ' : '') + (seconds % 60) + ' 秒';
+}
+
+// Older gateways expose native turn boundaries through session/insights.
+export function deepseekClock(element, insights) {
+  let active = false, startedAt, timer, generation = 0, looking = false;
+  function paint() {
+    element.hidden = !active;
+    if (active) element.lastElementChild.textContent = '深度求索中' +
+      (startedAt ? '，用时 ' + elapsed(Date.now() - startedAt) : '') + '…';
+  }
+  function stop() {
+    generation++; active = false; looking = false; startedAt = undefined;
+    clearInterval(timer); timer = undefined; paint();
+  }
+  async function recover(session, epoch) {
+    let beforeSeq;
+    try {
+      for (;;) {
+        const page = await insights(session, beforeSeq);
+        if (epoch !== generation) return;
+        const edge = page.items.findLast(e => e.kind === 'turn/start' || e.kind === 'turn/end');
+        if (edge) { if (edge.kind === 'turn/start' && Number.isFinite(edge.time)) startedAt = edge.time; break; }
+        const first = page.items[0]?.seq;
+        if (!page.hasMore || !Number.isSafeInteger(first) || (beforeSeq !== undefined && first >= beforeSeq)) break;
+        beforeSeq = first;
+      }
+      paint();
+    } catch { /* Older and chat-only connections can lack timing data. */ }
+  }
+  return {stop, frame(frame, session) {
+    if (!frame.busy) { stop(); return; }
+    const boundary = frame.turnBoundaries?.at(-1);
+    const start = frame.type === 'working' ? frame.readAt : boundary?.kind === 'turn/start' ? boundary.time : undefined;
+    if (frame.type === 'working' || !active) { generation++; looking = false; startedAt = undefined; }
+    active = true;
+    if (Number.isFinite(start) && start > 0) { generation++; startedAt = start; }
+    if (!startedAt && !looking && session) { looking = true; void recover(session, generation); }
+    if (!timer) timer = setInterval(paint, 1000);
+    paint();
+  }};
+}
+
 export function deepseekActivity(list, markdown, {inspectCommand, showChildren} = {}) {
   // One DeepSeek activity group per turn, even with interleaved assistant commentary.
   let openRun = null;
-  function runTarget() {
+  const boundaries = new Map();
+  let edges = [];
+  function runTarget(seq) {
     if (!openRun) {
       const box = document.createElement('details');
       box.className = 'run';
@@ -33,7 +81,10 @@ export function deepseekActivity(list, markdown, {inspectCommand, showChildren} 
       body.className = 'run-body';
       box.append(document.createElement('summary'), body);
       list.append(box);
-      openRun = { box, body, startedAt: turnStarted };
+      const index = Number.isSafeInteger(seq) ? edges.findLastIndex(e => e.seq <= seq) : -1;
+      const edge = edges[index];
+      openRun = { box, body, startedAt: edge?.kind === 'turn/start' ? edge.time : (Number.isSafeInteger(seq) ? undefined : turnStarted) };
+      if (edge?.kind === 'turn/start' && edges[index + 1]?.kind === 'turn/end') box.dataset.finishedAt = edges[index + 1].time;
       summarizeRun(box, openRun.startedAt);
     }
     return openRun;
@@ -64,7 +115,7 @@ export function deepseekActivity(list, markdown, {inspectCommand, showChildren} 
   // 工具行按 callId 配对：先到的「调用」建行，后到的「结果」把状态补上。
   const stepRows = new Map();
   // 本轮开始时间：收起执行链时算「用时」。
-  let turnStarted = 0;
+  let turnStarted;
   function stepRow(message) {
     // 头部就带第一行摘要：手机上「有没有输出」是最常看的信息，不该再点两下才知道。
     let row = message.callId ? stepRows.get(message.callId) : undefined;
@@ -97,7 +148,7 @@ export function deepseekActivity(list, markdown, {inspectCommand, showChildren} 
       }
       head.addEventListener('click', () => { detail.hidden = !detail.hidden; row.classList.toggle('open', !detail.hidden); });
       row.prepend(head, detail);
-      runTarget().body.append(row);
+      runTarget(message.seq).body.append(row);
       if (message.callId) stepRows.set(message.callId, row);
       row.dataset.started = '1';
     }
@@ -123,7 +174,7 @@ export function deepseekActivity(list, markdown, {inspectCommand, showChildren} 
   // 手机屏幕放不下二十行工具输出：一轮的思考与执行折成一行，点开才看明细。
   // 文案对齐桌面 App 的「执行了…· 已完成，用时 1 分 42 秒」。
   // 摘要从 box 里的真实内容重算 —— 合并后要跟着变，不能沿用旧数字。
-  function summarizeRun(box, startedAt = 0, running = false) {
+  function summarizeRun(box, startedAt, running = false) {
     const body = box.querySelector('.run-body');
     const steps = body.querySelectorAll('.step').length;
     const thoughts = body.querySelectorAll('.think').length;
@@ -134,11 +185,8 @@ export function deepseekActivity(list, markdown, {inspectCommand, showChildren} 
     if (!steps && !thoughts) parts.push('过程');
     parts.push(running ? '进行中' : '已完成');
     if (failed) parts.push('其中 ' + failed + ' 步失败');
-    const mark = Number(box.dataset.startedAt || startedAt || 0);
-    if (mark) {
-      const seconds = Math.max(1, Math.round((Date.now() - mark) / 1000));
-      parts.push(seconds >= 60 ? '用时 ' + Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒' : '用时 ' + seconds + ' 秒');
-    }
+    const mark = startedAt, end = running ? Date.now() : Number(box.dataset.finishedAt);
+    if (Number.isFinite(mark) && Number.isFinite(end) && end >= mark) parts.push('用时 ' + elapsed(end - mark));
     box.querySelector('summary').textContent = parts.join(' · ');
   }
 
@@ -154,7 +202,7 @@ export function deepseekActivity(list, markdown, {inspectCommand, showChildren} 
     body.className = 'md';
     markdown.render(body, message.text, 'thinking:' + message.seq);
     box.append(summary, body);
-    if (!box.parentNode) runTarget().body.append(box);
+    if (!box.parentNode) runTarget(message.seq).body.append(box);
     resetThink();
   }
   function rebuild(draw, active) {
@@ -182,7 +230,12 @@ export function deepseekActivity(list, markdown, {inspectCommand, showChildren} 
   return {
     rebuild, reset, update, finish, step:stepRow, thought, thinking:liveThink, resetThought:resetThink,
     hasTool:message => stepRows.has(message.callId),
-    start() { finish(); turnStarted = Date.now(); },
-    stop() { finish(); turnStarted = 0; },
+    remember(rows = []) {
+      for (const e of rows) if (Number.isSafeInteger(e.seq) && Number.isFinite(e.time)) boundaries.set(e.seq, e);
+      edges = [...boundaries.values()].sort((a,b) => a.seq-b.seq);
+    },
+    clear() { boundaries.clear(); edges = []; turnStarted = undefined; reset(); },
+    start(at) { finish(); turnStarted = at; },
+    stop(at) { if (openRun && Number.isFinite(at)) openRun.box.dataset.finishedAt = at; finish(); turnStarted = undefined; },
   };
 }

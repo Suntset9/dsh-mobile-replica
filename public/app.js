@@ -1,6 +1,6 @@
 import { adminWorkspace } from './admin-workspace.js';
 import { preparePhoto, photoTray, maxPhotos } from './chat-photos.js';
-import { messageBubble, deepseekActivity } from './chat-content.js';
+import { messageBubble, deepseekActivity, deepseekClock } from './chat-content.js';
 import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
 import { actionSheet, composeViewport, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
 import { composerModes } from './session-modes.js?v=0.21.5';
@@ -22,7 +22,7 @@ import { saveHistory, historyKey, clearHistory } from './offline-history.js';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
-import { questionCards, renderQueue } from './interactions.js?v=codex-0.1.7';
+import { approvalCards, questionCards, questionRecord, renderQueue } from './interactions.js?v=0.24.12';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, tokenPattern, validAdmission, validReader } from './computer-routes.js';
@@ -45,6 +45,7 @@ let registryTarget = location.pathname === '/admin/chat' ? new URLSearchParams(l
 let historyWindow = new HistoryWindow();
 let loadingPage = null, nativeStats=null, statsRead=0;
 const drafts = new Map();
+let activeQuestionItems = new Set();
 const localDrafts = new Map();
 function clearLocalDrafts() {
   for (const entry of localDrafts.values()) for (const photo of entry.photos) URL.revokeObjectURL(photo.url);
@@ -74,6 +75,7 @@ const modelPopup = modelPicker({current: () => current, cached: cachedPickerCata
 const modePicker = composerModes({client,chat:()=>current,createDraft:()=>createChat(), failed,
   hasTurn:()=>busy || historyWindow.rows.some(row=>row.role==='user' || row.role==='assistant'),
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
+const runningClock = deepseekClock($('deepseek-running'), (session, beforeSeq) => client.call('session/insights', {session, beforeSeq}));
 const activity = deepseekActivity($('messages'), markdown, {
   inspectCommand:id=>ops.step(id).catch(failed), showChildren:()=>nativeTools.children().catch(failed),
 });
@@ -158,6 +160,7 @@ function status(text, live = false) {
   if ($('drawer').open) paintDevice();
 }
 function view(paired) {
+  if (!paired) runningClock.stop();
   setChatEngine(paired ? client.engine : 'dsh');
   if (!paired) { queueEditor.detach(); modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
   if (!paired) for (const modal of document.querySelectorAll('dialog[open]')) modal.close();
@@ -562,6 +565,7 @@ async function openBranch(chat, atSeq, turnId) {
   }
 }
 function renderAssistantBody(body,message,cached) {
+  if (client.engine === 'codex' && message.persistent && questionRecord(body, message)) return;
   markdown.render(body, message.text, 'assistant:' + message.seq);
   for (const m of message.text.matchAll(/!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)/g)) {
     const path=m[2]||m[3];
@@ -573,6 +577,15 @@ function renderAssistantBody(body,message,cached) {
 }
 function addMessage(message, cached = false) {
   if (client.engine === 'codex') {
+    if (message.questionAnswers?.length) {
+      for (const {id,answer} of message.questionAnswers) {
+        const field=$('messages').querySelector('[data-question-id="'+CSS.escape(id)+'"]');
+        if (!field) continue;
+        const note=field.querySelector('.decision-caption') || document.createElement('p');
+        note.className='decision-caption'; note.textContent=answer ? '已回答 · '+answer : '已跳过'; field.append(note);
+      }
+      return;
+    }
     if (transcript.add(message,cached)) return;
     if (message.role === 'user') message = {...message, text:codexUserText(message.text)};
   }
@@ -591,6 +604,10 @@ function addMessage(message, cached = false) {
   if (message.role === 'user') { activity.finish(); }
   const group = groupFor(message, message.role);
   group.append(messageBubble(message, client.engine, renderAssistantBody, cached));
+  if (client.engine === 'codex' && message.persistent && message.itemId) {
+    group.dataset.questionItem = message.itemId;
+    group.hidden = activeQuestionItems.has(message.itemId);
+  }
   if (message.role === 'assistant' && !cached && document.hidden && message.phase !== 'commentary') markUnread();
   toolbars.attach(group, message);
 }
@@ -659,6 +676,11 @@ async function showSavedHistory(chat) {
 }
 let readTimer;
 function paint(frame) {
+  if (client.engine !== 'codex' && (frame.type === 'snapshot' || frame.type === 'working')) {
+    activity.remember(frame.turnBoundaries || (Number.isSafeInteger(frame.boundarySeq)
+      ? [{seq:frame.boundarySeq, kind:frame.busy ? 'turn/start' : 'turn/end', time:frame.readAt}] : []));
+    runningClock.frame(frame, current?.id);
+  }
   if(['snapshot','working'].includes(frame.type)) activeCodexTurn=frame.busy ? frame.activeTurnId || (frame.type==='working'?activeCodexTurn:null) : null;
   if (client.engine === 'codex' && (frame.turnActivity || frame.type === 'working'))
     transcript.update(frame.turnActivity,activeCodexTurn);
@@ -704,9 +726,9 @@ function paint(frame) {
     case 'working':
       if(!frame.busy) { void syncStats(); toolbars.schedule(); }
       if (!frame.busy && client.engine === 'codex') void pollQuestions();
-      if (frame.busy && !busy) { activity.start(); }
+      if (frame.busy && !busy) { activity.start(frame.readAt); }
       busy = frame.busy;
-      if (!busy) { clearDraft(); activity.stop(); paintStats(); }
+      if (!busy) { clearDraft(); activity.stop(frame.readAt); paintStats(); }
       if (frame.error) notice(frame.error);
       break;
     case 'thinking': if(client.engine === 'codex') transcript.thinking(frame); else activity.thinking(frame.text); break;
@@ -823,10 +845,12 @@ function parkDraft(chat, photos, text, selection) {
   void identity('put',data,key).catch(()=>{});
 }
 window.addEventListener('pagehide',()=>{
+  runningClock.stop();
   stream?.abort(); statsAbort?.abort();
   parkDraft(current,pendingPhotos,$('text').value,state.explicit);
 });
 function select(chat) {
+  activeQuestionItems.clear(); runningClock.stop(); activity.clear();
   keepUnread='';activeCodexTurn=null;nextMode=null;
   transcript.select(JSON.stringify([ownerOf(client.device),chat?.id]));
   const managed = queueEditor.managesDraft;
@@ -1719,6 +1743,7 @@ async function loadOlder() {
       throw new Error('宿主没有返回更早的历史位置，请重新打开会话');
     }
     const thread = $('thread'), before = thread.scrollHeight, top = thread.scrollTop;
+    activity.remember(result.turnBoundaries);
     window.addPage(result, position.beforeSeq);
     if (client.engine === 'codex') transcript.update(result.turnActivity);
     cacheCurrentHistory();
@@ -1749,7 +1774,8 @@ $('text').onkeydown = event => {
   }
 };
 window.addEventListener('offline', () => {
-  if (client.engine === 'codex') { questionPoll++; questionView.show([]); }
+  questionPoll++; approvalRead++;
+  questionView.show([]); renderApprovals([]);
   status('离线 · 等待重新连接'); controls();
 });
 async function checkHomeNetwork() {
@@ -1831,7 +1857,9 @@ async function boot() {
       $('chats').replaceChildren(); $('focus-list').replaceChildren(); $('composer').hidden = true;
       $('pair').hidden = true; $('chat').hidden = false; $('empty').hidden = true;
       $('title').textContent = '工作台已关闭'; $('chat-project').textContent = '';
-      $('open-more').hidden = true; $('questions').replaceChildren();
+      $('open-more').hidden = true;
+      questionPoll++; approvalRead++;
+      questionView.show([]); renderApprovals([]);
       $('chat-reconnect').hidden = false;
       $('chat-reconnect').querySelector('span').textContent = message || '请重新连接这台电脑。';
       if (message && opened) location.reload();
@@ -1972,71 +2000,64 @@ const questionView = questionCards($('questions'), async (id, answers) => {
   const chat = current;
   try { await client.answer(chat.id, id, answers); if (chat === current) notice(client.engine === 'codex' ? '提问已处理' : '回答已提交'); }
   catch (error) {
-    if (chat !== current || error.status !== 409 || client.engine !== 'codex') throw error;
-    questionPoll++; questionView.show([]); notice('这道提问已结束');
+    if (chat !== current || error.status !== 409) throw error;
+    questionPoll++; questionView.remove(id); notice('这道提问已结束');
   }
   finally { if (chat === current) await pollQuestions(); }
 }, $('plan-review'));
-let questionPoll = 0;
-async function pollQuestions() {
+let questionPoll = 0, questionFlight;
+async function pollQuestions(periodic = false) {
   if (chatOnly()) return;
   const chat = current;
-  if (!chat || chat.newChat || document.hidden || !client.info || !client.device?.id) return;
+  if (!chat || chat.newChat || document.hidden || !navigator.onLine || !client.info || !client.device?.id ||
+      (periodic && questionFlight === questionPoll)) return;
   const sequence = ++questionPoll;
+  questionFlight = sequence;
   try {
     const { items } = await client.questions(chat.id);
-    if (chat === current && sequence === questionPoll) questionView.show(items);
+    const canRespond = !items.length || ['approve','standard','full'].includes((await client.call('device/access')).tier);
+    if (chat === current && sequence === questionPoll) {
+      activeQuestionItems = new Set(items.filter(item=>item.id?.startsWith('async/')).map(item=>item.itemId));
+      for (const group of $('messages').querySelectorAll('[data-question-item]')) group.hidden=activeQuestionItems.has(group.dataset.questionItem);
+      questionView.show(items, canRespond);
+    }
   } catch (error) {
     if (chat !== current || sequence !== questionPoll) return;
     if (client.engine === 'codex') questionView.show([]);
     if (error.status === 401) await failed(error);
-  }
+  } finally { if (questionFlight === sequence) questionFlight = undefined; }
 }
-let approvalRead = 0;
-async function pollApprovals() {
+let approvalRead = 0, approvalFlight;
+async function pollApprovals(periodic = false) {
   if (chatOnly()) return;
   const chat = current;
-  if (document.hidden || !chat || chat.newChat || !client.info) return;
+  if (document.hidden || !navigator.onLine || !chat || chat.newChat || !client.info ||
+      (periodic && approvalFlight === approvalRead)) return;
   const revision = ++approvalRead;
+  approvalFlight = revision;
   try {
     const { items } = await client.approvals(chat.id);
-    if (chat === current && revision === approvalRead) renderApprovals(items);
+    const canRespond = !items.length || ['approve','standard','full'].includes((await client.call('device/access')).tier);
+    if (chat === current && revision === approvalRead) renderApprovals(items, canRespond);
   } catch (error) { if (error.status === 401 && chat === current) await failed(error); }
+  finally { if (approvalFlight === revision) approvalFlight = undefined; }
 }
-function renderApprovals(items) {
-  let card = $('approval');
-  if (!items.length) { card?.remove(); return; }
-  if (!card) {
-    card = document.createElement('div'); card.id = 'approval'; card.className = 'approval-card';
-    $('composer').before(card);
+const renderApprovals = approvalCards($('approval'), async (item, outcome) => {
+  const chat = current, device = client.device;
+  if (chat?.id !== item.session) return;
+  try {
+    await client.respond(item.id, outcome, item.session);
+    if (chat === current && device === client.device) {
+      notice(outcome === 'rejected' ? '已拒绝' : outcome === 'allowed-session' ? '已在本会话允许' : '已允许');
+    }
+  } catch (error) {
+    if (error.status !== 409) throw error;
+    if (chat === current && device === client.device) notice('这条审批已结束');
+  } finally {
+    if (chat === current && device === client.device) await pollApprovals();
   }
-  card.replaceChildren();
-  for (const item of items) {
-    const title = document.createElement('p');
-    title.className = 'approval-title';
-    title.textContent = (item.tool ? item.tool : '工具') + ' 想在你电脑上执行一次';
-    const why = document.createElement('p');
-    why.className = 'hint';
-    why.textContent = item.reason || 'DSH 需要你的确认才能继续';
-    const row = document.createElement('div'); row.className = 'approval-actions';
-    const yes = document.createElement('button'); yes.className = 'quiet small'; yes.textContent = item.onceLabel || '允许一次';
-    const sessionYes = document.createElement('button'); sessionYes.className='quiet small';sessionYes.textContent='本会话允许';
-    const no = document.createElement('button'); no.className = 'quiet small danger'; no.textContent = '拒绝';
-    const decide = async outcome => {
-      if (current?.id !== item.session) return;
-      yes.disabled = sessionYes.disabled = no.disabled = true;
-      try { await client.respond(item.id, outcome, item.session); notice(outcome === 'rejected' ? '已拒绝' : outcome==='allowed-session'?'已在本会话允许':'已允许'); }
-      catch (error) { await failed(error); }
-      finally { void pollApprovals(); }
-    };
-    yes.onclick = () => decide('allowed-once'); no.onclick = () => decide('rejected');
-    if(item.allowOnce!==false)row.append(yes);
-    if(item.allowSession){sessionYes.onclick=()=>decide('allowed-session'); row.append(sessionYes);}
-    row.append(no);
-    card.append(title, why, row);
-  }
-}
-setInterval(() => { void pollQuestions(); pollApprovals().catch(() => {}); }, 4000);
+});
+setInterval(() => { void pollQuestions(true); pollApprovals(true).catch(() => {}); }, 4000);
 
 function pushTestLabel(test) {
   if (test.state === 'scheduled') return Date.now() - test.at < 90000 ? '等待网关发送' : '未取得投递回执，请重试';

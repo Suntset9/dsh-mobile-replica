@@ -42,6 +42,15 @@ const layout = `
       </div>
       <p class="gw-error-text" data-field="pair-error" role="alert" hidden></p>
     </section>
+    <section class="gw-section" data-field="codex-section" hidden>
+      <h2>Codex 服务</h2>
+      <div class="gw-pair-top"><p class="gw-hint" data-field="codex-state" role="status"></p>
+        <div><a class="gw-text" data-field="codex-panel" target="_blank" rel="noopener noreferrer" hidden>打开 Codex 网关</a>
+        <button type="button" class="gw-secondary" data-field="codex-start">启动服务</button>
+        <button type="button" class="gw-secondary" data-field="codex-stop">停止托管</button></div>
+      </div>
+      <p class="gw-error-text" data-field="codex-error" role="alert" hidden></p>
+    </section>
     <section class="gw-section" data-field="admin-section" hidden>
       <h2>网页后台</h2>
       <label class="gw-admin-consent"><input type="checkbox" data-field="admin-enabled">允许后台聊天</label>
@@ -109,7 +118,32 @@ export function mountGateway(root) {
   const rows = new Map();
   let latest, installing=false, installError='', lookup=0;
   let status, pair, generating = false, refreshId = 0, pollTimer, clock;
-  let savingConsent = false;
+  let savingConsent = false, changingCodex = false;
+  function showCompanion(state) {
+    ui['codex-section'].hidden = !state;
+    if (!state) return;
+    const {online, phase, message} = state;
+    const details = [message];
+    if (online) details.push('v'+online.version, ...(state.enabled ? [] : ['网关仍在线']), online.network,
+      online.enrolled === undefined ? '' : online.enrolled ? '已登记到电脑管理' : '等待目录登记');
+    ui['codex-state'].textContent = details.filter(Boolean).join(' · ');
+    ui['codex-start'].hidden = state.enabled && !['error','missing'].includes(phase);
+    ui['codex-start'].textContent = state.enabled ? '重新检查' : '启动服务';
+    ui['codex-stop'].hidden = !state.enabled;
+    ui['codex-start'].disabled = ui['codex-stop'].disabled = changingCodex;
+    ui['codex-panel'].hidden = !online;
+    if (online) ui['codex-panel'].href = 'http://127.0.0.1:'+online.port+'/m/settings.html';
+    else ui['codex-panel'].removeAttribute('href');
+  }
+  async function controlCodex(action) {
+    if (changingCodex) return;
+    changingCodex=true; showCompanion(status?.companion); ui['codex-error'].hidden=true;
+    try { await request('codex-service',{action}); }
+    catch (e) { ui['codex-error'].textContent=e.message; ui['codex-error'].hidden=false; }
+    finally { changingCodex=false; await refresh(); }
+  }
+  ui['codex-start'].onclick=()=>controlCodex('start');
+  ui['codex-stop'].onclick=()=>controlCodex('stop');
 
   async function request(action, body) {
     const response = await fetch('/m/panel/' + action, {
@@ -249,6 +283,7 @@ export function mountGateway(root) {
         : '授权同一账号使用这台电脑上的文件、终端和审批等工作台功能。';
       ui['admin-account'].textContent = '用 GitHub @' + data.adminChat.login + ' 登录管理后台后，可查看这台电脑的会话并收发消息。';
     }
+    showCompanion(data.companion);
     const codex = data.service === 'codex-mobile';
     ui.check.hidden = ui.release.hidden = codex && !data.canUpdate;
     if (codex && standalone) document.title = '手机网关 · Codex';
@@ -284,7 +319,7 @@ export function mountGateway(root) {
 
   function schedule() {
     clearTimeout(pollTimer);
-    if (!life.signal.aborted && !document.hidden && (!status || pair || status.canUpdate || status.network?.platform==='win32' || (status.network && !status.network.origin)))
+    if (!life.signal.aborted && !document.hidden && (!status || pair || status.companion || status.canUpdate || status.network?.platform==='win32' || (status.network && !status.network.origin)))
       pollTimer = setTimeout(refresh, 3000);
   }
   async function refresh() {

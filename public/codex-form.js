@@ -61,7 +61,9 @@ export function toolForm(item, submit) {
   });
   const feedback = add(form, 'p');
   feedback.setAttribute('role', 'status');
+  feedback.className = 'decision-status';
   const actions = add(form, 'footer');
+  actions.className = 'decision-footer';
   const send = async (a) => {
     if (a === 'accept' && !form.reportValidity()) return;
     for (const b of actions.children) b.disabled = true;
@@ -84,7 +86,7 @@ export function toolForm(item, submit) {
     if (item.form.desktop && a === 'accept') continue;
     const b = add(actions, 'button', label);
     b.type = a === 'accept' ? 'submit' : 'button';
-    b.className = 'quiet';
+    b.className = a === 'accept' ? 'decision-primary' : 'decision-secondary';
     if (a !== 'accept') b.onclick = () => send(a);
   }
   form.onsubmit = (e) => {

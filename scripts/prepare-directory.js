@@ -6,6 +6,7 @@ import { computerKeys } from '../lib/computer-discovery.js';
 import { dataRoot, dshHome, stateRoot } from '../lib/paths.js';
 import { routeOrigins } from '../lib/routes.js';
 import { digestToken, directoryOrigin, lanShellOrigins } from '../public/computer-routes.js';
+import { chatOwner } from '../public/admin-chat-policy.js';
 
 const root = dataRoot(),
   state = stateRoot(dshHome(root)),
@@ -22,7 +23,8 @@ copyFileSync(
   join(dirname(createRequire(import.meta.url).resolve('jsqr/package.json')), 'LICENSE'),
   join(statics, 'qr-reader-license.txt')
 );
-const version = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8')).version;
+const manifest=JSON.parse(readFileSync(join(repo,'package.json'),'utf8'));
+const version=manifest.mobileShellVersion || manifest.version;
 const host = new URL(directoryOrigin).hostname;
 const config = {
   name: 'dsh-mobile-directory',
@@ -31,7 +33,7 @@ const config = {
   workers_dev: false,
   preview_urls: false,
   assets: { directory: './assets', binding: 'ASSETS', run_worker_first: true, html_handling: 'none' },
-  routes: ['/m', '/m/*', '/directory/*', '/'].map((path) => ({
+  routes: ['/m', '/m/*', '/directory/*', '/', '/admin', '/admin/*'].map((path) => ({
     pattern: host + path,
     zone_name: host.split('.').slice(1).join('.'),
   })),
@@ -40,6 +42,7 @@ const config = {
   vars: {
     SHELL_VERSION: version,
     OWNER_SLOT: await digestToken(keys.writer),
+    ...(process.env.REPLICA_DEFAULT_WORKSPACE === '1' ? {DEFAULT_WORKSPACE_OWNER:chatOwner.id} : {}),
     LAN_SHELL_ORIGINS: lanShellOrigins(routeOrigins(root)).join(' '),
   },
 };
