@@ -27,9 +27,6 @@ function name(item) {
 function unidentified(item) {
   return !item.alias && !item.name && !engine[item.engine];
 }
-function historical(item) {
-  return !item.owner && unidentified(item) && (item.stopped || (item.seen > 0 && now - item.seen > 300000));
-}
 function moment(stamp) {
   if (!stamp) return '尚无记录';
   return new Intl.DateTimeFormat('zh-CN', {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(stamp);
@@ -54,7 +51,7 @@ function serviceRows(items) {
     } else icon.append(el('i','mark'));
     const detail = [engine[s.engine] || '服务类型待上报', platform[s.platform], s.version && 'v' + s.version];
     const title = el('strong','',name(s));
-    if (s.registration === 'approved' && !historical(s) && tokenPattern.test(s.id)) {
+    if (s.registration === 'approved' && !s.historical && tokenPattern.test(s.id)) {
       const link = el('a','chat-link');
       const target = new URLSearchParams({registration:s.id,label:[name(s),engine[s.engine]].filter(Boolean).join(' · ')});
       if (tokenPattern.test(s.fingerprint || '')) target.set('computer',s.fingerprint);
@@ -81,7 +78,7 @@ function render() {
   const registered = [], pending = [], history = [];
   for (const service of services) {
     if (service.registration === 'pending') pending.push(service);
-    else if (historical(service)) history.push(service);
+    else if (service.historical) history.push(service);
     else registered.push(service);
   }
   const groups = {all:registered, running:registered.filter(item => status(item)[0] === 'running'), pending};
@@ -195,6 +192,7 @@ function openEditor(s) {
     ? '申请方尚未上报电脑名称和服务类型。'
     : '用保存了配对的浏览器登录后台，或在原手机上连接这台电脑，可以补全名称和服务类型。';
   $('admission').hidden = s.owner;
+  $('remove-history').hidden = !s.historical;
   const [op,label,detail] = actions[s.registration];
   $('action').dataset.operation = op; $('action').className = op === 'disable' ? 'danger' : '';
   $('action').textContent = label; $('action-detail').textContent = detail; $('edit-result').textContent = '';
@@ -206,7 +204,16 @@ async function edit(operation,data) {
   try {
     await api('/' + item.id + '/' + operation,data);
     if ($('editor').open) $('editor').close();
+    if (operation === 'remove') {
+      services = services.filter(s => s.id !== item.id);
+      render();
+    }
     await refresh();
+    if (operation === 'remove' && !$('console').hidden && !$('notice').textContent) {
+      $('notice').textContent = '已移除历史登记 ' + item.id.slice(0,8) + '。';
+      const focusTarget = $('lookup').value ? $('lookup') : $('history').hidden ? $('refresh') : $('history').querySelector('summary');
+      focusTarget.focus({preventScroll:true});
+    }
   } catch (error) { $('edit-result').textContent = error.message; }
   finally { for (const b of $('editor').querySelectorAll('button')) b.disabled = false; }
 }
@@ -215,6 +222,10 @@ $('action').onclick = () => {
   const op = $('action').dataset.operation;
   if (op === 'disable' && !confirm('停用「' + name(selected) + '」的公网登记？可以稍后恢复。')) return;
   void edit(op,{});
+};
+$('remove-history').onclick = () => {
+  if (selected?.historical && confirm('移除历史登记「' + name(selected) + '」（编号 ' + selected.id.slice(0,8) +
+      '）？\n此登记编号将永久停用。电脑本机的配对和会话会保留。')) void edit('remove',{});
 };
 $('editor').addEventListener('click', e => { if (e.target !== $('editor')) return; const r = e.target.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) e.target.close(); });
 for (const button of document.querySelectorAll('[data-filter]')) button.onclick = () => {filter = button.dataset.filter; render();};

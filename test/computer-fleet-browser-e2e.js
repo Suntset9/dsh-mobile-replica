@@ -226,6 +226,7 @@ try {
   await dashboard.locator('#editor').getByText(candidateFingerprint.slice(0,12),{exact:true}).waitFor();
   await dashboard.locator('#editor').getByText(candidateId.slice(0,8),{exact:true}).waitFor();
   assert.equal(await dashboard.locator('#legacy-lookup').isVisible(),false);
+  assert.equal(await dashboard.getByRole('button',{name:'移除历史登记'}).count(),0);
   await dashboard.locator('#action').click(); await dashboard.getByText('目前没有待批准的申请。').waitFor();
   assert.equal(await dashboard.locator('[data-filter="all"] span').textContent(),'3');
   assert.equal((await call(candidateId,'PUT',candidate,{...candidateRecord,stamp:Date.now()+1})).status,200);
@@ -234,8 +235,9 @@ try {
   await dashboard.getByRole('button',{name:'保存',exact:true}).click(); await dashboard.getByText('办公室',{exact:true}).waitFor();
   // Legacy heartbeats stored only an encrypted route. Keep a current unnamed
   // service visible, and keep identifiable offline computers in the main list.
-  const historicalSlot = token(), unnamedLive = token(), namedOffline = token();
+  const historicalSlot = token(), unnamedLive = token(), namedOffline = token(), retiredSlot = token();
   const oldStamp = Date.now() - 3600000;
+  values.set('blocked:'+retiredSlot,{seen:oldStamp,meta:{}});
   for (const [id, stamp, meta] of [
     [historicalSlot,oldStamp,{}], [unnamedLive,Date.now(),{}],
     [namedOffline,oldStamp,{name:'出差的电脑',engine:'dsh'}],
@@ -268,6 +270,7 @@ try {
   assert.equal(await dashboard.locator('#services .row').count(),1);
   await buttonFor('#services',historicalSlot).waitFor(); await lookup.fill('');
   await dashboard.locator('#history summary').click();
+  assert.equal(await dashboard.locator('#history-count').textContent(),'2');
   await buttonFor('#history-services',historicalSlot).click();
   assert.equal(await buttonFor('#history-services',unknownRequest).count(),0);
   await dashboard.locator('#identity-help').waitFor();
@@ -275,6 +278,23 @@ try {
   await dashboard.getByRole('button',{name:'保存',exact:true}).click();
   await buttonFor('#services',historicalSlot).waitFor();
   assert.equal(await buttonFor('#history-services',historicalSlot).count(),0);
+  assert.equal(await dashboard.locator('#history-count').textContent(),'1');
+  await buttonFor('#history-services',retiredSlot).click();
+  const remove = dashboard.getByRole('button',{name:'移除历史登记'});
+  dashboard.once('dialog',dialog=>dialog.dismiss());
+  await remove.click();
+  assert.equal(await remove.isVisible(),true);
+  assert.equal(await buttonFor('#history-services',retiredSlot).count(),1);
+  let confirmation;
+  dashboard.once('dialog',async dialog=>{confirmation=dialog.message(); await dialog.accept();});
+  await remove.click();
+  await dashboard.getByText('已移除历史登记 ' + retiredSlot.slice(0,8) + '。',{exact:true}).waitFor();
+  assert.ok(confirmation.includes(retiredSlot.slice(0,8)));
+  await dashboard.reload();
+  await buttonFor('#services',historicalSlot).waitFor();
+  assert.equal(await dashboard.locator('#history').isVisible(),false);
+  await lookup.fill(retiredSlot.slice(0,8));
+  await dashboard.getByText('没有匹配的名称或编号。').waitFor(); await lookup.fill('');
   await dashboard.locator('[data-filter="running"]').click();
   assert.equal(await buttonFor('#services',historicalSlot).count(),0);
   await buttonFor('#services',unnamedLive).waitFor();

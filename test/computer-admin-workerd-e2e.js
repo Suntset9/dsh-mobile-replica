@@ -94,6 +94,23 @@ try {
   assert.equal(accepted.status, 200);
   assert.ok((await accepted.json()).validForMs <= 30000);
 
+  const oldWriter = token(), oldSlot = await digestToken(oldWriter), stamp = Date.now();
+  const oldHeaders = {Authorization:'Bearer ' + oldWriter, 'Content-Type':'application/json'};
+  const oldEntry = directoryOrigin + directoryPath + oldSlot;
+  const oldHeartbeat = {method:'PUT', headers:oldHeaders, body:JSON.stringify({stamp, delegateHash:await digestToken(token()),
+    box:{iv:'a'.repeat(16),data:'b'.repeat(64)}})};
+  const change = action => request('/' + oldSlot + '/' + action, {method:'POST',headers:ownerHeaders,body:'{}'});
+  assert.equal((await worker.fetch(oldEntry,oldHeartbeat)).status, 403);
+  assert.equal((await change('approve')).status, 200);
+  assert.equal((await worker.fetch(oldEntry,oldHeartbeat)).status, 200);
+  assert.equal((await change('remove')).status, 409);
+  assert.equal((await worker.fetch(oldEntry + '/stopped', {method:'POST',headers:oldHeaders,body:JSON.stringify({stamp})})).status, 200);
+  assert.equal((await change('remove')).status, 200);
+  assert.equal((await worker.fetch(oldEntry,oldHeartbeat)).status, 403);
+  const afterRemoval = await (await request('',{headers:{Cookie:session}})).json();
+  assert.deepEqual(afterRemoval.services.map(s=>s.id), [slot]);
+  assert.equal((await check()).status, 200);
+
   const logout = await request('/logout', {
     method: 'POST',
     headers: { Cookie: session, Origin: directoryOrigin, 'Content-Type': 'application/json' },

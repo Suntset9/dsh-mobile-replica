@@ -35,7 +35,7 @@
       </div>
       <details id="history" hidden>
         <summary>未识别的历史登记 <span id="history-count"></span></summary>
-        <p>这些登记缺少电脑名称和服务类型，已经停止或超过五分钟未上报。用保存了配对的浏览器登录后台可补全名称，也可以在这里手动命名。</p>
+        <p>这些网关尚未上报名称和服务类型，已停用、已停止或超过五分钟未上报。可在「管理」中命名或移除历史登记。</p>
         <div id="history-services" class="table"></div>
       </details>
       <p class="footnote" id="stamp"></p>
@@ -54,7 +54,8 @@
     <form id="rename"><label for="alias">显示名称</label>
       <div class="edit-line"><input id="alias" maxlength="80" autocomplete="off"><button class="secondary">保存</button></div>
     </form>
-    <div id="admission"><p id="action-detail"></p><button id="action" type="button"></button></div>
+    <div id="admission"><p id="action-detail"></p><button id="action" type="button"></button>
+      <button id="remove-history" class="secondary" type="button" hidden>移除历史登记</button></div>
     <p class="notice" id="edit-result" role="status"></p>
   </dialog>
 </body>

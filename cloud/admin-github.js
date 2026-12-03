@@ -100,7 +100,7 @@ export async function githubAdmin({request, env, storage, readJson, githubFetch 
     result.headers.set('Set-Cookie', cookie(sessionCookie, '', 0));
     return result;
   }
-  const match = /^\/([\w-]{43})\/(approve|disable|restore|rename|identify|chat)$/.exec(path);
+  const match = /^\/([\w-]{43})\/(approve|disable|restore|remove|rename|identify|chat)$/.exec(path);
   if (!match) return json(404);
   let input;
   try { input = await readJson(); } catch { return json(400); }

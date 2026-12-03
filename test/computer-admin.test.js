@@ -124,6 +124,52 @@ test('GitHub callback pins the numeric owner and PKCE, issues independent expiri
   assert.equal((await call('admin','GET',null,null,{Cookie:other})).status,401);
 });
 
+test('removing a historical registration retires only its slot and rechecks eligibility at confirmation', async () => {
+  const {call, env, values, parent, grant, heartbeat, box} = await fleetFixture();
+  env.ADMIN_GITHUB_USER_ID = '123456';
+  const session = random();
+  values.set('admin-session:' + await digestToken(session), {id:'123456', login:'owner', until:Date.now() + 60000});
+  const headers = {Cookie:'__Host-dsh-admin=' + session, Origin:directoryOrigin, 'Content-Type':'application/json'};
+  const post = (id, action, data = {}, auth = headers) => call('admin/' + id + '/' + action, 'POST', null, data, auth);
+  const list = async () => (await (await call('admin', 'GET', null, null, headers)).json()).services;
+  assert.equal((await heartbeat()).status, 200);
+  const otherRoute = values.get('route:' + parent);
+  const writer = random(), id = await digestToken(writer), old = Date.now() - 3600000;
+  values.set('route:' + id, {stamp:old, meta:{}, box});
+  values.set('allow:' + id, true);
+  const delegateHash = await digestToken(random());
+  const publish = stamp => call(id, 'PUT', writer, {stamp, delegateHash, box});
+  assert.equal((await list()).find(s => s.id === id).historical, true);
+  assert.equal((await post(id,'remove',{}, {Origin:directoryOrigin,'Content-Type':'application/json'})).status, 401);
+  assert.equal((await post(id,'remove',{}, {...headers,Origin:'https://other.example'})).status, 403);
+  assert.equal((await post(parent,'remove')).status, 409);
+  // Another browser may rename a stale service, or the gateway may restart while confirmation is open.
+  assert.equal((await post(id,'rename',{alias:'旅行电脑'})).status, 200);
+  assert.equal((await post(id,'remove')).status, 409);
+  assert.equal((await post(id,'rename',{alias:''})).status, 200);
+  const stamp = Date.now();
+  assert.equal((await publish(stamp)).status, 200);
+  assert.equal((await post(id,'remove')).status, 409);
+  assert.equal((await call(id + '/stopped','POST',writer,{stamp})).status, 200);
+  assert.equal((await list()).find(s => s.id === id).historical, true);
+  assert.equal((await post(id,'disable')).status, 200);
+  const pending = random();
+  values.set('candidate:' + pending, {seen:old,meta:{}});
+  assert.equal((await post(pending,'remove')).status, 409);
+  assert.equal((await post(id,'remove')).status, 200);
+  assert.equal((await post(id,'remove')).status, 200);
+  for (const prefix of ['route:', 'candidate:', 'allow:', 'name:', 'delegate:']) assert.ok(!values.has(prefix + id), prefix);
+  assert.deepEqual(values.get('blocked:' + id), {removed:true});
+  assert.equal((await publish(stamp + 1)).status, 403);
+  assert.equal((await call(id + '/allow','POST',grant,undefined,{'X-Directory-Parent':parent})).status, 403);
+  assert.equal((await post(id,'restore')).status, 404);
+  assert.equal((await call(id,'GET')).status, 404);
+  assert.equal((await list()).some(s => s.id === id), false);
+  assert.equal((await list()).find(s => s.id === pending).registration, 'pending');
+  assert.deepEqual(values.get('route:' + parent), otherRoute);
+  assert.equal((await call(parent,'GET')).status, 200);
+});
+
 test('the domain serves an admin landing and original PWA as separate entries',async()=>{
   const {env}=await fleetFixture();
   env.ASSETS={fetch:req=>new Response(new URL(req.url).pathname)};

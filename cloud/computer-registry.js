@@ -38,33 +38,52 @@ async function records(storage, prefix) {
   }
 }
 
+function registryEntry(id, owner, {route, candidate, blocked, alias, allowed}, now) {
+  const meta = {...blocked?.meta, ...candidate?.meta, ...route?.meta};
+  const registered = id === owner || allowed;
+  const registration = blocked ? 'disabled' : registered ? 'approved' : 'pending';
+  const seen = route?.seenAt || route?.stamp || candidate?.seen || blocked?.seen || 0;
+  const stopped = route?.stoppedAt || 0;
+  const historical = id !== owner && registration !== 'pending' && !alias && !meta.name &&
+    !['codex','dsh'].includes(meta.engine) && (!!blocked || !!stopped || (seen > 0 && now - seen > 300000));
+  return {
+    id, owner:id === owner, registration, alias:alias || '', ...meta, seen, stopped, historical,
+    published:!!route, adminChat:!!route?.adminChat && registered && !blocked,
+    ...(registered && !blocked && route?.adminChat?.scope === 'workspace' ? {adminWorkspace:true} : {}),
+  };
+}
+
 export async function adminRegistryList(storage, owner) {
   const [routes, candidates, blocked, names, allowed] = await Promise.all(
     ['route:', 'candidate:', 'blocked:', 'name:', 'allow:'].map(prefix => records(storage, prefix))
   );
   const ids = new Set([...routes.keys(), ...candidates.keys(), ...blocked.keys()]);
-  const services = [...ids].map(id => {
-    const route = routes.get(id), candidate = candidates.get(id), suspended = blocked.get(id);
-    const meta = {...suspended?.meta, ...candidate?.meta, ...route?.meta};
-    const registered = id === owner || allowed.has(id);
-    return {
-      id, owner:id === owner, registration:suspended ? 'disabled' : registered ? 'approved' : 'pending',
-      alias:names.get(id) || '', ...meta, seen:route?.seenAt || route?.stamp || candidate?.seen || suspended?.seen || 0,
-      stopped:route?.stoppedAt || 0, published:!!route, adminChat:!!route?.adminChat && registered && !suspended,
-      ...(registered && !suspended && route?.adminChat?.scope === 'workspace' ? {adminWorkspace:true} : {}),
-    };
-  });
+  const now = Date.now(), services = [];
+  for (const id of ids) {
+    const block = blocked.get(id);
+    if (block?.removed) continue;
+    services.push(registryEntry(id, owner, {route:routes.get(id), candidate:candidates.get(id),
+      blocked:block, alias:names.get(id), allowed:allowed.has(id)}, now));
+  }
   services.sort((a,b) => Number(b.owner) - Number(a.owner) || b.seen - a.seen || a.id.localeCompare(b.id));
   return services;
 }
 
 export async function registryAction(storage, owner, id, operation, input) {
-  if (!tokenPattern.test(id) || !['rename','identify','approve','disable','restore'].includes(operation)) return 400;
+  if (!tokenPattern.test(id) || !['rename','identify','approve','disable','restore','remove'].includes(operation)) return 400;
   if (id === owner && !['rename','identify'].includes(operation)) return 409;
   return storage.transaction(async tx => {
     const pending = await tx.get('candidate:' + id), route = await tx.get('route:' + id), blocked = await tx.get('blocked:' + id);
+    if (blocked?.removed) return operation === 'remove' ? 200 : 404;
     if (!pending && !route && !blocked) return 404;
-    if (operation === 'identify') {
+    if (operation === 'remove') {
+      const entry = registryEntry(id, owner, {route, candidate:pending, blocked,
+        alias:await tx.get('name:' + id), allowed:await tx.get('allow:' + id)}, Date.now());
+      if (!entry.historical) return 409;
+      // Retire this registration key so a late heartbeat or an old grant cannot republish it.
+      await tx.put('blocked:' + id, {removed:true});
+      for (const prefix of ['route:', 'candidate:', 'name:', 'allow:', 'delegate:']) await tx.delete(prefix + id);
+    } else if (operation === 'identify') {
       // Identification also applies before admission. Only fill missing display fields.
       const record = route || pending;
       if (!record || blocked) return 409;
