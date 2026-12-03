@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-replica",
-  "version": "0.24.9",
+  "version": "0.24.10",
   "private": true,
   "description": "在 iPhone 上查看和继续 DeepSeek Harness 桌面会话。",
   "type": "module",

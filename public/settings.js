@@ -244,6 +244,9 @@ export function mountGateway(root) {
         ui['admin-workspace'].checked = data.adminChat.scope === 'workspace';
       }
       ui['workspace-consent'].hidden = ui['workspace-hint'].hidden = !Object.hasOwn(data.adminChat,'scope');
+      ui['workspace-hint'].textContent = data.adminChat.defaultWorkspace
+        ? '已登记的个人网关默认允许聊天、文件、终端和审批。可在这里关闭后台访问，或只保留聊天。'
+        : '授权同一账号使用这台电脑上的文件、终端和审批等工作台功能。';
       ui['admin-account'].textContent = '用 GitHub @' + data.adminChat.login + ' 登录管理后台后，可查看这台电脑的会话并收发消息。';
     }
     const codex = data.service === 'codex-mobile';

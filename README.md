@@ -6,7 +6,7 @@
 
 所有电脑共用一个手机入口。新 iPhone 用 Safari 打开 [dsh.sunsetfield.xyz/m/](https://dsh.sunsetfield.xyz/m/)，添加到主屏幕，从图标打开后扫家里 Mac 的配对码。已经配过家里 Mac 的图标可以直接添加下一台电脑，包括从家中局域网添加的原图标。另建域名图标时，需要在新图标里单独配对。
 
-1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.9 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.9/dsh-mobile-replica-0.24.9.zip)
+1. 在新电脑打开一次 DeepSeek Harness，再退出。直接下载 Windows 和 macOS 通用的安装包，解压到长期保留的目录。[下载 v0.24.10 安装包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.10/dsh-mobile-replica-0.24.10.zip)
 2. Windows x64 双击 `scripts/install-windows.cmd`。macOS 的 Intel 和 Apple 芯片版双击 `scripts/install-macos.command`。安装器优先使用系统 Node 24，也可以直接使用 DeepSeek Harness 自带的运行时。Windows 装在自定义目录时，可在文件选择框里选中已安装的 DeepSeek Harness.exe。打开 DeepSeek Harness，进入「手机网关」，等公网连接就绪后生成配对码。
 3. 在 iPhone 日常使用的主屏幕图标里打开家里 Mac 的会话。点输入框上方的「电脑 → 再连一台电脑 → 扫码配对」，扫描新电脑的二维码。也可以在这里拍照、从相册识别或粘贴配对码。码在五分钟内有效。
 4. 在「远程电脑与自有线路」选择「自动选择线路」。家里的 Mac 保留原 HTTPS 局域网入口，出门走公网。其他电脑各自连接 Cloudflare，公网地址由插件维护。完成首次登记后，只需所选电脑在线并运行 DeepSeek Harness，家里的 Mac 可以关机。
@@ -25,10 +25,10 @@
 
 如果 Windows 的插件详情已经显示 0.24.3，侧栏却只显示「手机网关页面加载失败」，可通过下方「添加插件」入口安装当前稳定版。等安装完成后，从系统托盘退出 Harness 再打开。用原 iPhone 图标即可继续访问已有会话。
 
-**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.9 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.9/dsh-mobile-replica-0.24.9.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
+**从旧版恢复。** 如果 0.24.0 或 0.24.1 在「手机网关」显示 `HMR profile reconciliation must run inside runExclusive`，在 Harness 的「插件 → 添加插件 → 包名或地址」粘贴 [v0.24.10 插件包](https://github.com/Suntset9/dsh-mobile-replica/releases/download/v0.24.10/dsh-mobile-replica-0.24.10.tgz) 的完整下载地址，点「安装」。0.23.7 和 0.23.9 也可以用这个入口升级。按宿主提示重新打开桌面端后，到「手机网关」核对版本，再从原 iPhone 图标进入已有会话。此方式沿用原来的配对和会话。也可用宿主 CLI 安装指定版本。
 
 ```sh
-dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.9
+dsh plugin --profile desktop add git+https://github.com/Suntset9/dsh-mobile-replica.git#v0.24.10
 ```
 
 桌面页面或样式有改动时，运行 `pnpm build:client` 并一并提交生成的 `lib/client.js`，供直接从 GitHub 安装使用。发行维护者用 `node scripts/package-desktop.js` 校验客户端并构建安装包，再用 `node scripts/sign-release.js .local/releases/dsh-mobile-replica-<版本>.tgz` 签名。将 ZIP、TGZ 和 `release-signature.json` 一起上传到同名稳定版。签名私钥默认保存在发布电脑的 `~/.config/dsh-mobile-replica/release-ed25519.pem`，请单独备份。
@@ -39,7 +39,7 @@ Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端�
 
 ## 通过网页管理后台聊天
 
-在每台电脑的「手机网关 → 网页后台」选择「允许后台聊天」或「完整工作台」。用指定的 GitHub 管理员账号登录后，点击对应服务即可打开与手机相同的工作台。完整工作台包含文件、模型设置和审批等网关功能。升级保留原授权范围，每台电脑都可随时调整。[电脑管理后台](https://dsh.sunsetfield.xyz/admin)
+电脑登记到这个个人后台后，默认向 GitHub @Suntset9 同时开启「允许后台聊天」和「完整工作台」。用该账号登录并点击电脑名，就能查看会话、收发消息，以及使用网关的文件、模型和审批功能。可在本机「手机网关 → 网页后台」改为仅聊天或关闭，后续重启和升级沿用手动选择。[电脑管理后台](https://dsh.sunsetfield.xyz/admin)
 
 ## 在 Mac 从源码安装桌面插件
 
@@ -48,7 +48,7 @@ Windows 插件随桌面端启动局域网 HTTPS，跟随私有网卡 IPv4，端�
 ```sh
 git clone https://github.com/Suntset9/dsh-mobile-replica.git
 cd dsh-mobile-replica
-git switch --detach v0.24.9
+git switch --detach v0.24.10
 pnpm install --frozen-lockfile
 node scripts/desktop-install.js
 ```

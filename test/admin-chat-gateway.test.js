@@ -8,8 +8,44 @@ import { join } from 'node:path';
 import { createStore } from '../lib/store.js';
 import { createGateway } from '../lib/gateway.js';
 import { localAdminChat } from '../lib/admin-chat.js';
-import { adminChatDevice } from '../public/admin-chat-policy.js';
+import { adminChatDevice, chatOwner } from '../public/admin-chat-policy.js';
+import { directoryOrigin } from '../public/computer-routes.js';
 import { associated, newIdentity, openBox, publicText, seal, trafficKeys } from '../public/protocol.js';
+
+test('personal defaults migrate legacy chat once and keep local restrictions across restarts', async t => {
+  const root=await mkdtemp(join(tmpdir(),'workspace-preference-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const store=await createStore(root);
+  const start=()=>localAdminChat({store,changed:()=>{}});
+  let chat=start();
+  chat.applyDirectoryDefault(true);
+  const first=chat.publication(directoryOrigin);
+  assert.equal(first.scope,'workspace');
+  assert.equal(first.automatic,true);
+  chat=start();
+  assert.equal(chat.status().scope,'workspace');
+  assert.equal(chat.publication(directoryOrigin),undefined);
+  chat.applyDirectoryDefault(true);
+  assert.equal(chat.publication(directoryOrigin).generation,first.generation);
+  chat.applyDirectoryDefault(false);
+  assert.equal(chat.status().enabled,false);
+  chat.applyDirectoryDefault(true);
+  assert.notEqual(chat.publication(directoryOrigin).generation,first.generation);
+  for (const legacy of [{}, {scope:'chat'}]) {
+    store.setting('githubAdminChat',{owner:chatOwner.id,generation:first.generation,...legacy});
+    chat=start(); chat.applyDirectoryDefault(false);
+    assert.equal(chat.status().scope,'chat');
+    chat.applyDirectoryDefault(true);
+    assert.equal(chat.status().scope,'workspace');
+    assert.notEqual(chat.publication(directoryOrigin).generation,first.generation);
+  }
+  chat.set(true,'chat');
+  chat=start(); chat.applyDirectoryDefault(true);
+  assert.equal(chat.status().scope,'chat');
+  chat.set(false);
+  chat=start(); chat.applyDirectoryDefault(true);
+  assert.equal(chat.status().enabled,false);
+});
 
 test('temporary browser chats without device enrollment and cannot change gateway permissions', async t => {
   const root = await mkdtemp(join(tmpdir(), 'owner-chat-gateway-'));
