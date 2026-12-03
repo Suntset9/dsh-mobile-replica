@@ -38,13 +38,24 @@ try {
     network.status = () => ({label, origin});
     network.adminChat = localAdminChat({store,slot,writer,directory:'http://127.0.0.1:'+verifier.address().port,
       changed:()=>{},signal:new AbortController().signal});
-    const sessions = [], messages = [];
-    const snapshot = () => ({messages,cursor:messages.length,busy:false,hasMore:false});
+    const sessions = [], messages = [], addedSessions = new Map(), liveFrames = [], receivedPhotos = [];
+    const snapshot = id => {
+      const rows = addedSessions.get(id) || messages;
+      return {messages:rows,cursor:rows.length,busy:false,hasMore:false};
+    };
     const host = {engine:i ? 'codex' : undefined,list:async()=>sessions,models:async()=>({groups:[]}),
-      history:async()=>snapshot(), async *events() {yield {type:'snapshot',...snapshot()};},
-      async send(id,text) {
-        assert.equal(id,sessions[0].id);
-        messages.push({seq:messages.length+1,role:'user',text},{seq:messages.length+2,role:'assistant',text:label+' 已收到 '+text});
+      resolveWorkspace:async cwd=>({path:cwd || root}),
+      async create(cwd,workspaceId,id) {
+        sessions.push({id,cwd,title:'新对话',createdAt:1,updatedAt:1});
+        addedSessions.set(id,[]); return id;
+      },
+      history:async id=>snapshot(id), async *events(id) {yield {type:'snapshot',...snapshot(id)}; yield* liveFrames;},
+      async send(id,text,messageId,images) {
+        receivedPhotos.push(...images);
+        const chat = sessions.find(chat=>chat.id===id); assert.ok(chat);
+        const rows = addedSessions.get(id) || messages;
+        rows.push({seq:rows.length+1,role:'user',text},{seq:rows.length+2,role:'assistant',text:label+' 已收到 '+text});
+        if (addedSessions.has(id)) chat.title = text;
       },
       workspaces:async()=>({items:[], roots:[], defaultId:null}), workspaceFlags:()=>({archived:new Set(),pinned:new Set()})};
     const panel = createPanel({store,network,root,version:'0.0.0'});
@@ -62,20 +73,20 @@ try {
     };
     if (i) assert.equal((await call(slot+'/allow','POST',grant,undefined,{'X-Directory-Parent':parent})).status,200);
     await announce();
-    hosts.push({store,gateway,server,base,origin,slot,announce,sessions,messages,label,stop:()=>call(slot+'/stopped','POST',writer,{stamp})});
+    hosts.push({store,gateway,server,base,origin,slot,announce,sessions,messages,liveFrames,receivedPhotos,label,stop:()=>call(slot+'/stopped','POST',writer,{stamp})});
   }
   env.ASSETS = {fetch:req => fetch(hosts[0].base + new URL(req.url).pathname)};
   // Playwright's route.fulfill buffers a whole response. End each fixture stream
   // after its first encrypted snapshot so the browser can render it and follow again.
   async function firstSnapshot(host,url) {
-    const controller = new AbortController();
+    const controller = new AbortController(), count = 1 + host.liveFrames.length;
     try {
       const response = await fetch(host.base+url.pathname+url.search,{signal:controller.signal});
       assert.equal(response.status,200);
       let frame = '';
       for await (const chunk of response.body) {
         frame += Buffer.from(chunk).toString('utf8');
-        if (frame.includes('\n\n')) return Buffer.from(frame);
+        if (frame.split('\n\n').length > count) return Buffer.from(frame);
       }
       throw new Error('Missing encrypted snapshot');
     } finally { controller.abort(); }
@@ -345,8 +356,78 @@ try {
     await freshList.goto(directoryOrigin+'/admin');
     await freshList.locator('a.chat-link[data-service-id="'+h.slot+'"]').click();
     await freshList.getByRole('heading',{name:h.sessions[0].title}).waitFor();
+    await freshList.locator('body[data-docked] #drawer').waitFor();
+    const expected = h === home ? 'DSH' : 'Codex';
+    assert.equal(await freshList.locator('body').getAttribute('data-engine'),h === home ? 'dsh' : 'codex');
+    assert.equal(await freshList.locator('#drawer [data-mobile-name]').textContent(),expected+' Mobile');
     await freshList.locator('#text').fill('免扫码验收'); await freshList.locator('#send').click();
     await freshList.locator('#messages').getByText(h.label+' 已收到 免扫码验收',{exact:true}).waitFor();
+    const item = (role, data) => h.messages.push({role,seq:h.messages.length+1,turnId:'layout-turn',...data});
+    item('user',{text:'整理今天的项目进展'});
+    item('thinking',{text:'核对工作区已有的记录。'});
+    item('tool',{name:'读取项目记录',commandKind:'read',callId:'layout-read',phase:'end',brief:'docs/progress.md'});
+    item('assistant',{text:'### 项目进展\n\n已整理两个工作区的记录。\n\n| 工作区 | 状态 |\n| --- | --- |\n| 移动端 | 已完成 |\n| 桌面端 | 验证中 |\n\n~~~js\nconst status = "ready";\n~~~'});
+    const log = freshList.locator('#messages');
+    await log.locator('.md-code-block').waitFor(); assert.equal(await log.locator('table').count(),1);
+    const run = log.locator(h === home ? '.run' : '.codex-work');
+    await run.locator('summary').first().click();
+    await run.getByText(h === home ? '思考过程' : '核对工作区已有的记录。',{exact:true}).waitFor();
+    await run.locator('summary').first().click();
+    const viewport = async (width,height,docked) => {
+      await freshList.setViewportSize({width,height});
+      await freshList.waitForFunction(want=>document.body.hasAttribute('data-docked')===want,docked);
+      if (docked) await freshList.waitForFunction(()=>{
+        const drawer = document.querySelector('#drawer').getBoundingClientRect();
+        return Math.abs(document.querySelector('#chat').getBoundingClientRect().left - drawer.right) < 2;
+      });
+      const el = id=>freshList.locator('#'+id);
+      const chat = await el('chat').boundingBox(), compose = await el('composer').boundingBox();
+      assert.ok(compose.y+compose.height<=height+1 && compose.y>=0 && compose.x>=chat.x);
+      assert.ok(await freshList.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if (docked) {
+        const sidebar = await el('drawer').boundingBox();
+        assert.ok(Math.abs(chat.x-sidebar.width)<2 && compose.width<=816 && compose.width>420, JSON.stringify({width,height,sidebar,chat,compose}));
+      } else {
+        assert.equal(await el('drawer').isVisible(),false); await el('menu').click();
+        assert.ok(await el('drawer').evaluate(d=>d.matches(':modal')));
+        await el('drawer').getByRole('button',{name:h.sessions[0].title,exact:true}).click();
+        await el('drawer').waitFor({state:'hidden'});
+        await freshList.waitForFunction(()=>Math.abs(document.querySelector('#chat').getBoundingClientRect().left)<1);
+      }
+      if (process.env.REPLICA_CHAT_PREVIEW && h===office) {
+        await freshList.screenshot({path:process.env.REPLICA_CHAT_PREVIEW+'-'+width+'.png',animations:'disabled'});
+      }
+    };
+    await freshList.locator('#text').fill('旋转时的草稿');
+    for (const size of [[1440,900,true],[820,1180,false],[390,844,false],[1024,768,true]]) await viewport(...size);
+    assert.equal(await freshList.locator('#text').inputValue(),'旋转时的草稿');
+    await freshList.locator('#text').fill('');
+    await freshList.locator('#find-toggle').click(); await freshList.locator('#find').fill('不存在的标题');
+    await freshList.locator('#chats').getByText('没有匹配的会话').waitFor();
+    await freshList.locator('#find-toggle').click();
+    await freshList.locator('[data-tab="archived"]').click();
+    await freshList.locator('#chats').getByText('还没有已归档的会话').waitFor();
+    await freshList.locator('[data-tab="work"]').click();
+    h.liveFrames.push({type:'working',busy:true},{type:'delta',text:'第一段'});
+    await freshList.locator('#draft-body').getByText('第一段',{exact:true}).waitFor();
+    await freshList.locator('#stop').waitFor();
+    h.liveFrames.push({type:'delta',text:'，第二段'});
+    await freshList.locator('#draft-body').getByText('第一段，第二段',{exact:true}).waitFor();
+    h.liveFrames.length=0;
+    await freshList.locator('#new').click();
+    const photoPath = new URL('../public/icon-192.png',import.meta.url).pathname;
+    await freshList.locator('#image').setInputFiles(photoPath);
+    await freshList.locator('#pending img').waitFor();
+    assert.ok(await freshList.locator('#send').isEnabled());
+    await freshList.locator('#pending button').click();
+    assert.ok(await freshList.locator('#send').isDisabled());
+    await freshList.locator('#image').setInputFiles(photoPath); await freshList.locator('#pending img').waitFor();
+    await freshList.locator('#text').fill('网页新会话');
+    await freshList.locator('#text').press('Enter');
+    await log.getByText(h.label+' 已收到 网页新会话',{exact:true}).waitFor();
+    assert.equal(await freshList.locator('#drawer').evaluate(d=>d.open),true);
+    assert.equal(h.receivedPhotos.at(-1)?.mediaType,'image/jpeg');
+    assert.equal(await freshList.locator('#pending img').count(),0);
     assert.equal(h.store.devices().length,deviceCount);
     assert.equal(await freshList.evaluate(async()=>{
       const {listComputers}=await import('/m/paired-computers.js'),{openMobileDb}=await import('/m/outbox.js');
@@ -354,7 +435,7 @@ try {
     }),0);
     await setAccess(h,false);
     await freshList.locator('#composer').waitFor({state:'hidden',timeout:35000});
-    assert.equal(await freshList.locator('#messages article').count(),0);
+    assert.equal(await freshList.locator('#messages > *').count(),0);
   }
   // Opening a second bookmarked service in the same tab changes only its fragment.
   // The previous service must be cleared before that tab accepts another message.
@@ -362,6 +443,7 @@ try {
   for (const h of hosts) {
     const target = new URLSearchParams({registration:h.slot, computer:h.store.hostId, label:h.label});
     await freshList.goto(directoryOrigin+'/admin/conversation#'+target);
+    await freshList.locator('#chats').getByRole('button',{name:h.sessions[0].title,exact:true}).click();
     await freshList.getByRole('heading',{name:h.sessions[0].title}).waitFor();
     assert.equal(await freshList.locator('#service').textContent(),h.label);
   }
@@ -369,6 +451,7 @@ try {
   await dashboard.locator('#logout').click(); await dashboard.getByRole('link',{name:'使用 GitHub 登录'}).waitFor();
   assert.equal(await dashboard.locator('.row').count(),0);
   await adminContext.close();
+  console.log('PASS '+engine+' shared chat shell for DSH/Codex: responsive navigation, draft across rotation, Markdown, activity, streamed text, new conversation.');
   console.log('PASS '+engine+' central admin, pending admission, historical and live unidentified registrations, offline paired identity shared across browsers, rename, responsive layout, logout.');
   console.log('PASS '+engine+' registry row, keyboard, blank area, wrong code preserved, first pairing, switch between same-name gateways and read encrypted replies.');
   console.log('PASS '+engine+' signed-in fresh browser opens both services, sends, reads replies and loses access on local revocation, with zero new device pairings.');

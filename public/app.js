@@ -1,4 +1,7 @@
-import { actionSheet, composeViewport, drawerSwipe, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
+import { preparePhoto, photoTray, maxPhotos } from './chat-photos.js';
+import { messageBubble, deepseekActivity } from './chat-content.js';
+import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
+import { actionSheet, composeViewport, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.22.0';
@@ -65,6 +68,9 @@ const modelPopup = modelPicker({current: () => current, cached: cachedPickerCata
 const modePicker = composerModes({client,chat:()=>current,createDraft:()=>createChat(), failed,
   hasTurn:()=>busy || historyWindow.rows.some(row=>row.role==='user' || row.role==='assistant'),
   remember:chat=>parkDraft(chat,pendingPhotos,$('text').value,state.explicit)});
+const activity = deepseekActivity($('messages'), markdown, {
+  inspectCommand:id=>ops.step(id).catch(failed), showChildren:()=>nativeTools.children().catch(failed),
+});
 const timeline = messageScroll($('thread'), $('latest'));
 const transcript = codexTranscript($('messages'), {
   markdown, renderComment:renderAssistantBody, reading:timeline.hold,
@@ -103,7 +109,7 @@ function paintSkills() {
   }
 }
 function openNativeSide(session,title,parent) {
-  closeSheet();if($('drawer').open) $('drawer').close();
+  closeSheet();sidebar.dismissOverlay();
   select({id:session,title:title || '侧边聊天',cwd:parent.cwd,desktopChat:session.startsWith('session-codex-'),sideParent:{id:parent.id,title:parent.title,cwd:parent.cwd,desktopChat:parent.desktopChat}});
 }
 const nativeTools = codexTools({client,chat:()=>current,sheet:openSheet,onSheet,notice,
@@ -135,8 +141,8 @@ function notice(message, sticky) {
   if (message && !sticky) noticeTimer = setTimeout(() => { toast.hidden = true; }, 4500);
 }
 function placeNotice() {
-  const activeDialog = document.activeElement?.closest('dialog[open]');
-  const target = activeDialog || [...document.querySelectorAll('dialog[open]')].at(-1) || document.querySelector('main');
+  const activeDialog = document.activeElement?.closest('dialog:modal');
+  const target = activeDialog || [...document.querySelectorAll('dialog:modal')].at(-1) || document.querySelector('main');
   if ($('notice').parentElement !== target) target.append($('notice'));
 }
 document.addEventListener('close', placeNotice, true);
@@ -146,16 +152,10 @@ function status(text, live = false) {
   if ($('drawer').open) paintDevice();
 }
 function view(paired) {
-  const engine = paired && client.engine === 'codex' ? 'codex' : 'dsh';
-  if (document.body.dataset.engine !== engine) {
-    document.body.dataset.engine = engine;
-    const author = engine === 'codex' ? 'Codex' : 'DSH';
-    for (const name of document.querySelectorAll('[data-mobile-name]')) name.textContent = author + ' Mobile';
-    for (const label of document.querySelectorAll('.speaker')) label.textContent = author;
-  }
+  setChatEngine(paired ? client.engine : 'dsh');
   if (!paired) { queueEditor.detach(); modePicker.reset(); modelPopup.close(); toolbars.clear(); toolbars.close(); resetPhotos(); }
   if (!paired) for (const modal of document.querySelectorAll('dialog[open]')) modal.close();
-  $('pair').hidden = paired; $('chat').hidden = !paired; $('menu').hidden = !paired;
+  $('pair').hidden = paired; $('chat').hidden = !paired; $('menu').hidden = !paired; sidebar.enable(paired);
 }
 function identity(action, value, key = 'current') {
   return new Promise((resolve, reject) => {
@@ -369,7 +369,7 @@ function resetCurrentComputer() {
   sessionStorage.removeItem('replica-pending'); sessionStorage.removeItem('replica-session');
   transcript.select(''); $('messages').replaceChildren(); clearDraft(); $('text').value = '';
   $('cancel-pair').hidden = true;
-  if ($('drawer').open) $('drawer').close();
+  sidebar.dismissOverlay();
   view(false); status('');
 }
 // 网关版本比手机壳旧时，新路由一律 404「接口不存在」。这句人话比原始报错有用得多。
@@ -463,47 +463,6 @@ function paintDraft() {
   if (draftText.length > 20000) draftTimer = setTimeout(scheduleFrame, 180);
   else scheduleFrame();
 }
-// DeepSeek 一轮对话只允许一个执行链盒子：思考与步骤都往同一个 run-body 里塞。
-// 之前靠「事后扫描相邻节点」折叠，一旦流式顺序是 文本→步骤→文本→步骤，
-// 就会在中间断开，页面上留下散落的 ✓ 行和思考块。改成「往同一个桶里追加」，
-// 顺序怎么交错都不会散。
-let openRun = null;
-function runTarget() {
-  if (!openRun) {
-    const box = document.createElement('details');
-    box.className = 'run';
-    const body = document.createElement('div');
-    body.className = 'run-body';
-    box.append(document.createElement('summary'), body);
-    $('messages').append(box);
-    openRun = { box, body, startedAt: turnStarted };
-    summarizeRun(box, openRun.startedAt);
-  }
-  return openRun;
-}
-function closeRun() {
-  if (!openRun) return;
-  summarizeRun(openRun.box, openRun.startedAt);
-  openRun = null;
-}
-
-// 流式思考：攒成一段放进可折叠区，不占正文位置。
-let thinkText = '';
-let thinkBox = null;
-function liveThink(text) {
-  thinkText += text;
-  if (!thinkBox) {
-    thinkBox = document.createElement('details');
-    thinkBox.className = 'think live';
-    const summary = document.createElement('summary');
-    summary.textContent = '正在思考…';
-    thinkBox.append(summary, document.createElement('div'));
-    thinkBox.querySelector('div').className = 'md';
-    runTarget().body.append(thinkBox);
-  }
-  markdown.render(thinkBox.querySelector('div'), thinkText, 'live-thinking');
-}
-function resetThink() { thinkText = ''; thinkBox = null; markdown.forget('live-thinking'); }
 function clearDraft() {
   draftText = ''; draftPhase = null;
   if (client.engine === 'codex') transcript.draft('',null,null);
@@ -513,87 +472,6 @@ function clearDraft() {
   $('draft-body').replaceChildren();
   $('draft').hidden = true;
 }
-// 工具行按 callId 配对：先到的「调用」建行，后到的「结果」把状态补上。
-const stepRows = new Map();
-// 本轮开始时间：收起执行链时算「用时」。
-let turnStarted = 0;
-function stepRow(message) {
-  // 头部就带第一行摘要：手机上「有没有输出」是最常看的信息，不该再点两下才知道。
-  let row = message.callId ? stepRows.get(message.callId) : undefined;
-  if (!row) {
-    row = document.createElement('div');
-    row.className = 'step';
-    const head = document.createElement('button');
-    head.className = 'step-head';
-    const detail = document.createElement('pre');
-    detail.className = 'step-detail';
-    detail.hidden = true;
-    if (message.callId) {
-      const more=document.createElement('button'); more.type='button'; more.className='quiet small'; more.textContent='完整参数与结果';
-      more.onclick=()=>ops.step(message.callId).catch(failed);row.append(more);
-    }
-    if(message.search) {
-      detail.textContent=message.search.query;
-      for(const hit of message.search.links) {
-        let url;try {url=new URL(hit.url);} catch {continue;}
-        if(!['https:','http:'].includes(url.protocol)) continue;
-        const link=document.createElement('a');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.textContent=hit.title;
-        detail.append(document.createElement('br'),link);
-        if(hit.snippet) detail.append(document.createTextNode(' · '+hit.snippet));
-      }
-      if(!message.search.links.length) detail.append(document.createTextNode(' · 没有返回来源链接'));
-    }
-    if(message.childActivity) {
-      const show=document.createElement('button');show.type='button';show.className='quiet small';show.textContent='查看子任务';
-      show.onclick=()=>nativeTools.children().catch(failed);row.append(show);
-    }
-    head.addEventListener('click', () => { detail.hidden = !detail.hidden; row.classList.toggle('open', !detail.hidden); });
-    row.prepend(head, detail);
-    runTarget().body.append(row);
-    if (message.callId) stepRows.set(message.callId, row);
-    row.dataset.started = '1';
-  }
-  const head = row.querySelector('.step-head');
-  const detail = row.querySelector('.step-detail');
-  const name = message.name || row.dataset.name || '工具';
-  row.dataset.name = name;
-  if (!row.dataset.seq && Number.isSafeInteger(message.seq)) row.dataset.seq = message.seq;
-  if (message.phase === 'end') {
-    row.classList.toggle('failed', Boolean(message.isError));
-    row.dataset.state = message.isError ? '失败' : '完成';
-    if (message.brief) detail.textContent = message.brief;
-  } else if (message.brief) {
-    detail.textContent = message.brief;
-  }
-  const state = row.dataset.state || '运行中';
-  // 结果行如果配对不上调用行（对话窗口截断在调用之后），名字就是空的，给个兜底标题
-  const label = name || (message.phase === 'end' ? '工具输出' : '工具');
-  head.textContent = (row.classList.contains('failed') ? '✗ ' : message.phase === 'end' ? '✓ ' : '▸ ') + label + ' · ' + state;
-  detail.hidden = !row.classList.contains('open');
-  return row;
-}
-// 手机屏幕放不下二十行工具输出：一轮的思考与执行折成一行，点开才看明细。
-// 文案对齐桌面 App 的「执行了…· 已完成，用时 1 分 42 秒」。
-// 摘要从 box 里的真实内容重算 —— 合并后要跟着变，不能沿用旧数字。
-function summarizeRun(box, startedAt = 0, running = false) {
-  const body = box.querySelector('.run-body');
-  const steps = body.querySelectorAll('.step').length;
-  const thoughts = body.querySelectorAll('.think').length;
-  const failed = body.querySelectorAll('.step.failed').length;
-  const parts = [];
-  if (steps) parts.push('执行了 ' + steps + ' 个步骤');
-  if (thoughts) parts.push('含思考');
-  if (!steps && !thoughts) parts.push('过程');
-  parts.push(running ? '进行中' : '已完成');
-  if (failed) parts.push('其中 ' + failed + ' 步失败');
-  const mark = Number(box.dataset.startedAt || startedAt || 0);
-  if (mark) {
-    const seconds = Math.max(1, Math.round((Date.now() - mark) / 1000));
-    parts.push(seconds >= 60 ? '用时 ' + Math.floor(seconds / 60) + ' 分 ' + (seconds % 60) + ' 秒' : '用时 ' + seconds + ' 秒');
-  }
-  box.querySelector('summary').textContent = parts.join(' · ');
-}
-
 // 历史里的图片：宿主附件库直读回来转 blob URL，带缓存（同一张只取一次）。
 const imageCache = new Map(), messageGroups = new Map();
 const galleryObserver = new IntersectionObserver(entries => {
@@ -654,7 +532,7 @@ async function openBranch(chat, atSeq, turnId) {
   const device = client.device, previous = current?.id;
   const result = await onSheet(client.fork(chat.id, atSeq, turnId));
   if (client.device !== device || current?.id !== previous) return;
-  if ($('drawer').open) $('drawer').close();
+  sidebar.dismissOverlay();
   select({ id: result.session, title: '新分支', cwd: chat.cwd });
   notice('已打开新分支');
   await refresh();
@@ -679,54 +557,21 @@ function addMessage(message, cached = false) {
     if (message.role === 'user') message = {...message, text:codexUserText(message.text)};
   }
   if(message.role==='user' && message.images?.length && nativeTools.supported('codex/image')) {
-    closeRun();resetThink();
+    activity.finish();
     for(const {index} of message.images)imageBubble({...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,index}});
   }
-  if (message.role === 'tool') { stepRow(message); return; }
+  if (message.role === 'tool') { activity.step(message); return; }
   if (message.role === 'image') {
-    if (message.sender !== 'assistant') { closeRun(); resetThink(); }
+    if (message.sender !== 'assistant') { activity.finish(); }
     imageBubble(message.generated ? {...message,codexImage:{session:current.id,turnId:message.turnId,itemId:message.itemId,generated:true}} : message); return;
   }
-  if (message.role === 'thinking') {
-    if (!message.text) return;
-    const box = thinkBox || document.createElement('details');
-    box.replaceChildren();
-    box.className = 'think';
-    if (Number.isSafeInteger(message.seq)) box.dataset.seq = message.seq;
-    const summary = document.createElement('summary');
-    summary.textContent = '思考过程';
-    const body = document.createElement('div');
-    body.className = 'md';
-    markdown.render(body, message.text, 'thinking:' + message.seq);
-    box.append(summary, body);
-    if (!box.parentNode) runTarget().body.append(box);
-    resetThink();
-    return;
-  }
+  if (message.role === 'thinking') { activity.thought(message); return; }
   if ((!message.text && !message.skills?.length && !message.images?.length) || !['assistant', 'user'].includes(message.role)) return;
   // 中间的助手说明保留在时间线上，同一轮的工具和思考继续写进原来的折叠区。
-  if (message.role === 'user') { closeRun(); resetThink(); }
-  const row = document.createElement('div');
-  row.className = 'bubble ' + message.role;
-  if(message.itemId)row.dataset.codexItem=message.itemId;
-  if (message.role === 'assistant') {
-    const label = document.createElement('span');
-    label.className = 'speaker'; label.textContent = client.engine === 'codex' ? 'Codex' : 'DSH'; row.append(label);
-    // 助手回复按 Markdown 渲染；用户自己的话保持纯文本，所见即所发。
-    const body = document.createElement('div');
-    body.className = 'md';
-    renderAssistantBody(body,message,cached);
-    row.append(body);
-    if (!cached && document.hidden && message.phase !== 'commentary') markUnread();
-  } else {
-    const body = document.createElement('span'); body.textContent = message.text;
-    row.append(body);
-  }
-  for(const name of message.skills || []) {
-    const chip=document.createElement('small');chip.className='native-skill';chip.textContent='$'+name;row.append(chip);
-  }
-  const group = groupFor(message, message.role); group.append(row);
-  if (Number.isSafeInteger(message.seq)) row.dataset.seq = message.seq;
+  if (message.role === 'user') { activity.finish(); }
+  const group = groupFor(message, message.role);
+  group.append(messageBubble(message, client.engine, renderAssistantBody, cached));
+  if (message.role === 'assistant' && !cached && document.hidden && message.phase !== 'commentary') markUnread();
   toolbars.attach(group, message);
 }
 // A history edit stays on the source until Send. Retries use the same durable
@@ -767,27 +612,17 @@ function historyBranch(id,source) {
 }
 function renderHistory(messages, active, cached = false) {
   const list = $('messages');
-  // A fresh snapshot can finish a step while the reader has its parent open.
-  const openSteps = new Set(Array.from(list.querySelectorAll('.step.open, .think[open]'), el => el.dataset.seq));
-  const openRuns = new Set(Array.from(list.querySelectorAll('.run[open] [data-seq]'), el => el.dataset.seq));
-  galleryObserver.disconnect(); messageGroups.clear(); toolbars.clear();
-  list.replaceChildren();
-  stepRows.clear(); resetThink(); openRun = null;
-  if (client.engine === 'codex') {
-    transcript.resetRows();
-    transcript.update(null,active ? activeCodexTurn || messages.at(-1)?.turnId : null);
-  }
-  messages.forEach(message => addMessage(message, cached));
-  if (client.engine==='codex' && historyWindow.older && !cached) transcript.earlier(loadOlder);
-  for (const el of list.querySelectorAll('.run [data-seq]')) {
-    if (openRuns.has(el.dataset.seq)) el.closest('.run').open = true;
-    if (!openSteps.has(el.dataset.seq)) continue;
-    if (el.matches('details')) el.open = true;
-    else if (el.matches('.step')) { el.classList.add('open'); el.querySelector('.step-detail').hidden = false; }
-  }
-  if (!cached) toolbars.schedule();
-  if (!active) closeRun();
-  else if (openRun) summarizeRun(openRun.box, openRun.startedAt, true);
+  activity.rebuild(() => {
+    galleryObserver.disconnect(); messageGroups.clear(); toolbars.clear();
+    list.replaceChildren();
+    if (client.engine === 'codex') {
+      transcript.resetRows();
+      transcript.update(null,active ? activeCodexTurn || messages.at(-1)?.turnId : null);
+    }
+    messages.forEach(message => addMessage(message, cached));
+    if (client.engine==='codex' && historyWindow.older && !cached) transcript.earlier(loadOlder);
+    if (!cached) toolbars.schedule();
+  }, active);
 }
 function cacheCurrentHistory() {
   if (!db || !current || current.newChat) return;
@@ -827,10 +662,10 @@ function paint(frame) {
       break;
     case 'questions-changed': void pollQuestions(); break;
     case 'message':
-      if (frame.replaceStep && (client.engine === 'codex' ? transcript.hasTool(frame) : stepRows.has(frame.callId))) {
+      if (frame.replaceStep && (client.engine === 'codex' ? transcript.hasTool(frame) : activity.hasTool(frame))) {
         const saved = historyWindow.groups.get(frame.seq)?.find(row => row?.callId === frame.callId);
         if (saved) saved.brief = frame.brief;
-        if (client.engine === 'codex') transcript.add(frame); else stepRow(frame);
+        if (client.engine === 'codex') transcript.add(frame); else activity.step(frame);
         break;
       }
       if (!historyWindow.addLive(frame)) break;
@@ -838,8 +673,8 @@ function paint(frame) {
       if (frame.role === 'assistant') markdown.move('draft', 'assistant:' + frame.seq);
       if (frame.role === 'thinking') markdown.move('live-thinking', 'thinking:' + frame.seq);
       addMessage(frame);
-      if (openRun) summarizeRun(openRun.box, openRun.startedAt, busy);
-      if (frame.role === 'assistant') { clearDraft(); resetThink(); $('spoken-reply').textContent = frame.text || ''; }
+      activity.update(busy);
+      if (frame.role === 'assistant') { clearDraft(); activity.resetThought(); $('spoken-reply').textContent = frame.text || ''; }
       break;
     case 'feedback-changed': toolbars.schedule(); break;
     case 'model-changed': void loadModels(); break;
@@ -849,12 +684,12 @@ function paint(frame) {
     case 'working':
       if(!frame.busy) { void syncStats(); toolbars.schedule(); }
       if (!frame.busy && client.engine === 'codex') void pollQuestions();
-      if (frame.busy && !busy) { closeRun(); resetThink(); turnStarted = Date.now(); }
+      if (frame.busy && !busy) { activity.start(); }
       busy = frame.busy;
-      if (!busy) { clearDraft(); closeRun(); resetThink(); turnStarted = 0; paintStats(); }
+      if (!busy) { clearDraft(); activity.stop(); paintStats(); }
       if (frame.error) notice(frame.error);
       break;
-    case 'thinking': if(client.engine === 'codex') transcript.thinking(frame); else liveThink(frame.text); break;
+    case 'thinking': if(client.engine === 'codex') transcript.thinking(frame); else activity.thinking(frame.text); break;
     case 'tool-live': status('正在调用 ' + frame.name, true); break;
     case 'error': notice(frame.text); break;
   }
@@ -864,47 +699,10 @@ function paint(frame) {
   status(!navigator.onLine ? '离线 · 等待重新连接' : busy ? (client.engine === 'codex' ? 'Codex 正在回复' : 'DSH 正在回复') : '已连接', navigator.onLine);
   controls(); timeline.update();
 }
-// 手机拍照动辄 4-12MP，直传既慢又容易撞体积上限。这里按「长边 + 质量」逐档试，
-// 直到 base64 落进 1.4MB 这个目标（网关允许 24MB，但小一点发得快、桌面也好看）。
-const PHOTO_STEPS = [[1600, 0.82], [1400, 0.72], [1200, 0.66], [1000, 0.6], [800, 0.55]];
-const PHOTO_TARGET = 1_400_000;
-async function loadBitmap(file) {
-  if (typeof createImageBitmap === 'function') {
-    try { return await createImageBitmap(file); } catch { /* 某些 HEIC/大图会失败，走下面的回退 */ }
-  }
-  const url = URL.createObjectURL(file);
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    return img;
-  } finally { setTimeout(() => URL.revokeObjectURL(url), 4000); }
-}
-async function compressPhoto(file, target = PHOTO_TARGET) {
-  const source = await loadBitmap(file);
-  const sourceW = source.width || source.naturalWidth;
-  const sourceH = source.height || source.naturalHeight;
-  let best = null;
-  for (const [edge, quality] of PHOTO_STEPS) {
-    const scale = Math.min(1, edge / Math.max(sourceW, sourceH));
-    const width = Math.max(1, Math.round(sourceW * scale));
-    const height = Math.max(1, Math.round(sourceH * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width; canvas.height = height;
-    canvas.getContext('2d').drawImage(source, 0, 0, width, height);
-    const url = canvas.toDataURL('image/jpeg', quality);
-    const data = url.slice(url.indexOf(',') + 1);
-    best = { data, width, height };
-    if (data.length <= target) break;
-  }
-  source.close?.();
-  return best;
-}
 // 选中的图片先落进「待发送」托盘，等用户按发送才真的发出去 ——
 // 之前的做法是一选就发，想配一句话都来不及。
 const pendingPhotos = [];
 let photoBatch = null;
-const maxPhotos = 10;
 const queueEditor = queueComposer({
   store:identity,field:$('text'),tray:$('queue-draft'),sender:() => client.forCurrentDevice(),onError:failed,
   read:() => ({text:$('text').value,photos:pendingPhotos.map(({url,...p}) => p)}),
@@ -926,25 +724,9 @@ const queueEditor = queueComposer({
 function renderPending(remember = true) {
   if (remember) queueEditor.remember();
   controls();
-  const tray = $('pending');
-  tray.replaceChildren();
-  if (!pendingPhotos.length) { tray.hidden = true; return; }
-  tray.hidden = false;
-  pendingPhotos.forEach((photo, index) => {
-    const cell = document.createElement('div');
-    cell.className = 'thumb';
-    const img = document.createElement('img');
-    img.src = photo.url; img.alt = photo.name || '待发送图片';
-    const remove = document.createElement('button');
-    remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', '移除这张图片');
-    remove.onclick = () => { URL.revokeObjectURL(photo.url); pendingPhotos.splice(index, 1); renderPending(); };
-    cell.append(img, remove);
-    tray.append(cell);
+  photoTray($('pending'), pendingPhotos, index => {
+    URL.revokeObjectURL(pendingPhotos[index].url); pendingPhotos.splice(index,1); renderPending();
   });
-  const note = document.createElement('span');
-  note.className = 'note';
-  note.textContent = pendingPhotos.length + ' 张待发送';
-  tray.append(note);
 }
 
 $('image').addEventListener('change', async event => {
@@ -963,12 +745,9 @@ $('image').addEventListener('change', async event => {
       if (photoBatch !== batch) return;
       status('正在处理图片 ' + (index + 1) + ' / ' + batch.length, true);
       try {
-        const photo = await compressPhoto(file, pendingPhotos.length >= 4 ? 900_000 : PHOTO_TARGET);
-        const bytes = Uint8Array.from(atob(photo.data), ch => ch.charCodeAt(0));
-        const hash = b64(await crypto.subtle.digest('SHA-256', bytes));
-        if (photoBatch !== batch) return;
-        pendingPhotos.push({ ...photo, hash, mediaType: 'image/jpeg', name: file.name,
-          url: URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })) });
+        const photo = await preparePhoto(file,pendingPhotos.length);
+        if (photoBatch !== batch) { URL.revokeObjectURL(photo.url); return; }
+        pendingPhotos.push(photo);
         added++;
         renderPending();
       } catch { unreadable++; }
@@ -1050,11 +829,11 @@ function select(chat) {
       } else { localDrafts.delete(current.id); drafts.delete(current.id); }
     }
   }
-  stream?.abort(); current = chat;paintSkills(); state.model = null; state.effort = ''; state.explicit = null; paintModel(); renderApprovals([]); void delivery.paint(); busy = false; turnStarted = 0; controls();
+  stream?.abort(); current = chat;paintSkills(); state.model = null; state.effort = ''; state.explicit = null; paintModel(); renderApprovals([]); void delivery.paint(); busy = false; activity.stop(); controls();
   historyWindow = new HistoryWindow(); loadingPage = null; $('history-hint').hidden = true;
   void showSavedHistory(chat).catch(() => {});
   questionView.show([]); paintQueue([]); $('older').disabled = false; $('older').hidden = true; $('stop').hidden = true;
-  $('messages').replaceChildren(); stepRows.clear(); resetThink(); clearDraft(); openRun = null;
+  $('messages').replaceChildren(); activity.reset(); clearDraft();
   pendingPhotos.forEach(photo => URL.revokeObjectURL(photo.url)); pendingPhotos.length = 0;
   const savedDraft = chat && localDrafts.get(chat.id);
   if (savedDraft) { pendingPhotos.push(...savedDraft.photos); state.explicit = savedDraft.selection; localDrafts.delete(chat.id); }
@@ -1062,6 +841,7 @@ function select(chat) {
   $('title').textContent = chat?.title || '新对话'; $('text').value = chat ? drafts.get(chat.id) || '' : '';
   if (chat && !chat.newChat && client.engine === 'codex' && db) void queueEditor.select(ownerOf(client.device),chat.id);
   fitText(); controls(); paintWorkspace(); paintStats(); modePicker.refresh();
+  if ($('drawer').open) paintLists();
   if (!chat) { status('已连接', true); void loadModels(); return; }
   if (!chat.newChat) sessionStorage.setItem('replica-session', chat.id);
   if (chat.updatedAt && client.info && !document.hidden) void client.call('session/read',{session:chat.id,at:chat.updatedAt}).catch(()=>{});
@@ -1124,6 +904,7 @@ async function refresh(sessions) {
   chats = merged;
   await identity('put',result.chats,'list:'+owner);
   notification.apply();
+  if ($('drawer').open) paintLists();
 }
 async function gatewayVersion() {
   try {
@@ -1221,7 +1002,7 @@ async function newChat(project) {
     if (project) await useWorkspace(project);
     if (client.device !== device) return;
     await createChat(project?.path || state.workspace || undefined);
-    if ($('drawer').open) $('drawer').close();
+    sidebar.dismissOverlay();
     $('text').focus();
   } catch (error) { await failed(error); }
   finally { creatingChat = false; controls(); }
@@ -1298,14 +1079,15 @@ $('file').onchange = async () => {
   finally { uploadingFile = false; }
 };
 
-$('menu').onclick = async () => {
+const sidebar = chatSidebar(async ({manual}) => {
   try {
-    if ($('drawer').open) return;
-    resetSearch(); paintLists(); $('drawer').showModal(); void foldedProjects.sync();
+    resetSearch(); paintLists();
+    if (!db || !client.device) return;
+    void foldedProjects.sync();
     await showOtherComputers();
-    if(client.info && navigator.onLine) await refreshList();
+    if (manual && client.info && navigator.onLine) await refreshList();
   } catch (error) { await failed(error); }
-};
+});
 // 侧栏按设备、工作区和会话组织。
 const state = { sort: 'updated', tab: 'work', model: null, effort: '', workspaces: [], workspace: null, defaultId: null };
 const byUpdated = (a, b) => (b.updatedAt || b.created || 0) - (a.updatedAt || a.created || 0);
@@ -1313,24 +1095,10 @@ const byTitle = (a, b) => String(a.title || '').localeCompare(String(b.title || 
 const foldedProjects = sidebarFolds(client, paintLists);
 const ordered = list => [...list].sort(state.sort === 'title' ? byTitle : byUpdated);
 
-function relTime(at) {
-  if (!at) return '';
-  const ms = Date.now() - Number(at);
-  if (ms < 60_000) return '刚刚';
-  if (ms < 3_600_000) return Math.floor(ms / 60_000) + '分钟';
-  if (ms < 86_400_000) return Math.floor(ms / 3_600_000) + '小时';
-  return Math.floor(ms / 86_400_000) + '天';
-}
 
 const expandedPreviews = new Set();
 const previewSize = 5;
 const pendingRowActions = new Set();
-const lineIcon = name => {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg'), use = document.createElementNS(ns, 'use');
-  svg.setAttribute('class', 'line-icon'); svg.setAttribute('aria-hidden', 'true');
-  use.setAttribute('href', '#i-' + name); svg.append(use); return svg;
-};
 function drawerButton(icon, label, action, className) {
   const button = document.createElement('button');
   button.type = 'button'; button.className = className;
@@ -1422,7 +1190,7 @@ function chatRow(chat, showProject = false) {
   const title = document.createElement('b'); title.textContent = chat.title || '新对话'; main.title = title.textContent; main.append(title);
   const meta = [chat.running ? '正在回复…' : unread ? '未读' : '', showProject ? workspaceLabelOf(chat.cwd) : ''].filter(Boolean);
   if (meta.length) { const sub = document.createElement('i'); sub.textContent = meta.join(' · '); main.append(sub); }
-  main.onclick = () => { $('drawer').close(); if (!active) select(chat);
+  main.onclick = () => { sidebar.dismissOverlay(); if (!active) select(chat);
     if(chat.searchTerm)nativeTools.matches(chat.id,chat.searchTerm).catch(failed); };
   row.append(main);
   const when = document.createElement('span'); when.className = 'chat-when'; when.textContent = relTime(chat.updatedAt || chat.created);
@@ -1620,7 +1388,7 @@ function sessionMenu(chat) {
         if(host===client.device) {chat.nativeUnread=!read;await refreshList();}
       } catch(e){if(isCurrent) keepUnread='';throw e;}
     }}]:[]),
-    ...(isCurrent ? [{ label: '重命名对话', leave: true, run: () => { if ($('drawer').open) $('drawer').close(); editTitle(); } }] : []),
+    ...(isCurrent ? [{ label: '重命名对话', leave: true, run: () => { sidebar.dismissOverlay(); editTitle(); } }] : []),
     { label: chat.pinned ? '取消置顶' : '置顶', run: () => changeChatFlag(chat, 'pinned') },
     ...(nativeTools.supported('session/fork') ? [{label:'复制出分支',run:()=>openBranch(chat)}] : []),
     ...(isCurrent && nativeTools.supported('codex/progress') ? [{label:'Codex 会话工具',run:toolsMenu}] : []),
@@ -1674,8 +1442,7 @@ function searchChats() {
   },250);
 }
 $('find').oninput = paintLists;
-$('drawer').addEventListener('close', () => { resetSearch(); document.querySelector('.list-tools').open = false; });
-$('close').onclick = () => $('drawer').close();
+$('drawer').addEventListener('close', () => { if (!$('drawer').open) resetSearch(); document.querySelector('.list-tools').open = false; });
 const drawerTools = document.querySelector('.list-tools');
 $('drawer').addEventListener('click', event => {
   if (drawerTools.open && !drawerTools.querySelector('summary').contains(event.target)) drawerTools.open = false;
@@ -1815,7 +1582,7 @@ const ops = operations({ client, openModes:modePicker.open, canPickAgent:modePic
   refresh:refreshList, openChat:(id,read) => { const c=chats.find(v=>v.id===id); if (!read && c) select(c); return c; },
   compose:value=>{ $('text').value=value; fitText(); controls(); $('text').focus(); }, notice, failed });
 $('stop-summary').onclick=()=>ops.stopSummary().catch(failed);
-$('operations').onclick=()=>{ if ($('drawer').open) $('drawer').close(); toolsMenu(); };
+$('operations').onclick=()=>{ sidebar.dismissOverlay(); toolsMenu(); };
 const delivery = phoneDelivery({ client, database: () => db, current: () => current, box: $('outbox'), onAuth: failed, onError: failed,
   onSent: async (row, result) => {
     const parked=localDrafts.get(row.session);if(parked){delete parked.chat.newChat;delete parked.chat.initialModes;}
@@ -1996,7 +1763,7 @@ function enterRegisteredChats() {
   $('saved-computers').hidden = false;
   $('drawer').querySelector('a.fleet-entry').href = '/admin';
   notice('');
-  $('menu').click();
+  sidebar.open();
 }
 async function openRegisteredService() {
   const host = registryTarget.get('computer'), slot = registryTarget.get('registration');
@@ -2075,6 +1842,7 @@ async function restoreComputer(saved) {
   const cachedChats = await listedChats((savedList || []).filter(c=>!c.newChat),owner);
   if (generation !== authGeneration) return;
   chats = cachedChats;
+  if ($('drawer').open) paintLists();
   await notification.sync({reload:false});
   if (generation !== authGeneration) return;
   if (!current && !notification.pending() && last && (!last.newChat || chats.some(c=>c.id===last.id))) {
@@ -2321,32 +2089,8 @@ async function pushSettings() {
 }
 
 // ——— 主题：跟随系统 / 手动亮暗（对应 App 头部那颗太阳）
-const THEMES = ['system', 'light', 'dark'];
-const THEME_NAME = { system: '跟随系统', light: '浅色', dark: '深色' };
-function applyTheme(value) {
-  const mode = THEMES.includes(value) ? value : 'system';
-  localStorage.setItem('replica-theme', mode);
-  const dark = mode === 'dark'
-    || (mode === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.documentElement.dataset.themeMode = mode;
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#151619' : '#ffffff';
-  for (const button of document.querySelectorAll('[data-theme-control]')) {
-    if (button.id === 'theme') button.replaceChildren(lineIcon(dark ? 'moon' : 'sun'));
-    else button.textContent = '主题 · ' + THEME_NAME[mode];
-    button.title = '主题 · ' + THEME_NAME[mode];
-    button.setAttribute('aria-label', '主题：' + THEME_NAME[mode]);
-  }
-}
-for (const button of document.querySelectorAll('[data-theme-control]')) button.onclick = () => {
-  const now = document.documentElement.dataset.themeMode || 'system';
-  applyTheme(THEMES[(THEMES.indexOf(now) + 1) % THEMES.length]);
-  notice('主题：' + THEME_NAME[localStorage.getItem('replica-theme')]);
-};
-applyTheme(localStorage.getItem('replica-theme') || 'system');
-window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
-  if ((document.documentElement.dataset.themeMode || 'system') === 'system') applyTheme('system');
-});
+bindChatTheme(notice);
+
 
 // ——— 排序：最近更新 / 标题
 $('sort').onclick = () => {
@@ -2516,15 +2260,9 @@ async function selfCheck() {
 }
 
 // ——— 输入框跟着行数长高（手机上占位文字会折行，固定一行会被裁掉）
-function fitText() {
-  const box = $('text');
-  if (!box.clientWidth) return;
-  box.style.height = 'auto';
-  box.style.height = box.scrollHeight + 'px';
-}
+
 $('text').addEventListener('input', () => { queueEditor.remember(); fitText(); controls(); });
 composeViewport($('chat'), $('text'), fitText);
-drawerSwipe($('thread'), $('drawer'), () => $('menu').click());
 $('open-more').onclick = () => {
   if (current && !current.newChat && (!current.readOnly || (current.archived && nativeTools.supported('session/archive'))))
     sessionMenu(chats.find(chat => chat.id === current.id) || current);

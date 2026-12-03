@@ -63,12 +63,12 @@ await withPhoneHost(async ({ base, client, store, a, b }) => {
     await swipe('thread', 24, 150); await el('drawer').waitFor();
     const drawerRight = await el('drawer').evaluate(node => node.getBoundingClientRect().right);
     await swipe('drawer', drawerRight - 24, drawerRight - 145); await el('drawer').waitFor({ state: 'hidden' });
-    for (const width of [320, 390, 920]) {
+    for (const width of [320, 390, 820]) {
       await page.setViewportSize({ width, height: 844 });
       await el('menu').click(); await el('drawer').waitFor();
       const panel = await el('drawer').boundingBox();
       const right = panel.x + panel.width;
-      assert.ok(width - right >= 44, '手机与宽屏均留有可点遮罩');
+      assert.ok(width - right >= 44, '手机和竖屏平板均留有可点遮罩');
       const blankY = Math.round(panel.height * 0.72);
       await page.touchscreen.tap(right - 12, blankY);
       assert.ok(await el('drawer').isVisible(), '侧栏内部空白不关闭');
@@ -87,6 +87,18 @@ await withPhoneHost(async ({ base, client, store, a, b }) => {
         assert.equal(await el('model-panel').isVisible(), false, '点遮罩只收起侧栏');
       }
     }
+    for (const width of [1024, 1440]) {
+      await page.setViewportSize({width,height:820});
+      await page.locator('body[data-docked] #drawer').waitFor();
+      const drawer = await el('drawer').boundingBox(), chat = await el('chat').boundingBox();
+      assert.ok(chat.x >= drawer.x + drawer.width - 1);
+      await el('text').fill('旋转后保留草稿');
+      assert.equal(await el('drawer').evaluate(d=>d.matches(':modal')),false);
+      await el('close').click(); await el('drawer').waitFor({state:'hidden'});
+      await el('menu').click(); await el('drawer').waitFor();
+      assert.equal(await el('text').inputValue(),'旋转后保留草稿');
+    }
+    await el('text').fill('');
     await page.setViewportSize({ width: 390, height: 844 });
     await el('menu').click();
     assert.equal(await el('focus-toggle').isVisible(), false);

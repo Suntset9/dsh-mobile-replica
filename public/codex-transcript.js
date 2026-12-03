@@ -153,7 +153,7 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
       const content=element('div','codex-tool-body'), output=element('pre','codex-output'), links=element('div','codex-sources');
       const kind=message.commandKind, icon=kind==='read'?'file':kind==='listFiles'?'folder':kind==='search'||message.search?'search':message.callId?'command':'tool';
       head.append(glyph(icon),title,target); content.append(output,links); box.append(head,content);
-      for (const [enabled,label,action] of [[message.callId,'完整参数与结果',()=>inspectCommand(message.callId)],[message.childActivity,'查看子任务',showChildren]]) {
+      for (const [enabled,label,action] of [[message.callId && inspectCommand,'完整参数与结果',()=>inspectCommand(message.callId)],[message.childActivity && showChildren,'查看子任务',showChildren]]) {
         if (!enabled) continue;
         const button=element('button','quiet small'); button.type='button';button.textContent=label;button.onclick=action;content.append(button);
       }
@@ -180,7 +180,7 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
         result.append(link);if(hit.snippet)result.append(document.createTextNode(' · '+hit.snippet));row.links.append(result);
       }
     }
-    row.box.dataset.plain=String(!message.callId && !message.childActivity && !row.output.textContent && !row.links.childElementCount);
+    row.box.dataset.plain=String(!row.box.querySelector('button') && !row.output.textContent && !row.links.childElementCount);
     row.head.tabIndex=row.box.dataset.plain==='true'?-1:0;
     if (done && !message.isError && !message.childActivity)
       groupTools(row.box,message.callId ? message.commandKind || 'command' : 'tool/'+message.name,

@@ -129,7 +129,7 @@ test('the domain serves an admin landing and original PWA as separate entries',a
   env.ASSETS={fetch:req=>new Response(new URL(req.url).pathname)};
   const home=await worker.fetch(new Request(directoryOrigin+'/'),env);
   assert.equal(home.status,302); assert.equal(home.headers.get('Location'),directoryOrigin+'/m/');
-  for(const [address,file] of [['/admin','/m/admin.html'],['/admin/','/m/admin.html'],['/admin/chat','/m/index.html'],['/m/','/m/index.html'],['/m/open/session-fixture','/m/index.html']]) {
+  for(const [address,file] of [['/admin','/m/admin.html'],['/admin/','/m/admin.html'],['/admin/conversation','/m/index.html'],['/admin/chat','/m/index.html'],['/m/','/m/index.html'],['/m/open/session-fixture','/m/index.html']]) {
     const res=await worker.fetch(new Request(directoryOrigin+address),env);
     assert.equal(res.status,200);assert.equal(await res.text(),file);
   }

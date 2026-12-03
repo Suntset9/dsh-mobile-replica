@@ -162,7 +162,7 @@ export function drawerSwipe(thread, drawer, open) {
     let start;
     surface.addEventListener('touchstart', event => {
       start = null;
-      if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches) || event.touches.length !== 1) return;
+      if (document.body.hasAttribute('data-docked') || !(navigator.standalone || matchMedia('(display-mode: standalone)').matches) || event.touches.length !== 1) return;
       if (document.querySelector('dialog[open]:not(#drawer)') || document.activeElement?.matches('input,textarea') ||
           (window.visualViewport?.scale || 1) > 1.02) return;
       const selection = getSelection();

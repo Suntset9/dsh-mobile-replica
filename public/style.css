@@ -686,3 +686,58 @@ html[data-theme="dark"] #effort-card { --muted: #b9b9be; }
 .codex-sources a { color: var(--accent); }
 .codex-earlier { justify-self: start; color: var(--muted); min-height: 42px; }
 .codex-batch-body { padding-inline-start: 15px; margin-inline-start: 7px; border-inline-start: 1px solid var(--line); }
+
+/* The installed PWA and the browser conversation share one reading surface. */
+html[data-chat-access="admin"] #pair { display: none; }
+.registry-back {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; justify-self: end;
+  min-width: 44px; min-height: 44px; color: var(--muted); text-decoration: none; border-radius: 10px; font-size: 13px;
+}
+.registry-back span { display: none; }
+.registry-back:focus-visible { outline: 2px solid var(--accent); }
+#chat-reconnect { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 8px 14px; background: var(--warn-bg); color: var(--warn-ink); font-size: 13px; }
+#chat-reconnect button { flex: none; }
+.admin-service { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--muted); font-size: 12px; }
+.admin-service span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.admin-service .line-icon { width: 15px; height: 15px; }
+.admin-device { display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 13px; font-weight: 580; padding: 0 8px; }
+.admin-device strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admin-model { margin-inline: auto 5px; max-width: 75%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.admin-media { display: block; margin-block: 4px; color: var(--muted); font-size: 13px; }
+html[data-chat-access="admin"] .drawer-footer { justify-content: flex-end; }
+html[data-chat-access="admin"] #title { cursor: default; }
+html[data-chat-access="admin"] #device-groups > .hint { padding: 0 10px; }
+
+@media (min-width: 640px) {
+  #chat { max-width: none; transform: none; transition: none; }
+  #thread { padding-inline: max(28px, calc((100% - 760px) / 2)); }
+  .composer-wrap { width: min(100%, 816px); align-self: center; padding: 0 24px max(18px, env(safe-area-inset-bottom)); }
+  .chat-bar { border-bottom: 1px solid var(--line); min-height: 62px; }
+  .registry-back span { display: inline; }
+  html[data-chat-access="admin"] .chat-bar { grid-template-columns: minmax(96px, 1fr) minmax(0, 4fr) minmax(96px, 1fr); }
+  #menu { justify-self: start; }
+  #open-more { justify-self: end; }
+}
+@media (min-width: 900px) {
+  :root { --drawer-width: clamp(254px, 23vw, 312px); }
+  body[data-docked] #chat { inset-inline-start: var(--drawer-width); }
+  body[data-docked] #menu, html[data-chat-access="admin"] body[data-docked] #drawer .fleet-entry { display: none; }
+  body[data-docked] .chat-bar, html[data-chat-access="admin"] body[data-docked] .chat-bar { grid-template-columns: minmax(0, 1fr) auto; }
+  body[data-docked] .chat-heading { grid-column: 1; }
+  #drawer[open]:not(:modal) {
+    position: fixed; top: 0; height: 100dvh; max-height: none; border-inline-end: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg) 73%, var(--pill)); animation: none;
+  }
+  #drawer:not(:modal) .list-head { padding-block: 4px; }
+  #drawer:not(:modal) .round-tool { width: 34px; flex-basis: 34px; }
+  #drawer:not(:modal) .workspace-group { margin-top: 8px; }
+  #drawer:not(:modal) .chat-row { padding-left: 15px; }
+  #drawer:not(:modal) .chat-row:is(.unread,.running)::before { left: 5px; }
+  .chat-bar, html[data-chat-access="admin"] .chat-bar { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; padding-inline: clamp(16px, 2vw, 32px); }
+  .chat-heading { text-align: start; }
+  .chat-status { justify-content: start; }
+  #title { padding-inline: 0; }
+  .registry-back { padding-inline: 10px; }
+  .registry-back:hover, .chat-row:hover:not(.on) { background: var(--pill); }
+  #thread { padding-top: 28px; }
+}

@@ -209,10 +209,9 @@ export default {
       return Response.redirect(url.origin + '/m/' + url.search, 302);
     if (url.pathname === '/m/admin.html') return Response.redirect(url.origin + '/admin', 302);
     if (url.pathname === '/admin' || url.pathname === '/admin/') url.pathname = '/m/admin.html';
-    if (url.pathname === '/admin/conversation') url.pathname = '/m/admin-conversation.html';
     // A desktop entry outside the mobile worker scope can also open from browsers
     // that still have an older, offline-first /m/ shell installed.
-    if (url.pathname === '/admin/chat' || url.pathname === '/m/' || /^\/m\/open\/session-[\w-]{1,100}$/.test(url.pathname))
+    if (url.pathname === '/admin/conversation' || url.pathname === '/admin/chat' || url.pathname === '/m/' || /^\/m\/open\/session-[\w-]{1,100}$/.test(url.pathname))
       url.pathname = '/m/index.html';
     if (!/^\/m\/[a-z\d][a-z\d._-]*$/i.test(url.pathname) || url.pathname.startsWith('/m/settings.'))
       return reply(404, {});

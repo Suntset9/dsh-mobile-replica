@@ -24,7 +24,7 @@ function timeLabel(at) {
   return new Intl.DateTimeFormat(undefined,{hour:'2-digit',minute:'2-digit',hour12:false}).format(at);
 }
 function compact(n) { return n >= 1e6 ? +(n/1e6).toFixed(1)+'M' : n >= 1000 ? +(n/1000).toFixed(1)+'K' : String(n); }
-export function messageTools({ client, chat, fork, history, save, failed, notice }) {
+export function messageTools({ client, chat, fork, history, save, failed, notice, readTurns = true }) {
   const detail = document.getElementById('response-detail'), body = document.getElementById('response-body'), title = document.getElementById('response-title');
   const assistants = new Map();
   let revision = 0, timer, pending = new Set(), read = 0, screen = 0;
@@ -105,7 +105,7 @@ export function messageTools({ client, chat, fork, history, save, failed, notice
       const retry = message.role === 'assistant';
       action(box, retry ? 'retry' : 'edit', retry ? '重新回答' : '编辑消息', () => history(owner,message,retry));
     }
-    if(client.info?.capabilities?.codexActions?.includes('session/fork') && message.role==='assistant' &&
+    if(fork && client.info?.capabilities?.codexActions?.includes('session/fork') && message.role==='assistant' &&
         message.phase!=='commentary' && message.turnId && !owner?.readOnly) {
       action(box,'branch','从这一轮创建分支',()=>fork(owner,message.seq,message.turnId));
     }
@@ -134,7 +134,7 @@ export function messageTools({ client, chat, fork, history, save, failed, notice
     const box=document.createElement('div');box.className='message-tools '+message.role+'-tools';group.append(box);
     const record={box,message,owner:chat(),turn:null};
     draw(record);
-    if(client.engine !== 'codex' && message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
+    if(readTurns && client.engine !== 'codex' && message.role==='assistant' && Number.isSafeInteger(message.seq)) {assistants.set(message.seq,record);pending.add(message.seq);}
   }
   async function sync() {
     const keys=[...pending], owner=chat(), rev=revision, request=++read; pending.clear();
