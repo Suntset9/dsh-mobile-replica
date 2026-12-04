@@ -12,7 +12,7 @@ const statusLabel = {
 const count = (n) => Number(n || 0).toLocaleString();
 const row = (label, run, hint) => ({ label, run, hint });
 
-export function codexTools({ client, chat, sheet, onSheet, refresh, projects, notice, findItem,openSide,chooseSkill,queueMode }) {
+export function codexTools({ client, chat, sheet, onSheet, refresh, projects, pickProject, notice, findItem,openSide,chooseSkill,queueMode }) {
   const supported = (action) => client.allows?.(action) !== false && client.info?.capabilities?.codexActions?.includes(action);
   function scoped(session) {
     const host = client.device;
@@ -211,20 +211,8 @@ export function codexTools({ client, chat, sheet, onSheet, refresh, projects, no
         const title = await ask('项目名称', p.name);
         if (title) await change('workspace/rename', { title });
       }),
-      row(
-        '编辑项目目录',
-        async () => {
-          const value = await ask('每行一个现有目录', p.roots.join('\n'), true);
-          if (value)
-            await change('codex/project-roots', {
-              roots: value
-                .split(/\r?\n/)
-                .map((s) => s.trim())
-                .filter(Boolean),
-            });
-        },
-        p.roots.join(' · ')
-      ),
+      row('编辑项目目录', () => pickProject(p), p.roots.length + ' 个目录'),
+      ...(supported('workspace/register') ? [row('新建独立项目', () => pickProject())] : []),
       row('调整项目顺序', () =>
         sheet('移到哪个项目前面', [
           ...projects()

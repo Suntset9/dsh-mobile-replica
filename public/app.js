@@ -6,10 +6,10 @@ import { actionSheet, composeViewport, imageViewer, messageScroll } from './mobi
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
 import { messageTools } from './message-tools.js?v=0.24.15';
-import { workspacePicker } from './workspace-picker.js?v=0.17.0';
+import { workspacePicker } from './workspace-picker.js?v=0.24.16';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
-import { codexTools } from './codex-tools.js';
+import { codexTools } from './codex-tools.js?v=0.24.16';
 import { queueComposer } from './queue-composer.js';
 import { codexUserText } from './codex-message.js?v=0.24.15';
 import { codexTranscript } from './codex-transcript.js';
@@ -125,7 +125,7 @@ const nativeTools = codexTools({client,chat:()=>current,sheet:openSheet,onSheet,
     if(!current) select(pendingChat(state.workspace));
     const old=skillDraft();if(!old.some(r=>r.key===s.key)) setSkillDraft([...old,{key:s.key,name:s.name}]);
     closeSheet();$('text').focus();
-  },projects:()=>state.workspaces,refresh:async()=>{await loadWorkspaces();await refreshList();},
+  },projects:()=>state.workspaces,pickProject:project=>addWorkspace(project),refresh:async()=>{await loadWorkspaces();await refreshList();},
   async findItem(id,load=false) {
     const selector='[data-codex-item="'+CSS.escape(id)+'"]',window=historyWindow;
     let item=$('messages').querySelector(selector);
@@ -444,6 +444,8 @@ function controls() {
   $('plus').hidden = !chatOnly() && !available('codex/image');
   $('operations').hidden = !available('codex/progress');
   $('ws-add').hidden = !available('workspace/register');
+  $('ws-add').title = codex ? '新建独立项目' : '添加工作区';
+  $('ws-add').setAttribute('aria-label', $('ws-add').title);
   $('extensions').hidden = $('selfcheck').hidden = codex;
   send.hidden = readOnly || (codex && showStop);
   $('composer').classList.toggle('is-busy', busy && !codex);
@@ -1338,8 +1340,22 @@ async function useWorkspace(item) {
   await identity('put', item.path, 'selected-project:' + ownerOf(device));
 }
 const addWorkspace = workspacePicker({ client, failed,
+  updated: async projectId => {
+    const device = client.device;
+    const wasSelected = state.workspaces.some(item => item.id === projectId && item.path === state.workspace);
+    await loadWorkspaces();
+    if (client.device !== device) return;
+    const project = state.workspaces.find(item => item.id === projectId);
+    if (wasSelected && project && state.workspace !== project.path) await useWorkspace(project);
+    else paintLists();
+    if (client.device === device) notice('项目目录已保存');
+  },
   selected: async (registered, created) => {
     const owner = ownerOf(client.device);
+    if (client.engine === 'codex') {
+      await loadWorkspaces();
+      if (owner !== ownerOf(client.device)) return;
+    }
     let item = state.workspaces.find(w => w.id === registered.workspaceId);
     if (!item) {
       item = { id: registered.workspaceId, name: registered.title || basename(registered.path),
@@ -1369,7 +1385,7 @@ async function pickWorkspace() {
     label: workspaceTitle(item), hint: item.path, selected: item.path === state.workspace,
     run: async () => { await useWorkspace(item); notice((codex ? '新对话将使用 ' : '新对话和上传文件将使用 ') + item.name); },
   }));
-  if (available('workspace/register')) items.push({ label: '添加工作区', run: addWorkspace });
+  if (available('workspace/register')) items.push({ label: codex ? '新建独立项目' : '添加工作区', run: addWorkspace });
   openSheet(codex ? '新对话的工作区' : '新对话与上传的工作区', items);
 }
 

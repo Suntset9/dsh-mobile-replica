@@ -518,6 +518,22 @@ label.decision-option, button.decision-option { cursor:pointer; }
 #workspace-add[open] { display: flex; flex-direction: column; overflow: hidden; padding: 16px 16px max(12px,env(safe-area-inset-bottom)); }
 #workspace-add[data-browse] { height: min(88dvh,800px); max-height: calc(var(--keyboard-height,100dvh) - 8px); }
 #workspace-add-title { flex: none; margin: 0 0 7px; font-size: 17px; line-height: 24px; font-weight: 650; outline: none; }
+#workspace-roots { flex: none; border-bottom: 1px solid var(--line); padding-bottom: 5px; }
+#workspace-roots h3 { margin: 3px 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+#workspace-selected { list-style: none; margin: 0; padding: 0; max-height: min(24dvh, 180px); overflow-y: auto; overscroll-behavior: contain; }
+#workspace-selected li { display: flex; align-items: center; min-width: 0; }
+#workspace-selected .selected-directory { flex: 1; min-width: 0; min-height: 44px; padding: 5px 0; text-align: start; overflow-wrap: anywhere; }
+#workspace-selected .selected-directory:hover strong { text-decoration: underline; }
+#workspace-selected strong, #workspace-selected small { display: block; }
+#workspace-selected strong { font-size: 14px; font-weight: 600; }
+#workspace-selected small { font-size: 12px; color: var(--muted); }
+#workspace-selected button:not(.selected-directory) { flex: none; width: 44px; min-height: 44px; font-size: 18px; color: var(--muted); }
+.directory-option, .directory-current, .directory-toggle { display: flex; align-items: center; }
+.directory-option .directory-row { flex: 1; min-width: 0; }
+.directory-current, .directory-toggle { min-height: 44px; cursor: pointer; }
+.directory-current { gap: 10px; padding: 0 8px; font-size: 14px; }
+.directory-toggle { width: 44px; flex: none; justify-content: center; }
+#workspace-add input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; margin: 0; accent-color: var(--accent); }
 #workspace-add-fields { flex: none; min-width: 0; position: relative; z-index: 1; border-bottom: 1px solid var(--line); }
 .directory-toolbar, #workspace-crumbs, .directory-form, .directory-row, .directory-footer { display: flex; align-items: center; }
 #workspace-crumbs { flex: 1; min-width: 0; gap: 3px; overflow-x: auto; scrollbar-width: none; }

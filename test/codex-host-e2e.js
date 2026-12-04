@@ -948,6 +948,12 @@ async function main() {
   const ticket = await pair();
   const phone = new MobileClient(base);
   await phone.pair(ticket.code);
+  if (process.argv.includes('--project-folders')) {
+    const {checkProjectFolders} = await import('./codex-project-picker-e2e.js');
+    try { await checkProjectFolders({root, base, phone, pair}); }
+    finally { await first.close(); }
+    return;
+  }
   await assert.rejects(new MobileClient(base).pair(ticket.code), { status: 401 });
   assert.deepEqual((await phone.workspaces()).roots, [cwd]);
   await assert.rejects(phone.newSession(root, crypto.randomUUID()), { status: 403 });

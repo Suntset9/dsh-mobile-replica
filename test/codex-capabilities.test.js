@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHash, sign } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { codexProgress } from '../lib/codex/progress.js';
 import { nativeApproval } from '../lib/codex/permissions.js';
+import { projectActionsFor } from '../lib/codex/mobile-actions.js';
 import { codexUpdater, codexReleaseCheck } from '../lib/codex/update.js';
 import { desktopBackground } from '../lib/codex/background.js';
 import { createApprovals } from '../lib/approvals.js';
@@ -43,6 +44,23 @@ test('native permission scopes are an explicit decision on exactly the displayed
   assert.throws(() => requireAccess('readonly', 'codex/review'), { status: 403 });
   assert.throws(() => requireAccess('standard', 'codex/project-roots'), { status: 403 });
   assert.doesNotThrow(() => requireAccess('readonly', 'codex/progress'));
+});
+
+test('project root saves retain the winning edit and accept a retry of an applied selection', async t => {
+  const base = await realpath(await temporary(t));
+  const [first, second, third] = await Promise.all(['first','second','third'].map(async name => {
+    const path = join(base, name); await mkdir(path); return path;
+  }));
+  let paths = [first], writes = 0;
+  const action = projectActionsFor({async call(method, data) {
+    assert.equal(method, 'project/update');
+    paths = data.roots.map(root => root.path);
+    writes++;
+  }}, async () => [{id:'project', roots:paths.map(path => ({path}))}]);
+  const save = added => action('codex/project-roots', {workspaceId:'project', roots:[first,added], expectedRoots:[first]});
+  const [a,b] = await Promise.allSettled([save(second),save(third)]);
+  assert.equal(a.status,'fulfilled'); assert.equal(b.reason.status,409);
+  await save(second); assert.equal(writes,1); assert.deepEqual(paths,[first,second]);
 });
 
 test('progress can be reopened and read by file without including all patch bodies in the overview', async (t) => {

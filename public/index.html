@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.15">
-  <script src="/m/heal.js?v=0.24.15"></script>
-  <script type="module" src="/m/app.js?v=0.24.15"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.16">
+  <script src="/m/heal.js?v=0.24.16"></script>
+  <script type="module" src="/m/app.js?v=0.24.16"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -215,6 +215,10 @@
 
   <dialog id="workspace-add" aria-labelledby="workspace-add-title">
     <h2 id="workspace-add-title" tabindex="-1" autofocus>选择工作区目录</h2>
+    <section id="workspace-roots" aria-labelledby="workspace-roots-title" hidden>
+      <h3 id="workspace-roots-title">已选目录</h3>
+      <ol id="workspace-selected"></ol>
+    </section>
     <div id="workspace-add-fields" hidden>
       <div class="directory-toolbar">
         <nav id="workspace-crumbs" aria-label="当前目录"></nav>
@@ -240,6 +244,7 @@
     <p id="workspace-add-status" role="status"></p>
     <button id="workspace-add-retry" class="quiet" type="button" hidden>重试</button>
     <div id="workspace-scroll" hidden>
+      <label id="workspace-current" class="directory-current" hidden><input id="workspace-current-check" type="checkbox">选择当前文件夹</label>
       <button id="workspace-home" class="directory-row" type="button" hidden><span class="symbol folder-icon" aria-hidden="true"></span><span>主目录</span></button>
       <div id="workspace-folders"></div>
       <button id="workspace-more" class="quiet" type="button" hidden>更多文件夹</button>
