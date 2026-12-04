@@ -28,11 +28,19 @@
         <button data-filter="running" aria-pressed="false">运行中 <span></span></button>
         <button data-filter="pending" aria-pressed="false">待批准申请 <span></span></button>
       </div><span id="search-results" role="status" hidden></span>
-        <input id="lookup" type="search" aria-label="搜索电脑名称、电脑编号或登记编号" placeholder="搜索名称或编号" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input id="lookup" type="search" aria-label="搜索电脑名称、服务类型、电脑编号或登记编号" placeholder="名称、类型或编号" autocomplete="off" autocapitalize="off" spellcheck="false">
         <button id="refresh" class="secondary">刷新</button></div>
-      <div class="table"><div class="headrow"><span>电脑与服务</span><span>状态</span><span>最近上报</span><span></span></div>
-        <div id="services"></div><p id="empty" hidden></p>
-      </div>
+      <div id="services"></div><p class="table" id="empty" hidden></p>
+      <template id="service-group">
+        <details class="table service-group" open>
+          <summary>
+            <span class="group-heading"><span class="service-icon" aria-hidden="true"></span><strong></strong><span class="group-count"></span></span>
+            <span class="column-label" aria-hidden="true">状态</span><span class="column-label" aria-hidden="true">最近上报</span>
+            <span class="group-chevron" aria-hidden="true"></span>
+          </summary>
+          <div class="group-rows"></div>
+        </details>
+      </template>
       <details id="history" hidden>
         <summary>未识别的历史登记 <span id="history-count"></span></summary>
         <p>这些网关尚未上报名称和服务类型，已停用、已停止或超过五分钟未上报。可在「管理」中命名或移除历史登记。</p>
@@ -43,7 +51,7 @@
     <p id="notice" role="status">正在连接管理后台…</p>
     <button id="retry" class="secondary" hidden>重新连接</button>
   </main>
-  <dialog id="editor"><form method="dialog"><div class="modal-head"><h2 id="service-title">管理服务</h2>
+  <dialog id="editor" aria-labelledby="service-title"><form method="dialog"><div class="modal-head"><h2 id="service-title">管理服务</h2>
     <button class="close" aria-label="关闭">×</button></div></form>
     <div id="service-id"></div>
     <p class="detail" id="identity-help" hidden></p>

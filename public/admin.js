@@ -14,6 +14,23 @@ if (outcome) history.replaceState(null,'','/admin');
 if (reason) $('login-message').textContent = reason;
 let services = [], now = 0, filter = 'all', selected, timer, sequence = 0;
 let readingPairings = false;
+const serviceGroups = Object.entries({...engine, unknown:'类型待上报'}).map(([type, label]) => {
+  const panel = $('service-group').content.firstElementChild.cloneNode(true);
+  const heading = panel.querySelector('strong'), icon = panel.querySelector('.service-icon');
+  heading.textContent = label; heading.id = 'group-' + type;
+  panel.setAttribute('aria-labelledby', heading.id);
+  panel.dataset.engine = type;
+  if (type === 'unknown') icon.append(el('i','mark'));
+  else {
+    const image = el('img'); image.alt = '';
+    image.src = type === 'codex' ? '/m/chatgpt-app.png' : '/m/whale-badge.png';
+    icon.append(image);
+  }
+  panel.hidden = true;
+  $('services').append(panel);
+  return {type, panel, count:panel.querySelector('.group-count'), rows:panel.querySelector('.group-rows'), browseOpen:true};
+});
+let previousSearch = '';
 function status(item) {
   if (item.registration === 'disabled') return ['disabled','已停用登记'];
   if (item.registration === 'pending') return ['pending','待批准'];
@@ -45,11 +62,8 @@ function serviceRows(items) {
   const rows = document.createDocumentFragment();
   for (const s of items) {
     const [state, label] = status(s);
-    const row = el('article','row'), identity = el('div','identity'), icon = el('span','service-icon'), info = el('div');
-    if (engine[s.engine]) {
-      const img = el('img'); img.alt = ''; img.src = s.engine === 'codex' ? '/m/chatgpt-app.png' : '/m/whale-badge.png'; icon.append(img);
-    } else icon.append(el('i','mark'));
-    const detail = [engine[s.engine] || '服务类型待上报', platform[s.platform], s.version && 'v' + s.version];
+    const row = el('article','row'), info = el('div','identity');
+    const detail = [platform[s.platform], s.version && 'v' + s.version];
     const title = el('strong','',name(s));
     if (s.registration === 'approved' && !s.historical && tokenPattern.test(s.id)) {
       const link = el('a','chat-link');
@@ -63,16 +77,31 @@ function serviceRows(items) {
       info.append(link);
     } else info.append(title);
     if (s.adminChat) detail.push(s.adminWorkspace ? '完整工作台' : '后台可聊');
-    info.append(el('span','detail',detail.filter(Boolean).join(' · ')),identifiers(s));
-    identity.append(icon,info);
+    const description = detail.filter(Boolean).join(' · ');
+    if (description) info.append(el('span','detail',description));
+    info.append(identifiers(s));
     const manage = el('button','manage','管理');
     manage.dataset.serviceId = s.id;
     manage.setAttribute('aria-label',['管理 ' + name(s), engine[s.engine] || s.id.slice(0,8)].join(' · '));
     manage.onclick = ()=>openEditor(s);
-    row.append(identity,el('span','state ' + state,label),el('span','seen',moment(s.seen)),manage);
+    row.append(info,el('span','state ' + state,label),el('span','seen',moment(s.seen)),manage);
     rows.append(row);
   }
   return rows;
+}
+function showServices(items, query) {
+  for (const group of serviceGroups) {
+    const matches = items.filter(item => (Object.hasOwn(engine,item.engine) ? item.engine : 'unknown') === group.type);
+    if (query !== previousSearch) {
+      // Reveal search hits even when their group was folded. Clearing the search restores the list.
+      if (!previousSearch) group.browseOpen = group.panel.open;
+      group.panel.open = query ? true : group.browseOpen;
+    }
+    group.panel.hidden = !matches.length;
+    group.count.textContent = matches.length + ' 个服务';
+    group.rows.replaceChildren(serviceRows(matches));
+  }
+  previousSearch = query;
 }
 function render() {
   const registered = [], pending = [], history = [];
@@ -95,10 +124,10 @@ function render() {
   $('filters').hidden = !!query;
   $('search-results').hidden = !query;
   $('search-results').textContent = query ? '搜索结果 ' + selectedRows.length : '';
-  $('services').replaceChildren(serviceRows(selectedRows));
+  showServices(selectedRows, query);
   $('empty').hidden = selectedRows.length > 0;
   const empty = {all:'目前没有已登记的服务。',running:'目前没有正在上报的服务。',pending:'目前没有待批准的申请。'};
-  $('empty').textContent = query ? '没有匹配的名称或编号。' : empty[filter];
+  $('empty').textContent = query ? '没有匹配的服务。' : empty[filter];
   $('history').hidden = !!query || filter !== 'all' || !history.length;
   $('history-count').textContent = history.length;
   const historyList = $('history-services');
@@ -106,7 +135,7 @@ function render() {
   if (!$('history').hidden && $('history').open) historyList.append(serviceRows(history));
 }
 function signedOut() {
-  services = []; $('services').replaceChildren(); $('history-services').replaceChildren();
+  services = []; showServices([], ''); $('history-services').replaceChildren();
   $('lookup').value = '';
   $('history').open = false; $('console').hidden = true; $('gate').hidden = false;
   if ($('editor').open) $('editor').close();
@@ -181,7 +210,7 @@ const actions = {pending:['approve','批准登记','批准后，此网关可向�
   disabled:['restore','恢复登记','恢复后，服务可以重新上报线路。']};
 function openEditor(s) {
   selected = s;
-  $('service-title').textContent = name(s);
+  $('service-title').textContent = [name(s), engine[s.engine]].filter(Boolean).join(' · ');
   $('service-id').replaceChildren(identifiers(s));
   $('legacy-lookup').hidden = !!s.fingerprint || !tokenPattern.test(s.id);
   $('legacy-lookup').open = false;

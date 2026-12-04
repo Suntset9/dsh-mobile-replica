@@ -210,19 +210,23 @@ try {
   assert.equal((await call(candidateId,'PUT',candidate,candidateRecord)).status,403);
   await dashboard.reload(); await dashboard.getByText('@owner-fixture').waitFor();
   const buttonFor = (list,id) => dashboard.locator(list + ' button[data-service-id="'+id+'"]');
+  const group = type => dashboard.locator('#services details[data-engine="'+type+'"]');
   assert.equal(await buttonFor('#services',candidateId).count(),0);
   assert.equal(await dashboard.locator('[data-filter="all"] span').textContent(),'2');
   const lookup = dashboard.getByRole('searchbox');
   await lookup.fill(candidateFingerprint.slice(0,12));
   const found = dashboard.locator('#services .row');
   assert.equal(await found.count(),1);
+  assert.equal(await group('codex').locator('.group-count').textContent(),'1 个服务');
+  assert.equal(await group('dsh').isVisible(),false);
   await found.getByText(candidateFingerprint.slice(0,12),{exact:true}).waitFor();
   await found.getByText(candidateId.slice(0,8),{exact:true}).waitFor();
   await found.getByText('待批准',{exact:true}).waitFor();
-  await lookup.fill('没有这台电脑'); await dashboard.getByText('没有匹配的名称或编号。').waitFor();
+  await lookup.fill('没有这台电脑'); await dashboard.getByText('没有匹配的服务。').waitFor();
   await lookup.fill('');
   await dashboard.locator('[data-filter="pending"]').click(); assert.equal(await dashboard.locator('.row').count(),1);
   await dashboard.getByRole('button',{name:'管理 Windows 实验机'}).click();
+  await dashboard.getByRole('dialog',{name:'Windows 实验机 · Codex',exact:true}).waitFor();
   await dashboard.locator('#editor').getByText(candidateFingerprint.slice(0,12),{exact:true}).waitFor();
   await dashboard.locator('#editor').getByText(candidateId.slice(0,8),{exact:true}).waitFor();
   assert.equal(await dashboard.locator('#legacy-lookup').isVisible(),false);
@@ -249,6 +253,7 @@ try {
   values.set('candidate:'+unknownRequest,{seen:Date.now(),meta:{}});
   await dashboard.locator('#refresh').click();
   await buttonFor('#services',unnamedLive).waitFor();
+  assert.equal(await group('unknown').locator('button[data-service-id="'+unnamedLive+'"]').count(),1);
   await buttonFor('#services',namedOffline).waitFor();
   assert.equal(await buttonFor('#services',historicalSlot).count(),0);
   assert.equal(await buttonFor('#services',unknownRequest).count(),0);
@@ -294,7 +299,7 @@ try {
   await buttonFor('#services',historicalSlot).waitFor();
   assert.equal(await dashboard.locator('#history').isVisible(),false);
   await lookup.fill(retiredSlot.slice(0,8));
-  await dashboard.getByText('没有匹配的名称或编号。').waitFor(); await lookup.fill('');
+  await dashboard.getByText('没有匹配的服务。').waitFor(); await lookup.fill('');
   await dashboard.locator('[data-filter="running"]').click();
   assert.equal(await buttonFor('#services',historicalSlot).count(),0);
   await buttonFor('#services',unnamedLive).waitFor();
@@ -317,7 +322,8 @@ try {
   await dashboard.getByText('办公室 Windows',{exact:true}).waitFor();
   assert.match(await buttonFor('#services',windows.slot).locator('..').innerText(),/已停止/);
   await phoneAdmin.close();
-  for(const width of [360,390,1150]) {
+  for(const [width,colorScheme] of [[360,'dark'],[390,'light'],[1150,'dark']]) {
+    await dashboard.emulateMedia({colorScheme});
     await dashboard.setViewportSize({width,height:800});
     assert.equal(await dashboard.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   }
@@ -335,7 +341,24 @@ try {
   }
   const linkFor = h => dashboard.locator('a.chat-link[data-service-id="'+h.slot+'"]');
   await dashboard.locator('#refresh').click();
-  await linkFor(office).waitFor();
+  for (const [type,label,h] of [['codex','Codex',office],['dsh','DeepSeek Harness',home]]) {
+    const section = dashboard.getByRole('group',{name:label,exact:true});
+    await section.getByRole('link',{name:'打开会话 · 同名电脑 · '+label,exact:true}).waitFor();
+    const target = new URL(await linkFor(h).getAttribute('href'),directoryOrigin);
+    assert.equal(new URLSearchParams(target.hash.slice(1)).get('registration'),h.slot);
+    assert.equal(await group(type).locator('.group-count').textContent(),(await section.locator('.row').count())+' 个服务');
+  }
+  await group('codex').locator('summary').click();
+  await dashboard.locator('#refresh').click(); await dashboard.locator('#refresh:enabled').waitFor();
+  assert.equal(await linkFor(office).isVisible(),false);
+  await lookup.fill('同名电脑');
+  assert.deepEqual(await dashboard.locator('#services details:visible .group-count').allTextContents(),['1 个服务','1 个服务']);
+  assert.equal(await linkFor(office).isVisible(),true);
+  await lookup.fill('deepseek');
+  assert.deepEqual(await dashboard.locator('#services details:visible summary strong').allTextContents(),['DeepSeek Harness']);
+  await lookup.fill('');
+  assert.equal(await linkFor(office).isVisible(),false);
+  await group('codex').locator('summary').click();
   const otherTicket = home.store.invite(), received = '网页验收';
   for (const [i,h] of [office,home,office].entries()) {
     const link = linkFor(h);
