@@ -362,6 +362,20 @@ async function checkDesktopHistory(phone, checkView) {
     assert.deepEqual(new Set(workspaces.roots), new Set([cwd,otherCwd]));
     assert.ok(workspaces.items.some((w) => w.id === project.id && w.sessionIds.includes(id)));
     assert.ok(workspaces.items.some((w) => w.name === '最近' && w.sessionIds.includes(id)));
+    // Reproduce a desktop sidebar move while the chat keeps its original cwd.
+    const legacyId = crypto.randomUUID(), targetPath = join(root, 'second-desktop-project');
+    await mkdir(targetPath);
+    const {project:target} = await source.rpc('project/create', {
+      name:'另一个桌面项目',roots:[{path:targetPath}],metadata:{'codex.localProjectId':legacyId},
+      idempotencyKey:crypto.randomUUID(),
+    });
+    const preferences = join(home,'.codex-global-state.json');
+    await writeFile(preferences,JSON.stringify({'thread-project-assignments':{[thread.id]:{projectKind:'local',projectId:legacyId}}}));
+    const moved = (await phone.workspaces()).items;
+    assert.ok(moved.find(w => w.id === target.id).sessionIds.includes(id));
+    assert.ok(!moved.find(w => w.id === project.id).sessionIds.includes(id));
+    assert.ok(moved.find(w => w.recent).sessionIds.includes(id));
+    await rm(preferences);
     const last = await phone.messages(id, { limit: 1 });
     assert.equal(last.messages[0].text, '海风收到');
     const older = await phone.messages(id, { beforeSeq: last.beforeSeq, throughSeq: last.cursor, limit: 1 });

@@ -58,8 +58,8 @@ try {
         if (addedSessions.has(id)) chat.title = text;
       },
       workspaces:async()=>({items:[
-        {id:'fixture-project',name:'桌面主项目',path:root,default:true,sessionIds:sessions.map(chat=>chat.id)},
-        {id:'empty-project',name:'尚无会话的项目',path:join(root,'empty'),sessionIds:[]},
+        {id:'fixture-project',name:'桌面主项目',path:root,default:true,nativeProject:!!i,sessionIds:sessions.map(chat=>chat.id)},
+        {id:'empty-project',name:'尚无会话的项目',path:join(root,'empty'),nativeProject:!!i,sessionIds:[]},
       ],roots:[root],defaultId:'fixture-project'}), workspaceFlags:()=>({archived:new Set(),pinned:new Set()})};
     if (i) {
       host.actions = new Set(('pair device/access session/read sessions events/stream session/new session/send session/delivery session/messages session/stop session/queue models session/select-model workspace/list routes/list sidebar/folds question/list approval/list file/list codex/image codex/progress session/search').split(' '));
@@ -381,6 +381,7 @@ try {
   };
   for (const h of hosts) {
     const deviceCount = h.store.devices().length;
+    if (h === office) h.sessions[0].cwd = join(root,'empty');
     await setAccess(h,true);
     await freshList.goto(directoryOrigin+'/admin');
     await freshList.locator('a.chat-link[data-service-id="'+h.slot+'"]').click();
@@ -391,6 +392,16 @@ try {
     assert.equal(await freshList.locator('#model-chip').isVisible(),false);
     await setAccess(h,true,'workspace'); await freshList.reload();
     await freshList.locator('html[data-admin-scope="workspace"] #chats').getByText('尚无会话的项目').waitFor();
+    if (h === office) {
+      assert.equal(await freshList.locator('#chat-project').textContent(),'桌面主项目');
+      await freshList.locator('#chats').getByText('暂无聊天',{exact:true}).waitFor();
+      const projectOf = await freshList.locator('#chats [data-chat="session-same-id"]').evaluate(row =>
+        row.previousElementSibling.querySelector('.group-toggle span').textContent);
+      assert.equal(projectOf,'桌面主项目');
+      const toggle = freshList.getByRole('button',{name:'项目',exact:true});
+      await toggle.click(); assert.equal(await freshList.locator('#chats .group-toggle').count(),0);
+      await toggle.click();
+    }
     await freshList.locator('#chats').getByRole('button',{name:'桌面主项目的工作区操作'}).click();
     await freshList.getByRole('button',{name:'浏览工作区文件'}).click();
     await freshList.getByRole('button',{name:'工作台验收.txt'}).waitFor();

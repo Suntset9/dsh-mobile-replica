@@ -7,7 +7,7 @@
 ## 在电脑上安装
 
 1. 先在 Mac 或 Windows x64 安装 Codex 桌面版，用自己的账号打开一次。安装器要求带有 `codex plugin` 和 `codex app-server` 的 Codex，以及 Node.js 24 或更新版本。双击安装器会查找系统和桌面应用随附的 Node。
-2. 解压本分支的 `codex-mobile-0.4.5.zip` 到长期保留的文件夹。Mac 双击 `scripts/install-codex-macos.command`，Windows 双击 `scripts\install-codex-windows.cmd`。安装器向当前用户的 Codex 登记一个本地插件。插件会从解压目录加载程序，移动目录后需再运行一次安装器。
+2. 解压本分支的 `codex-mobile-0.4.7.zip` 到长期保留的文件夹。Mac 双击 `scripts/install-codex-macos.command`，Windows 双击 `scripts\install-codex-windows.cmd`。安装器向当前用户的 Codex 登记一个本地插件。插件会从解压目录加载程序，移动目录后需再运行一次安装器。
 3. 用日常的 Codex 图标打开一个新会话，或重新进入一个已有会话。安装目录之外会生成一份用户配置。Mac 在 Finder 按 ⇧⌘G 输入 `~/.dsh-mobile-codex`，Windows 在资源管理器地址栏输入 `%USERPROFILE%\.dsh-mobile-codex`。打开其中的「手机配对」，等电脑显示公网隧道已连接，点「生成配对码」。本机浏览器也可以打开 [配对面板](http://127.0.0.1:17861/m/settings.html)。
 4. 从原 iPhone 主屏幕图标打开侧栏，点电脑名 →「再连一台电脑」→「扫码配对」。选择「电脑名 · Codex」就可以发消息。在「电脑与线路」选「自动选择线路」。同一 Wi-Fi 下，手机验证电脑的域名证书并优先直连。切到 5G 后使用公网，回到家会再试局域网。如果 iOS 询问能否访问本地网络，选「允许」。换 IP 和证书续期均由电脑处理。[手机主屏幕入口](https://dsh.sunsetfield.xyz/m/)
 
@@ -33,7 +33,7 @@ Windows 可将路径换成自己的项目，例如 `"D:\Projects\demo"`。工作
 
 若公网配对正常，而这台电脑用 ChatGPT 登录后一直等待回复，可在确认系统 DNS 无法连到 ChatGPT 时，给安装命令加 `--chatgpt-dns cloudflare`。网关内的 Codex 会通过 Cloudflare 的加密 DNS 解析 OpenAI 服务地址，由 Codex 自己建立 HTTPS 连接。这个选项适用于 ChatGPT 登录。已有的环境代理优先。使用自定义模型端点时选默认的 `--chatgpt-dns system`。改动设置后重新启动手机网关即可生效。
 
-打开侧栏后，已登记的本机 Codex 项目按桌面名称显示。项目中的 Git 工作树也归入对应项目。其余本机会话可在「最近」里找到，手机原有的会话仍在各自工作区。Codex 桌面侧栏还可以显示云端置顶聊天和 ChatGPT 项目，这台电脑的网关只展示本机 Codex 提供的项目与记录。
+打开侧栏后，「项目」按桌面名称列出已登记的本机 Codex 项目。手动移动过的会话按桌面指定的项目显示，即使它仍在原来的目录运行。缺少项目归属的历史会话按可识别的项目目录或 Git 工作树归类。明确设为无项目或无法区分归属的桌面会话可在「最近」找到。Codex 桌面侧栏还可以显示云端置顶聊天和 ChatGPT 项目，这台电脑的网关只展示本机 Codex 提供的项目与记录。
 
 打开一条未归档的桌面会话，在底部发文字即可继续同一个会话。桌面正在使用它时，文字进入 Codex 原生队列。桌面处理了队列，或者释放该会话、由网关开始下一轮后，两端能读回同一段历史。文件沙箱权限与能否发送聊天消息是两个独立的设置。要续聊已归档的会话，可以从手机侧栏的「已归档」打开会话菜单并取消归档。
 

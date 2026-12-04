@@ -255,6 +255,61 @@ test('an external worktree belongs to its registered desktop project and a neigh
   assert.equal(await projectFor({cwd:root+'-unrelated'},[project]),undefined);
   const other = {id:'explicit',roots:[]};
   assert.equal(await projectFor({cwd:root,projectId:other.id},[project, other]),other);
+  const shared = {id:'sibling', roots:[{path:join(tmp,'sibling')},{path:root}]};
+  assert.equal(await projectFor({cwd:root},[shared,project]), project);
+  assert.equal(await projectFor({cwd:root},[project,{...project,id:'duplicate'}]), undefined);
+});
+
+test('Codex sidebar uses desktop membership across shared roots, renamed projects and mobile aliases', async t => {
+  const home = await mkdtemp(join(tmpdir(),'codex-sidebar-'));
+  t.after(() => rm(home,{recursive:true,force:true}));
+  const first = {id:'legacy',name:'sample-app-legacy',roots:[{path:home}]};
+  const second = {id:'main',name:'sample-app',roots:[{path:home}],metadata:{'codex.localProjectId':'legacy-main'}};
+  const thread = randomUUID(), mobile = randomUUID(), none = randomUUID(), hidden = randomUUID();
+  const alias = 'session-' + randomUUID();
+  const projectId = id => 'session-codex-' + id;
+  const stored = {
+    'thread-project-assignments':{
+      [thread]:{projectKind:'local',projectId:'legacy-main'},
+      [mobile]:{projectKind:'local',projectId:'legacy-main'},
+      [hidden]:{projectKind:'local',projectId:'legacy-main'},
+    },
+    'projectless-thread-ids':[none],
+  };
+  await writeFile(join(home,'.codex-global-state.json'),JSON.stringify(stored));
+  await writeFile(join(home,'codex-threads.json'),JSON.stringify({
+    [alias]:{threadId:mobile,projectId:first.id,cwd:home,sent:true},
+  }));
+  const rpc = new EventEmitter();
+  rpc.call = async (method,params) => {
+    if (method === 'project/list') return {data:[first,second]};
+    assert.equal(method,'thread/list');
+    assert.equal(params.currentAccountOnly,true);
+    return {data:params.archived ? [] : [thread,mobile,none].map(id=>({
+      id, name:'旧聊天', cwd:home, source:'vscode', projectId:first.id, updatedAt:2,
+    }))};
+  };
+  const host = codexHost({rpc,root:home,codexHome:home,workspaces:[home],sandbox:'read-only',showDesktopHistory:true});
+  t.after(() => host.close());
+  const groups = async () => new Map((await host.workspaces()).items.map(g=>[g.id,g.sessionIds]));
+  let items = await groups();
+  assert.deepEqual(items.get(first.id),[]);
+  assert.deepEqual(new Set(items.get(second.id)),new Set([projectId(thread),alias]));
+  assert.deepEqual(new Set(items.get('codex-recent')),new Set([projectId(thread),alias,projectId(none)]));
+
+  const {DatabaseSync} = await import('node:sqlite');
+  const db = new DatabaseSync(join(home,'.codex-global-state.sqlite'));
+  try {
+    db.exec('CREATE TABLE settings(scope TEXT, key TEXT, value TEXT, PRIMARY KEY(scope,key))');
+    const put = db.prepare('INSERT INTO settings VALUES(?,?,?)');
+    put.run('global','thread-project-assignments',JSON.stringify({[thread]:{projectKind:'remote',projectId:second.id}}));
+    put.run('global','projectless-thread-ids',JSON.stringify([none]));
+    put.run('another-scope','thread-project-assignments',JSON.stringify(stored['thread-project-assignments']));
+    items = await groups();
+    assert.deepEqual(items.get(first.id),[alias]);
+    assert.deepEqual(items.get(second.id),[]);
+    assert.ok(items.get('codex-recent').includes(projectId(thread)));
+  } finally { db.close(); }
 });
 
 test('reading desktop history and projects respects account scope and never takes the writer lock', async (t) => {

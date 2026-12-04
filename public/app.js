@@ -1,24 +1,24 @@
 import { adminWorkspace } from './admin-workspace.js';
 import { preparePhoto, photoTray, maxPhotos } from './chat-photos.js';
-import { messageBubble, renderQuestionReply, legacyQuestionQuotes, deepseekActivity, deepseekClock } from './chat-content.js?v=0.24.13';
+import { messageBubble, renderQuestionReply, legacyQuestionQuotes, deepseekActivity, deepseekClock } from './chat-content.js?v=0.24.15';
 import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
 import { actionSheet, composeViewport, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
 import { composerModes } from './session-modes.js?v=0.21.5';
 import { modelPicker } from './model-picker.js?v=0.17.0';
-import { messageTools } from './message-tools.js?v=0.24.13';
+import { messageTools } from './message-tools.js?v=0.24.15';
 import { workspacePicker } from './workspace-picker.js?v=0.17.0';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
 import { codexTools } from './codex-tools.js';
 import { queueComposer } from './queue-composer.js';
-import { codexUserText } from './codex-message.js?v=0.24.13';
+import { codexUserText } from './codex-message.js?v=0.24.15';
 import { codexTranscript } from './codex-transcript.js';
 import { openMobileDb, outbox, ownerOf, tabDatabase } from './outbox.js';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.22.0';
 import { markdownView } from './markdown-controls.js?v=0.16.0-ui.1';
 import { createBridge } from './bridge.js?v=0.15.2';
-import { saveHistory, historyKey, clearHistory } from './offline-history.js?v=0.24.13';
+import { saveHistory, historyKey, clearHistory } from './offline-history.js?v=0.24.15';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
@@ -1251,7 +1251,7 @@ function chatRow(chat, showProject = false) {
   main.dataset.drawerKey = 'select:' + chat.id;
   if (active) main.setAttribute('aria-current', 'true');
   const title = document.createElement('b'); title.textContent = chat.title || '新对话'; main.title = title.textContent; main.append(title);
-  const meta = [chat.running ? '正在回复…' : unread ? '未读' : '', showProject ? workspaceLabelOf(chat.cwd) : ''].filter(Boolean);
+  const meta = [chat.running ? '正在回复…' : unread ? '未读' : '', showProject ? chatProjectLabel(chat) : ''].filter(Boolean);
   if (meta.length) { const sub = document.createElement('i'); sub.textContent = meta.join(' · '); main.append(sub); }
   main.onclick = () => { sidebar.dismissOverlay(); if (!active) select(chat);
     if(chat.searchTerm)nativeTools.matches(chat.id,chat.searchTerm).catch(failed); };
@@ -1287,6 +1287,20 @@ function workspaceLabelOf(cwd) {
   const fallback = state.workspaces.find(item => item.id === state.defaultId);
   return fallback ? workspaceTitle(fallback) : '默认工作区';
 }
+function chatGroup(chat, groups) {
+  const registered = groups.find(group => !group.recent && group.sessionIds?.includes(chat.id));
+  if (registered) return registered;
+  const recent = groups.find(group => group.recent && group.sessionIds?.includes(chat.id));
+  if (recent) return recent;
+  if (client.engine === 'codex' && chat.desktopChat && groups.some(group => group.nativeProject || group.recent)) return;
+  return chat.cwd && groups.find(group => group.path === chat.cwd);
+}
+function chatProjectLabel(chat) {
+  if (client.engine !== 'codex') return workspaceLabelOf(chat.cwd);
+  const group = chatGroup(chat, state.workspaces);
+  if (group) return group.recent ? '' : workspaceTitle(group);
+  return chat.desktopChat ? '' : workspaceLabelOf(chat.cwd);
+}
 function currentWorkspaceName() {
   const match = state.workspaces.find(item => item.path === state.workspace);
   return match ? workspaceTitle(match) : (state.workspace ? basename(state.workspace) : '默认工作区');
@@ -1294,8 +1308,9 @@ function currentWorkspaceName() {
 function paintWorkspace() {
   const name = currentWorkspaceName();
   $('ws-label').textContent = name; $('context-name').textContent = name;
-  $('chat-project').hidden = !current?.cwd;
-  $('chat-project').textContent = current?.cwd ? workspaceLabelOf(current.cwd) : '';
+  const label = current?.cwd ? chatProjectLabel(current) : '';
+  $('chat-project').hidden = !label;
+  $('chat-project').textContent = label;
   $('context-workspace').setAttribute('aria-label', '新对话和上传使用 ' + name + '，选择工作区');
 }
 let workspaceRevision = 0;
@@ -1386,19 +1401,35 @@ function drawChats() {
   const sections=new Map();
   const list = $('chats'); list.replaceChildren();
   const projects = state.workspaces.map(w => ({ ...w, rows: [] })), other = { name: '其他会话', rows: [] };
+  const recent = projects.find(project => project.recent);
+  const recentIds = new Set(recent?.sessionIds);
   for (const chat of ordered(base)) {
     if(client.engine==='codex' && chat.section && chat.section.name!=='Pinned') {
       const {id,name}=chat.section;
       if(!sections.has(id)) sections.set(id,{id:'section-'+id,name,rows:[]});
       sections.get(id).rows.push(chat);
     }
-    const group = projects.find(w => w.sessionIds?.includes(chat.id)) || projects.find(w => w.path === chat.cwd) || other;
+    const group = chatGroup(chat, projects) || (chat.desktopChat && recent) || other;
     group.rows.push(chat);
-    const recent = chat.desktopChat && projects.find(w => w.recent);
-    if (recent && recent !== group) recent.rows.push(chat);
+    if (recent && recent !== group && (chat.desktopChat || recentIds.has(chat.id))) recent.rows.push(chat);
   }
+  const projectsKey = JSON.stringify([state.tab, 'codex-projects']);
+  let projectsHeading;
   for (const project of [...sections.values(),...projects, other]) {
     if (!project.rows.length && (archived || !project.path)) continue;
+    if (client.engine === 'codex' && project.nativeProject) {
+      if (!projectsHeading) {
+        const collapsed = foldedProjects.has(projectsKey);
+        projectsHeading = drawerButton('down', '项目', () => {
+          foldedProjects.set(projectsKey, !collapsed); paintLists();
+        }, 'section-head');
+        projectsHeading.prepend(document.createTextNode('项目'));
+        projectsHeading.dataset.drawerKey = 'folder:' + projectsKey;
+        projectsHeading.setAttribute('aria-expanded', String(!collapsed));
+        list.append(projectsHeading);
+      }
+      if (foldedProjects.has(projectsKey)) continue;
+    }
     const name = project.path ? workspaceTitle(project) : project.name;
     const key = JSON.stringify([state.tab, project.id || project.path || null]);
     const previewKey = JSON.stringify([ownerOf(client.device), key]);
@@ -1418,6 +1449,10 @@ function drawChats() {
     }
     list.append(head);
     if (folded) continue;
+    if (project.nativeProject && !project.rows.length) {
+      const empty = document.createElement('div'); empty.className = 'hint empty-project';
+      empty.textContent = '暂无聊天'; list.append(empty);
+    }
     if (state.sort === 'workspace') project.rows.sort((a,b) => (project.sessionIds?.indexOf(a.id) ?? 0) - (project.sessionIds?.indexOf(b.id) ?? 0));
     const expanded = expandedPreviews.has(previewKey);
     // Keep the open conversation visible even if it is older than the five most recent.

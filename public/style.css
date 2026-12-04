@@ -294,6 +294,7 @@ dialog::backdrop { background: rgb(25 26 32 / .36); }
 #ws-add { color: var(--muted); }
 .drawer-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-block: 3px 8px; }
 .drawer-scroll .hint { margin: 10px 12px; }
+.drawer-scroll .empty-project { margin: 2px 0 10px 34px; }
 #other-computers { flex: none; max-height: 26%; overflow: auto; border-bottom: 1px solid var(--line); }
 #other-computers button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 9px; color: inherit; background: transparent; text-align: left; }
 #other-computers .line-icon { width: 18px; flex: none; }

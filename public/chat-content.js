@@ -1,4 +1,4 @@
-import {quotedAnswers} from './codex-message.js?v=0.24.13';
+import {quotedAnswers} from './codex-message.js?v=0.24.15';
 
 // An answered desktop question is one user message, at the position of its reply.
 export function renderQuestionReply(bubble, answers) {
