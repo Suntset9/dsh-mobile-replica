@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.16">
-  <script src="/m/heal.js?v=0.24.16"></script>
-  <script type="module" src="/m/app.js?v=0.24.16"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.17">
+  <script src="/m/heal.js?v=0.24.17"></script>
+  <script type="module" src="/m/app.js?v=0.24.17"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -36,8 +36,15 @@
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </defs></svg>
   <main>
+    <section id="admin-connection" class="pair-card" hidden>
+      <h1>连接到网关</h1>
+      <p class="sub" role="status">正在连接后台工作台…</p>
+      <button id="admin-retry" class="primary wide" type="button" hidden>立即重试</button>
+      <button id="admin-use-pair" class="ghost wide" type="button" hidden>使用设备配对</button>
+      <a class="fleet-entry" href="/admin">返回电脑管理</a>
+    </section>
     <!-- 配对页 -->
-    <section id="pair" class="pair-card">
+    <section id="pair" class="pair-card" hidden>
       <div class="device-art" aria-hidden="true"><div class="mac"><i class="brand-mark"></i></div><span class="wire"></span><div class="phone"><i></i></div></div>
       <h1>连接到你的电脑</h1>
       <p id="pair-target" hidden></p>

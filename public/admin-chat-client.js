@@ -33,9 +33,12 @@ export class AdminChatClient extends MobileClient {
       headers:{'Content-Type':'application/json'}, body:JSON.stringify({host, publicKey:this.publicKey}),
       signal:AbortSignal.any([this.life.signal,AbortSignal.timeout(10000)]),
     });
+    if (!response.ok) {
+      const fault = await response.json().catch(() => null);
+      throw Object.assign(new Error(fault?.error || (response.status === 401
+        ? '请用管理员的 GitHub 账号重新登录。' : '暂时无法连接这台网关。')), {status:response.status, code:fault?.code});
+    }
     const access = await response.json();
-    if (!response.ok) throw Object.assign(new Error(access.error || (response.status === 401
-      ? '请用管理员的 GitHub 账号重新登录。' : '暂时无法连接这台网关。')), {status:response.status});
     if (host !== access.host || !chatOrigin(access.origin)) throw new Error('网关登记与当前电脑不符');
     const verify = origin => this.verifyRoute(origin, host, AbortSignal.any([this.life.signal,AbortSignal.timeout(8000)]));
     const selected = this.preferred || (this.activeOrigin !== this.publicOrigin && this.activeOrigin);

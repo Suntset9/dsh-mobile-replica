@@ -1,4 +1,4 @@
-import { adminWorkspace } from './admin-workspace.js';
+import { adminWorkspace } from './admin-workspace.js?v=0.24.17';
 import { preparePhoto, photoTray, maxPhotos } from './chat-photos.js';
 import { messageBubble, renderQuestionReply, legacyQuestionQuotes, deepseekActivity, deepseekClock } from './chat-content.js?v=0.24.15';
 import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
@@ -1915,6 +1915,7 @@ async function openRegisteredService() {
 }
 $('target-retry').onclick = () => openRegisteredService().catch(failed);
 async function boot() {
+  $('pair').hidden = !!admin;
   if (!isSecureContext || !crypto.subtle) throw new Error('请通过受信任的 HTTPS 地址或电脑本机 localhost 打开。');
   if (admin) {
     db = tabDatabase();
@@ -1935,7 +1936,7 @@ async function boot() {
       if (message && opened) location.reload();
     });
     try {
-      await client.open();
+      await admin.open($('admin-connection'));
       document.documentElement.dataset.adminScope = client.scope;
       $('chat-scope-note').hidden = !chatOnly();
       $('title').disabled = chatOnly();

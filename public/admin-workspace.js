@@ -1,6 +1,6 @@
 // The workspace controller owns all navigation and conversation rendering.
 // This entry adapter owns only the lifetime of an authenticated browser tab.
-import { AdminChatClient } from './admin-chat-client.js';
+import { AdminChatClient } from './admin-chat-client.js?v=0.24.17';
 
 export function tabStorage() {
   const values = new Map();
@@ -19,6 +19,35 @@ export function adminWorkspace() {
   const client = new AdminChatClient(target.get('registration'), target.get('computer'));
   client.device.label = target.get('label')?.slice(0,120) || '所选网关';
   const storage = tabStorage();
+  async function open(card) {
+    const retry = card.querySelector('#admin-retry'), paired = card.querySelector('#admin-use-pair');
+    const status = card.querySelector('[role="status"]');
+    card.querySelector('h1').textContent = client.device.label;
+    paired.onclick = () => {
+      const params = new URLSearchParams(target);
+      params.set('mode','paired');
+      location.replace('/admin/chat#' + params);
+    };
+    card.hidden = false;
+    try {
+      for (;;) {
+        client.life.signal.throwIfAborted();
+        retry.disabled = true;
+        try { await client.open(); return; }
+        catch (error) {
+          const unavailable = error.status === 403 && error.code === 'gateway_unavailable';
+          if (!unavailable && error.name !== 'TypeError' && error.name !== 'TimeoutError' && !(error.status >= 500)) throw error;
+          status.textContent = unavailable
+            ? '等待后台连接。请确认这项服务的公网隧道已连接，并已开启「允许后台聊天」。恢复后会自动打开会话。'
+            : '暂时连不上网关，恢复后会自动重试。';
+          paired.hidden = !unavailable;
+        }
+        retry.hidden = false;
+        retry.disabled = false;
+        await waitForRetry(retry, client.life.signal);
+      }
+    } finally { card.hidden = true; }
+  }
   function watch(onClose) {
     let lastCheck = performance.now(), checking = false, closed = false;
     function close(message) {
@@ -52,5 +81,21 @@ export function adminWorkspace() {
     setInterval(() => void check(), 5000);
     return {close,check};
   }
-  return {client,storage,watch};
+  return {client,storage,watch,open};
+}
+
+async function waitForRetry(button, signal) {
+  const listeners = new AbortController(), options = {signal:listeners.signal};
+  let timer;
+  try {
+    await new Promise((resolve,reject) => {
+      signal.throwIfAborted();
+      const visible = () => { if (!document.hidden) resolve(); };
+      button.addEventListener('click', resolve, options);
+      window.addEventListener('online', visible, options);
+      document.addEventListener('visibilitychange', visible, options);
+      signal.addEventListener('abort', () => reject(signal.reason), options);
+      timer = setTimeout(visible, 20000);
+    });
+  } finally { clearTimeout(timer); listeners.abort(); }
 }

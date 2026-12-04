@@ -77,12 +77,18 @@ test('admin chat requires local opt-in, the numeric owner, a live login and the 
   const open = (args = {}, h = headers) => call('admin/' + id + '/chat','POST',null,{host,publicKey:key,...args},h);
   const verify = (grant, patch = {}, credential = writer, slot = id) => call(slot + '/verify-chat','POST',credential,
     {host, publicKey:key, grant, generation:local.generation, ...patch});
-  await publish(); assert.equal((await open()).status,403);
+  await publish();
+  const waiting = await open();
+  assert.equal(waiting.status,403);
+  assert.equal((await waiting.json()).code,'gateway_unavailable');
+  assert.equal(values.get(sessionKey).chatGrants,undefined);
   await publish({...local,origin:'https://example.com'}); assert.equal((await open()).status,403);
   await publish(local);
   assert.equal((await open({},{})).status,401);
   assert.equal((await open({},{...headers,Origin:'https://example.com'})).status,403);
-  assert.equal((await open({host:random()})).status,403);
+  const wrongHost = await open({host:random()});
+  assert.equal(wrongHost.status,403);
+  assert.equal((await wrongHost.json()).code,undefined);
   values.set(sessionKey,{...session,id:'1'});
   assert.equal((await open()).status,401);
   values.set(sessionKey,session);

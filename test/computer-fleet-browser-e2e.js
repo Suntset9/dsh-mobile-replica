@@ -72,10 +72,10 @@ try {
     await once(server,'listening');
     const base = 'http://127.0.0.1:' + server.address().port;
     let stamp=0;
-    const announce = async () => {
+    const announce = async (publicOrigin = origin) => {
       stamp = Math.max(Date.now(),stamp+1);
       const record = await encodeRecord(reader,store.hostId,entries,stamp);
-      const adminChat = network.adminChat.publication(origin);
+      const adminChat = network.adminChat.publication(publicOrigin);
       assert.equal((await call(slot,'PUT',writer,{...record,delegateHash:await digestToken(grant),
         ...(adminChat ? {adminChat,machine:{fingerprint:store.hostId}} : {})})).status,200);
     };
@@ -372,6 +372,9 @@ try {
       await dashboard.mouse.click(blank.x+blank.width/2,blank.y+8);
     } else if (i===2) { await link.focus(); await dashboard.keyboard.press('Enter'); }
     else await link.click();
+    await dashboard.locator('#admin-connection').getByText('等待后台连接。',{exact:false}).waitFor();
+    assert.equal(await dashboard.locator('#scan-pair').isVisible(),false);
+    await dashboard.getByRole('button',{name:'使用设备配对',exact:true}).click();
     if (i<2) {
       await dashboard.locator('#pair-target').getByText('同名电脑',{exact:false}).waitFor();
       if (!i) {
@@ -402,10 +405,44 @@ try {
     const res = await fetch(h.base+'/m/panel/admin-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,scope})});
     assert.equal(res.status,200); await h.announce();
   };
+  // Both services allow the workspace. Only the selected one loses its public address.
+  for (const h of hosts) await setAccess(h,true,'workspace');
+  for (const [entry,h] of [['saved link',home],['dashboard',office]]) {
+    const target = new URLSearchParams({registration:h.slot,computer:h.store.hostId,label:h.label});
+    const beforeOutage = h.store.devices().length;
+    await h.announce('');
+    if (entry === 'saved link') await freshList.goto(directoryOrigin+'/admin/chat#'+target);
+    else {
+      await freshList.goto(directoryOrigin+'/admin');
+      await freshList.locator('a.chat-link[data-service-id="'+h.slot+'"]').click();
+    }
+    const standby = freshList.locator('#admin-connection');
+    await standby.getByText('等待后台连接。',{exact:false}).waitFor();
+    assert.equal(await freshList.locator('#scan-pair').isVisible(),false);
+    assert.equal(await freshList.locator('#chat').isVisible(),false);
+    await h.announce();
+    if (entry === 'dashboard') await standby.getByRole('button',{name:'立即重试'}).click();
+    await freshList.locator('html[data-admin-scope="workspace"] #chats').getByText(h.sessions[0].title,{exact:true}).waitFor({timeout:35000});
+    assert.equal(await freshList.locator('body').getAttribute('data-engine'),h===home?'dsh':'codex');
+    assert.equal(h.store.devices().length,beforeOutage);
+  }
+  const outageTarget = new URLSearchParams({registration:office.slot,computer:office.store.hostId,label:office.label});
+  await freshList.route('**/directory/v1/admin/'+office.slot+'/chat',
+    route => route.fulfill({status:502,contentType:'text/plain',body:'Bad Gateway'}),{times:1});
+  await freshList.goto(directoryOrigin+'/admin/chat#'+outageTarget);
+  await freshList.locator('#admin-connection').getByText('暂时连不上网关，恢复后会自动重试。').waitFor();
+  await freshList.locator('#admin-retry').click();
+  await freshList.getByRole('heading',{name:office.sessions[0].title}).waitFor();
+  const signedOut = await context(), denied = await signedOut.newPage();
+  await denied.goto(directoryOrigin+'/admin/chat#'+outageTarget);
+  await denied.locator('#chat-reconnect').getByText('请用管理员的 GitHub 账号重新登录。').waitFor();
+  assert.equal(await denied.locator('#pair').isVisible(),false);
+  assert.equal(await denied.locator('#admin-use-pair').isVisible(),false);
+  await signedOut.close();
   for (const h of hosts) {
     const deviceCount = h.store.devices().length;
     if (h === office) h.sessions[0].cwd = join(root,'empty');
-    await setAccess(h,true);
+    await setAccess(h,true,'chat');
     await freshList.goto(directoryOrigin+'/admin');
     await freshList.locator('a.chat-link[data-service-id="'+h.slot+'"]').click();
     await freshList.getByRole('heading',{name:h.sessions[0].title}).waitFor();
@@ -431,7 +468,7 @@ try {
     await freshList.locator('#sheet-close').click();
     assert.ok(await freshList.locator('#model-chip').isVisible());
     // A paired browser opens the very same project tree and composer for this host.
-    const pairedTarget = new URLSearchParams({registration:h.slot,computer:h.store.hostId,label:h.label});
+    const pairedTarget = new URLSearchParams({registration:h.slot,computer:h.store.hostId,label:h.label,mode:'paired'});
     await dashboard.goto(directoryOrigin+'/admin/chat#'+pairedTarget);
     await dashboard.waitForURL('**/m/');
     await dashboard.locator('#chats').getByText('尚无会话的项目').waitFor();
@@ -542,6 +579,7 @@ try {
   console.log('PASS '+engine+' central admin, pending admission, historical and live unidentified registrations, offline paired identity shared across browsers, rename, responsive layout, logout.');
   console.log('PASS '+engine+' registry row, keyboard, blank area, wrong code preserved, first pairing, switch between same-name gateways and read encrypted replies.');
   console.log('PASS '+engine+' signed-in fresh browser opens both services, sends, reads replies and loses access on local revocation, with zero new device pairings.');
+  console.log('PASS '+engine+' admin link and legacy bookmark wait through a tunnel outage and open the same approved workspace on automatic or manual retry.');
   console.log('PASS '+engine+' paired phone, separate read-only browser, single-use link, heartbeat/stop/restart, roster removal and revocation.');
 } finally {
   await browser.close();

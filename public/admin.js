@@ -69,7 +69,7 @@ function serviceRows(items) {
       const link = el('a','chat-link');
       const target = new URLSearchParams({registration:s.id,label:[name(s),engine[s.engine]].filter(Boolean).join(' · ')});
       if (tokenPattern.test(s.fingerprint || '')) target.set('computer',s.fingerprint);
-      link.href = (s.adminChat ? '/admin/conversation#' : '/admin/chat#') + target;
+      link.href = (target.has('computer') ? '/admin/conversation#' : '/admin/chat#') + target;
       link.dataset.serviceId = s.id;
       link.setAttribute('aria-label','打开会话 · ' + target.get('label'));
       link.append(title,el('span','chat-arrow','›'));
@@ -77,6 +77,7 @@ function serviceRows(items) {
       info.append(link);
     } else info.append(title);
     if (s.adminChat) detail.push(s.adminWorkspace ? '完整工作台' : '后台可聊');
+    else if (state === 'running' && s.fingerprint) detail.push('等待后台连接');
     const description = detail.filter(Boolean).join(' · ');
     if (description) info.append(el('span','detail',description));
     info.append(identifiers(s));
