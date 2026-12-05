@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, createHash, sign } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { WebSocketServer } from 'ws';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { codexProgress } from '../lib/codex/progress.js';
@@ -10,6 +12,7 @@ import { nativeApproval } from '../lib/codex/permissions.js';
 import { projectActionsFor } from '../lib/codex/mobile-actions.js';
 import { codexUpdater, codexReleaseCheck } from '../lib/codex/update.js';
 import { desktopBackground } from '../lib/codex/background.js';
+import { desktopLive } from '../lib/codex/desktop-live.js';
 import { createApprovals } from '../lib/approvals.js';
 import { requireAccess } from '../lib/device-access.js';
 async function temporary(t) {
@@ -130,6 +133,30 @@ test('desktop background finds short completed turns when the PWA never opened t
     [['codex-new', 'session-codex-test']]
   );
   assert.equal(reads, 1);
+});
+
+test('background observation leaves idle desktop writers alone and releases a turn that ends while joining', { timeout:5000 }, async t => {
+  const server = new WebSocketServer({host:'127.0.0.1',port:0});
+  await once(server,'listening');
+  const live = desktopLive({url:'ws://127.0.0.1:'+server.address().port},{end(){}},{forget(){}},{subscribed:()=>true});
+  t.after(async () => { live.close(); await new Promise(resolve => server.close(resolve)); });
+  const resumes = [], released = Promise.withResolvers();
+  server.on('connection',socket => socket.on('message',data => {
+    const {id,method,params} = JSON.parse(data);
+    if (id == null) return;
+    let result = {};
+    if (method==='thread/loaded/list') result = {data:['idle','finishing'],nextCursor:null};
+    if (method==='thread/read') result = {thread:{status:{type:params.threadId==='idle' ? 'idle' : 'active'}}};
+    if (method==='thread/resume') {
+      resumes.push(params.threadId);
+      result = {thread:{id:params.threadId,status:{type:'idle'}}};
+    }
+    if (method==='thread/unsubscribe') released.resolve(params.threadId);
+    socket.send(JSON.stringify({id,result}));
+  }));
+  await live.watchLoaded([{id:'idle'},{id:'finishing'}]);
+  assert.deepEqual(resumes,['finishing']);
+  assert.equal(await released.promise,'finishing');
 });
 
 test('Codex updates follow their own channel and install only a matching signed archive', async (t) => {

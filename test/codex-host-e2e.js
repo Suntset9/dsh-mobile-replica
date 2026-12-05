@@ -27,6 +27,7 @@ let calls = 0;
 let askOnNextTurn = false, sawAnswer = false;
 let requestPermission, permissionFeedback;
 const speedRequests = new Map();
+const continuedModels = new Map();
 const modelAnswers = new Map();
 let desktopActivity, partialReply, proposedPlan, reviewOutput, sharedStarted = false;
 const model = http.createServer(async (req, res) => {
@@ -42,6 +43,9 @@ const model = http.createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk);
   const payload = JSON.parse(Buffer.concat(chunks).toString());
   const prompt = payload.input.findLast(i=>i.role==='user')?.content;
+  for (const marker of ['桌面在切换模型后继续','网页在切换模型后继续']) {
+    if (JSON.stringify(prompt || '').includes(marker)) continuedModels.set(marker,payload.model);
+  }
   for (const marker of ['标准速度回环','从手机停止本轮']) {
     if (JSON.stringify(prompt || '').includes(marker)) speedRequests.set(marker,payload.service_tier ?? 'default');
   }
@@ -442,6 +446,61 @@ async function checkDesktopHistory(phone, checkView) {
     await phone.archive(id);
     assert.equal((await phone.call('sessions')).chats.find(c => c.id === id).archived, true);
   } finally { desktopActivity?.release.resolve(); desktopActivity = null; await source.close(); }
+  await checkDetachedModel(phone,otherCwd);
+}
+
+async function checkDetachedModel(phone, directory) {
+  async function openDesktop() {
+    const client = desktop();
+    await client.rpc('initialize',{clientInfo:{name:'codex_desktop',version:'1'},capabilities:{experimentalApi:true}});
+    client.write({method:'initialized'});
+    return client;
+  }
+  let source = await openDesktop();
+  try {
+    const {thread} = await source.rpc('thread/start',{cwd:directory,historyMode:'paginated',sandbox:'read-only'});
+    const id = 'session-codex-'+thread.id;
+    const first = once(source.events,'completed',{signal:deadline});
+    await source.rpc('turn/start',{threadId:thread.id,input:[{type:'text',text:'建立切换模型测试会话'}]});
+    assert.equal((await first)[0].turn.status,'completed');
+    const catalog = await phone.models(id);
+    const choices = catalog.groups[0].models;
+    const targetModel = choices.find(m=>m.id==='gpt-6.2-sol') || choices.find(m=>m.id!==catalog.current.model);
+    assert.ok(targetModel);
+    const effort = targetModel.reasoning.efforts.find(e=>e.id==='max') || targetModel.reasoning.efforts.at(-1);
+    const setting = {provider:'codex',model:targetModel.id,reasoningEffort:effort.id,serviceTier:'default'};
+    await assert.rejects(phone.selectModel(id,setting),{status:409});
+    await source.close();
+    await phone.selectModel(id,setting);
+    source = await openDesktop();
+    // The picker has returned. The original thread must already be free for an
+    // independent desktop process, even while the workbench stays open.
+    const reopened = await source.rpc('thread/resume',{threadId:thread.id,excludeTurns:true});
+    assert.equal(reopened.thread.id,thread.id);
+    assert.equal(reopened.model,setting.model);
+    assert.equal(reopened.reasoningEffort,setting.reasoningEffort);
+    assert.equal(reopened.serviceTier,setting.serviceTier);
+    assert.equal((await phone.models(id)).current.model,setting.model);
+    assert.equal((await source.rpc('thread/turns/list',{threadId:thread.id,limit:5,itemsView:'summary'})).data.length,1);
+    const continued = once(source.events,'completed',{signal:deadline});
+    await source.rpc('turn/start',{threadId:thread.id,input:[{type:'text',text:'桌面在切换模型后继续'}]});
+    assert.equal((await continued)[0].turn.status,'completed');
+    assert.equal(continuedModels.get('桌面在切换模型后继续'),setting.model);
+    await source.close();
+    const mid = crypto.randomUUID();
+    await phone.send(id,'网页在切换模型后继续',mid);
+    for (;;) {
+      const history = await phone.messages(id);
+      if (!history.busy && history.messages.at(-1)?.role==='assistant' && history.messages.some(row=>row.text==='网页在切换模型后继续')) break;
+      await delay(100,undefined,{signal:deadline});
+    }
+    assert.equal(continuedModels.get('网页在切换模型后继续'),setting.model);
+    source = await openDesktop();
+    const back = await source.rpc('thread/resume',{threadId:thread.id,excludeTurns:true});
+    assert.equal(back.thread.id,thread.id);
+    assert.equal(back.model,setting.model);
+    console.log('Desktop and phone continued the original thread on the selected model, with immediate desktop reopen after the picker and after the phone turn.');
+  } finally { await source.close(); }
 }
 
 async function checkSharedDesktop(phone, browserCheck) {
@@ -972,6 +1031,7 @@ async function checkRuntimeUpdate(phone, chat, info) {
     while(page.busy || page.messages.at(-1)?.text !== '海风收到');
     assert.equal(page.messages.filter(m=>m.text==='升级后继续').length,1);
     assert.equal(calls,count+1);
+    await checkDetachedModel(phone,cwd);
     if (windowsClient) { await windowsClient.call('thread/loaded/list',{}); assert.equal(disconnected,false); }
     console.log('Live installation waited for the streamed turn, switched to '+target+' with both desktop owners open, and accepted a new reply from the original pairing. Windows WebSocket exercised: '+!!windowsClient);
   } finally { stop.abort(); partialReply?.resolve(); partialReply=undefined; updatedHarness?.(); windowsClient?.close(); await second.close(); }
