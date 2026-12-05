@@ -8,7 +8,7 @@ import { modelPicker, speedName, speedDescription } from './model-picker.js?v=0.
 import { messageTools } from './message-tools.js?v=0.24.15';
 import { workspacePicker } from './workspace-picker.js?v=0.24.16';
 import { referencePicker } from './references.js';
-import { operations } from './operations.js?v=0.21.5';
+import { operations } from './operations.js?v=0.24.20';
 import { codexTools } from './codex-tools.js?v=0.24.16';
 import { queueComposer } from './queue-composer.js?v=0.24.18';
 import { codexUserText } from './codex-message.js?v=0.24.15';
@@ -16,7 +16,7 @@ import { codexTranscript } from './codex-transcript.js?v=0.24.19';
 import { openMobileDb, outbox, ownerOf, changeQueueDraft, tabDatabase } from './outbox.js?v=0.24.18';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.24.18';
-import { markdownView } from './markdown-controls.js?v=0.16.0-ui.1';
+import { markdownView } from './markdown-controls.js?v=0.24.20';
 import { createBridge } from './bridge.js?v=0.15.2';
 import { saveHistory, historyKey, clearHistory } from './offline-history.js?v=0.24.15';
 import { shareImport } from './share-import.js';
@@ -575,13 +575,40 @@ async function openBranch(chat, atSeq, turnId) {
 }
 function renderAssistantBody(body,message,cached) {
   if (client.engine === 'codex' && message.persistent && questionRecord(body, message)) return;
-  markdown.render(body, message.text, 'assistant:' + message.seq);
-  for (const m of message.text.matchAll(/!\[([^\]]*)\]\((?:<([^>]+)>|([^\s)]+))\)/g)) {
-    const path=m[2]||m[3];
-    if (!current?.cwd || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(path) || !/\.(?:png|jpe?g|gif|webp)$/i.test(path)) continue;
-    const el=document.createElement('button'); el.type='button';el.className='local-image';el.textContent=m[1]||'查看图片';body.append(el);
-    const cwd=current.cwd;el.onclick=()=>ops.inlineImage(el,path,cwd).catch(failed);
-    if (!cached) queueMicrotask(()=>{if(el.isConnected)void ops.inlineImage(el,path,cwd).catch(()=>{});});
+  const {cwd,id:session} = current || {};
+  const fileAccess = !chatOnly() && (!client.info?.capabilities?.codexActions || available('file/read'));
+  markdown.render(body, message.text, 'assistant:' + message.seq, {imageCards:!!(cwd && session && fileAccess)});
+  for (const el of body.querySelectorAll('.local-image')) {
+    const state = el.querySelector('.image-state'), label = el.querySelector('.image-label').textContent;
+    let request;
+    function load() {
+      if (request) return request;
+      state.textContent = '正在读取…';
+      el.setAttribute('aria-busy','true');
+      request = ops.inlineImage(el.dataset.imagePath,cwd,session).then(async url => {
+        if (!el.isConnected) return;
+        const image = new Image();
+        image.alt = ''; image.src = url;
+        await image.decode();
+        if (!el.isConnected) return;
+        el.prepend(image);
+        el.dataset.ready = '';
+        state.textContent = '查看大图';
+        el.setAttribute('aria-label','查看大图，' + label);
+        return url;
+      }).catch(error => {
+        request = null;
+        if (error.name === 'AbortError' || !el.isConnected) return;
+        state.textContent = error.status === 403 ? '无读取权限' : error.status === 404 ? '文件不存在' : '加载失败 · 重试';
+        el.title = error.message;
+      }).finally(() => el.removeAttribute('aria-busy'));
+      return request;
+    }
+    el.onclick = async () => {
+      const url = await load();
+      if (url && el.isConnected) viewer.show(url,el);
+    };
+    if (!cached) { el.loadPhoto = load; galleryObserver.observe(el); }
   }
 }
 function addMessage(message, cached = false) {

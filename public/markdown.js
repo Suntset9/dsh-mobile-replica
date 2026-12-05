@@ -17,14 +17,26 @@ function safeUrl(raw) {
   return url;
 }
 
+// Match inline code and image references together so examples stay literal.
+const codeOrImage = /`([^`]+)`|!\[((?:\\.|[^\]\\\n])*)\]\(\s*(?:&lt;((?:(?!&gt;)[^\n])+)&gt;|((?:\\[() ]|\\(?![() ])|\([^()\s]*\)|[^()\s\\])+))\s*\)/g;
+
 /** 行内元素。传入的必须是已转义文本。 */
-function inline(text) {
-  // 行内代码先挖走，避免里面的 * _ [ ] 被当成语法。
-  const codes = [];
-  let html = text.replace(/`([^`]+)`/g, (_, code) => {
-    codes.push(code);
-    return `\u0000${codes.length - 1}\u0000`;
-  });
+function inline(text, imageCards) {
+  const tokens = [];
+  const save = markup => '\u0000' + (tokens.push(markup) - 1) + '\u0000';
+  let html = text.replace(/\u0000/g, '\ufffd').replace(codeOrImage,
+    (_, code, caption, enclosed, simple) => {
+      if (code !== undefined) return save('<code>' + code + '</code>');
+      const path = (enclosed || simple).replace(/\\([() ])/g, '$1');
+      const label = caption.replace(/\\([\[\]\\])/g, '$1') || path.split(/[\\/]/).at(-1) || '图片';
+      if (/^https?:\/\//i.test(path))
+        return save('<a href="' + path + '" target="_blank" rel="noopener noreferrer">' + label + '</a>');
+      const local = !/^(?:[a-z][a-z\d+.-]*:|[\\/]{2})/i.test(path) || /^[a-z]:[\\/]/i.test(path);
+      if (!imageCards || !local || !/\.(png|jpe?g|gif|webp)$/i.test(path)) return save(label);
+      return save('<button type="button" class="local-image" data-image-path="' + path + '">' +
+        '<span class="image-caption"><span class="image-label">' + label + '</span>' +
+        '<span class="image-state">查看图片</span></span></button>');
+    });
   html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (whole, label, href) => {
     const url = safeUrl(href);
     return url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
@@ -34,7 +46,7 @@ function inline(text) {
   html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   html = html.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  html = html.replace(/\u0000(\d+)\u0000/g, (_, index) => `<code>${codes[Number(index)]}</code>`);
+  html = html.replace(/\u0000(\d+)\u0000/g, (_, index) => tokens[Number(index)]);
   return html.replace(/\n/g, '<br>');
 }
 
@@ -71,7 +83,8 @@ function codeBlock(body, language, index, wrapped) {
 <pre class="code"><code${label}>${body}</code></pre></div>`;
 }
 
-export function renderMarkdown(source, wrappedBlocks) {
+export function renderMarkdown(source, wrappedBlocks, {imageCards = false} = {}) {
+  const format = value => inline(value, imageCards);
   const lines = escapeHtml(String(source ?? '').replace(/\r\n?/g, '\n')).split('\n');
   const out = [];
   let index = 0, codeIndex = 0;
@@ -108,8 +121,8 @@ export function renderMarkdown(source, wrappedBlocks) {
         index += 1;
       }
       const style = column => (align[column] ? ` style="text-align:${align[column]}"` : '');
-      const headHtml = head.map((cell, column) => `<th${style(column)}>${inline(cell)}</th>`).join('');
-      const bodyHtml = rows.map(row => `<tr>${row.map((cell, column) => `<td${style(column)}>${inline(cell)}</td>`).join('')}</tr>`).join('');
+      const headHtml = head.map((cell, column) => `<th${style(column)}>${format(cell)}</th>`).join('');
+      const bodyHtml = rows.map(row => `<tr>${row.map((cell, column) => `<td${style(column)}>${format(cell)}</td>`).join('')}</tr>`).join('');
       out.push(`<table class="md-table"><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table>`);
       continue;
     }
@@ -124,7 +137,7 @@ export function renderMarkdown(source, wrappedBlocks) {
     const heading = /^\s*(#{1,6})\s+(.*)$/.exec(line);
     if (heading) {
       const level = Math.min(heading[1].length + 2, 6);
-      out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+      out.push(`<h${level}>${format(heading[2])}</h${level}>`);
       index += 1;
       continue;
     }
@@ -136,7 +149,7 @@ export function renderMarkdown(source, wrappedBlocks) {
         body.push(lines[index].replace(/^\s*&gt;\s?/, ''));
         index += 1;
       }
-      out.push(`<blockquote>${body.map(item => inline(item)).join('<br>')}</blockquote>`);
+      out.push(`<blockquote>${body.map(item => format(item)).join('<br>')}</blockquote>`);
       continue;
     }
 
@@ -151,7 +164,7 @@ export function renderMarkdown(source, wrappedBlocks) {
       while (index < lines.length) {
         const match = pattern.exec(lines[index]);
         if (!match) break;
-        items.push(`<li>${inline(match[2])}</li>`);
+        items.push(`<li>${format(match[2])}</li>`);
         index += 1;
       }
       out.push(`<${tag}${tag === 'ol' && start !== 1 ? ` start="${start}"` : ''}>${items.join('')}</${tag}>`);
@@ -167,7 +180,7 @@ export function renderMarkdown(source, wrappedBlocks) {
       index += 1;
     }
     if (!paragraph.length) paragraph.push(lines[index++]);
-    out.push(`<p>${inline(paragraph.join('\n'))}</p>`);
+    out.push(`<p>${format(paragraph.join('\n'))}</p>`);
   }
   return out.join('');
 }

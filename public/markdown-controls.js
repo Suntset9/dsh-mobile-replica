@@ -1,4 +1,4 @@
-import { renderMarkdown } from './markdown.js?v=0.16.0-ui.1';
+import { renderMarkdown } from './markdown.js?v=0.24.20';
 
 // Keep the clipboard write inside the tap, including on iOS.
 export function copyPlainText(text) {
@@ -31,9 +31,9 @@ export function copyPlainText(text) {
 export function markdownView(root, notice) {
   const wrapped = new Map();
   const feedback = new WeakMap();
-  function render(container, source, key) {
+  function render(container, source, key, options) {
     container.dataset.markdownKey = key;
-    container.innerHTML = renderMarkdown(source, wrapped.get(key));
+    container.innerHTML = renderMarkdown(source, wrapped.get(key), options);
   }
   function toggle(block, button) {
     const enabled = block.toggleAttribute('data-wrapped');

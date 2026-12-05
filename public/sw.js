@@ -1,4 +1,4 @@
-const cacheName = 'replica-shell-0.24.19';
+const cacheName = 'replica-shell-0.24.20';
 importScripts('/m/push-events.js?v=0.24.18');
 const files = ['/m/', '/m/chat-entry.js', '/m/admin-workspace.js', '/m/admin-chat-client.js', '/m/admin-chat-policy.js', '/m/chat-layout.js', '/m/chat-content.js', '/m/chat-photos.js', '/m/app.js', '/m/computers.html', '/m/computers.js', '/m/computers.css', '/m/computer-fleet.js', '/m/notification-path.js', '/m/text-input.js', '/m/child-view.js', '/m/client.js', '/m/markdown.js',
   '/m/markdown-controls.js', '/m/model-picker.js', '/m/session-modes.js', '/m/effort-slider.js', '/m/message-tools.js', '/m/mobile-ui.js', '/m/workspace-picker.js', '/m/operations.js', '/m/review-tools.js', '/m/references.js', '/m/more-tools.js', '/m/archive.js', '/m/outbox.js', '/m/phone-delivery.js', '/m/notification-open.js', '/m/history.js', '/m/offline-history.js', '/m/share-import.js', '/m/sidebar-folds.js', '/m/interactions.js', '/m/heal.js', '/m/bridge.js', '/m/protocol.js', '/m/computer-routes.js', '/m/socket-stream.js', '/m/pair-camera.js', '/m/qr-reader.js', '/m/style.css', '/m/app.webmanifest', '/m/icon-192.png', '/m/icon-512.png',
