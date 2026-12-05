@@ -1,9 +1,49 @@
 import { strict as assert } from 'node:assert';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
+import { desktopInput } from '../lib/codex/desktop-input.js';
 import { queueActions } from '../lib/codex/queue.js';
+
+test('a queued phone message keeps its model and ID when the desktop releases the writer', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-desktop-retry-'));
+  t.after(() => rm(root, {recursive:true, force:true}));
+  let desktopBusy = true;
+  const starts = [];
+  const rpc = new EventEmitter();
+  rpc.call = async (method, params) => {
+    if (method === 'thread/resume') {
+      if (desktopBusy) throw new Error('active writer');
+      return {thread:{id:params.threadId}};
+    }
+    if (method === 'thread/queue/list') return {data:[]};
+    if (method === 'turn/start') {
+      starts.push(params);
+      return {turn:{id:'turn'}};
+    }
+    assert.fail('unexpected call ' + method);
+  };
+  const desktop = {get:async () => ({cwd:root}), turns:() => []};
+  const input = desktopInput(rpc, desktop, root, () => {}, queueActions(root), async () => false);
+  t.after(() => input.close());
+  const session = 'session-codex-thread', messageId = 'phone-message';
+  const selection = {model:'test-model', serviceTier:'priority'};
+  const send = () => input.send(session, 'hello', messageId, 'queue', [], undefined, undefined, undefined, selection);
+
+  await assert.rejects(send, {status:425});
+  assert.equal(await input.delivery(session, messageId), false);
+  assert.equal(starts.length, 0);
+  desktopBusy = false;
+  await send();
+  assert.equal(await input.delivery(session, messageId), true);
+  await send();
+  assert.deepEqual(starts, [{
+    threadId:'thread', input:[{type:'text', text:'hello'}], clientUserMessageId:messageId,
+    model:selection.model, serviceTier:selection.serviceTier,
+  }]);
+});
 
 test('a lost native steer response is reconciled after restart without resending the content', async t => {
   const root = await mkdtemp(join(tmpdir(),'codex-queue-'));
