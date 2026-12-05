@@ -11,14 +11,25 @@
 }
 .codex-queue > div + div { border-top: 1px solid var(--line); }
 .cq-bar { display: flex; align-items: center; min-height: 44px; gap: 2px; }
-.codex-queue svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.codex-queue svg, .cq-menu svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .cq-bar > svg { color: var(--muted); margin-inline: 4px; }
-.cq-preview { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; }
+.codex-queue button.cq-preview { display: block; flex: 1; min-width: 0; padding-inline: 3px; overflow: hidden; text-align: start; white-space: nowrap; text-overflow: ellipsis; color: var(--ink); font-size: 14px; }
+.codex-queue button.cq-preview[aria-expanded=true] { white-space: pre-wrap; overflow-wrap: anywhere; }
 .codex-queue button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0 5px; border-radius: 10px; color: var(--muted); background: transparent; font-size: 13px; white-space: nowrap; }
 .codex-queue button:active, .codex-queue button[aria-expanded=true] { background: var(--selected); color: var(--ink); }
 .codex-queue button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .codex-queue button[aria-label="排队消息详情"] svg { stroke-width: 3; }
-.cq-details { padding: 1px 8px 5px 26px; }
-.cq-details p { margin: 0; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.cq-details button { color: var(--accent); }
+.cq-menu {
+  position: fixed; inset: auto; z-index: 30; margin: 0; padding: 4px;
+  min-width: 158px; max-width: calc(100vw - 16px); overflow-y: auto;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: var(--card); color: var(--ink); box-shadow: 0 5px 22px #0002;
+}
+.cq-menu [role="menuitem"] {
+  display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%;
+  min-height: 38px; padding: 6px 10px; border-radius: 9px;
+  background: transparent; color: var(--ink); text-align: start; font-size: 14px;
+}
+.cq-menu [role="menuitem"]:hover, .cq-menu [role="menuitem"]:focus-visible { background: var(--selected); }
+@media (pointer: coarse) { .cq-menu [role="menuitem"] { min-height: 44px; } }
 .codex-queue + #composer { position: relative; }

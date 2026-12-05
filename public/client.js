@@ -299,7 +299,7 @@ export class MobileClient {
   queue(session, itemId, action) { return this.call('session/queue', { session, itemId, action }); }
   archive(session, archived = true) { return this.call('session/archive', { session, archived }); }
   pin(session, pinned = true) { return this.call('session/pin', { session, pinned }); }
-  models(session) { return this.call('models', session ? { session } : {}); }
+  models(session,cwd) { return this.call('models', session ? {session} : cwd ? {cwd} : {}); }
   selectModel(session, selection) { return this.call('session/select-model', { session, ...selection }); }
   /** 分片上传：按 begin 给的起步片长切，逐片发 base64；同一片重发是允许的。 */
   async upload(name, bytes, options = {}) {

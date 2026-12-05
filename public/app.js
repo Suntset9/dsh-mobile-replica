@@ -4,25 +4,25 @@ import { messageBubble, renderQuestionReply, legacyQuestionQuotes, deepseekActiv
 import { chatSidebar, bindChatTheme, setChatEngine, fitText, lineIcon, relTime } from './chat-layout.js';
 import { actionSheet, composeViewport, imageViewer, messageScroll } from './mobile-ui.js?v=0.24.5';
 import { composerModes } from './session-modes.js?v=0.21.5';
-import { modelPicker } from './model-picker.js?v=0.17.0';
+import { modelPicker, speedName, speedDescription } from './model-picker.js?v=0.24.18';
 import { messageTools } from './message-tools.js?v=0.24.15';
 import { workspacePicker } from './workspace-picker.js?v=0.24.16';
 import { referencePicker } from './references.js';
 import { operations } from './operations.js?v=0.21.5';
 import { codexTools } from './codex-tools.js?v=0.24.16';
-import { queueComposer } from './queue-composer.js';
+import { queueComposer } from './queue-composer.js?v=0.24.18';
 import { codexUserText } from './codex-message.js?v=0.24.15';
 import { codexTranscript } from './codex-transcript.js';
-import { openMobileDb, outbox, ownerOf, tabDatabase } from './outbox.js';
+import { openMobileDb, outbox, ownerOf, changeQueueDraft, tabDatabase } from './outbox.js?v=0.24.18';
 import { phoneDelivery } from './phone-delivery.js';
-import { MobileClient } from './client.js?v=0.22.0';
+import { MobileClient } from './client.js?v=0.24.18';
 import { markdownView } from './markdown-controls.js?v=0.16.0-ui.1';
 import { createBridge } from './bridge.js?v=0.15.2';
 import { saveHistory, historyKey, clearHistory } from './offline-history.js?v=0.24.15';
 import { shareImport } from './share-import.js';
 import { sidebarFolds } from './sidebar-folds.js';
 import { HistoryWindow } from './history.js?v=0.15.2';
-import { approvalCards, questionCards, questionRecord, renderQueue } from './interactions.js?v=0.24.12';
+import { approvalCards, questionCards, questionRecord, renderQueue } from './interactions.js?v=0.24.18';
 import { notificationOpen } from './notification-open.js?v=0.21.4';
 import { b64 } from './protocol.js';
 import { directoryOrigin, directoryPath, isLanOrigin, phoneEntry, tokenPattern, validAdmission, validReader } from './computer-routes.js';
@@ -90,9 +90,15 @@ const draftSkills=new Map();
 const scopeKey=(id=current?.id)=>JSON.stringify([ownerOf(client.device),id]);
 const modeKey=()=> 'codex-follow-up:'+ownerOf(client.device);
 function responseMode() { return localStorage.getItem(modeKey())==='steer'?'steer':'queue'; }
+function setResponseMode(value) {
+  localStorage.setItem(modeKey(),value);
+  nextMode=null;
+  controls();
+  if (shownQueue.length) paintQueue(shownQueue);
+}
 function chooseResponseMode() {
   openSheet('回复时发送消息',[['queue','排队，下一轮发送'],['steer','引导当前回复']].map(([value,label])=>({
-    label,selected:responseMode()===value,run:()=>{localStorage.setItem(modeKey(),value);controls();}
+    label,selected:responseMode()===value,run:()=>setResponseMode(value)
   })));
 }
 function skillDraft() {
@@ -106,7 +112,7 @@ function skillDraft() {
 function setSkillDraft(rows,key=scopeKey()) {
   draftSkills.set(key,rows);
   if(rows.length) sessionStorage.setItem('codex-skills:'+key,JSON.stringify(rows));else sessionStorage.removeItem('codex-skills:'+key);
-  if(key===scopeKey()){paintSkills();controls();}
+  if(key===scopeKey()){paintSkills();queueEditor.remember();controls();}
 }
 function paintSkills() {
   const tray=$('codex-skills'), rows=client.engine==='codex'?skillDraft():[];
@@ -713,6 +719,8 @@ function paint(frame) {
   switch (frame.type) {
     case 'snapshot':
       void syncStats();
+      if (frame.modelSettings && (state.model?.model !== frame.modelSettings.model ||
+          state.model?.serviceTier !== frame.modelSettings.serviceTier)) void loadModels();
       $('history-hint').hidden = true;
       historyWindow.addPage(frame);
       cacheCurrentHistory();
@@ -745,6 +753,7 @@ function paint(frame) {
     case 'delta': draftText += frame.text; draftPhase=frame.draftPhase; paintDraft(); break;
     case 'draft': draftText = frame.text; draftPhase=frame.draftPhase; paintDraft(); break;
     case 'working':
+      if (client.engine === 'codex' && shownQueue.length) paintQueue(shownQueue);
       if(!frame.busy) { void syncStats(); toolbars.schedule(); }
       if (!frame.busy && client.engine === 'codex') void pollQuestions();
       if (frame.busy && !busy) { activity.start(frame.readAt); }
@@ -768,6 +777,7 @@ const pendingPhotos = [];
 let photoBatch = null;
 const queueEditor = queueComposer({
   store:identity,field:$('text'),tray:$('queue-draft'),sender:() => client.forCurrentDevice(),onError:failed,
+  changeDraft:async (key,change) => changeQueueDraft(db,key,change),otherInput:() => !!photoBatch || !!skillDraft().length,
   read:() => ({text:$('text').value,photos:pendingPhotos.map(({url,...p}) => p)}),
   replace(value) {
     $('text').value = value?.text || '';
@@ -822,7 +832,7 @@ $('image').addEventListener('change', async event => {
   } finally {
     if (photoBatch === batch) {
       photoBatch = null;
-      controls();
+      queueEditor.remember(); controls();
       status(busy ? (client.engine === 'codex' ? 'Codex 正在回复' : 'DSH 正在回复') : '已连接', true);
     }
   }
@@ -1769,7 +1779,11 @@ function paintQueue(items) {
   const session = current?.id;
   const owner = ownerOf(client.device);
   const visible = () => session && session === current?.id && owner === ownerOf(client.device);
-  renderQueue($('queue'), items, async (id, action) => {
+  // Older gateways omitted the turn from the queue snapshot during a desktop reconnect.
+  const rows = items.map(item => item.engine === 'codex' && !item.readOnly && !item.pendingGuide &&
+      !item.turnId && item.target === 'waiting' && activeCodexTurn ?
+    {...item,turnId:activeCodexTurn,target:'next-turn'} : item);
+  renderQueue($('queue'), rows, async (id, action) => {
     if (!visible()) return;
     const sender = client.forCurrentDevice();
     try { await sender.queue(session, id, action); }
@@ -1790,7 +1804,14 @@ function paintQueue(items) {
     const latest = await client.messages(session,{limit:1}).catch(() => null);
     if (visible() && queuePaint === before && latest?.queue) paintQueue(latest.queue);
   } : undefined,nativeTools.supported('codex/side-transfer') ? {
-    mode:chooseResponseMode,side:async item=>{
+    queuing:responseMode()==='queue',
+    toggleQueue:()=>{
+      if(!visible()) return;
+      const wasQueued=responseMode()==='queue';
+      setResponseMode(wasQueued?'steer':'queue');
+      notice(wasQueued?'已关闭排队，接下来发送的消息将引导当前回复':'已开启排队，接下来发送的消息将排到下一轮');
+    },
+    side:async item=>{
       if(!visible()) return;
       const parent=current;
       try {const result=await client.call('codex/side-transfer',{session,itemId:item.id,revision:item.revision});
@@ -2259,7 +2280,14 @@ function paintModel() {
   const level = levels.find(e => e.id === state.effort);
   $('effort-name').textContent = level?.name || level?.id || '';
   $('effort-name').hidden = !level;
-  $('model-chip').setAttribute('aria-label', '模型与思考等级，当前 ' + $('model-name').textContent + (level ? '，' + $('effort-name').textContent : ''));
+  const speed = $('speed-icon'), hasSpeed = client.engine === 'codex' && !!model?.serviceTiers?.length;
+  const tier = hasSpeed && model.serviceTiers.find(t => t.id === model.serviceTier);
+  speed.hidden = !hasSpeed;
+  speed.classList.toggle('accelerated',!!tier);
+  const label = tier ? [speedName(tier),speedDescription(tier)].filter(Boolean).join(' · ') :
+    model?.serviceTier === 'default' ? '标准速度' : '速度跟随 Codex';
+  speed.title = hasSpeed ? label : '';
+  $('model-chip').setAttribute('aria-label', '模型与思考等级，当前 ' + $('model-name').textContent + (level ? '，' + $('effort-name').textContent : '') + (hasSpeed ? '，' + label : ''));
 }
 function setModel(catalog, selected) {
   const provider = catalog.groups?.find(g => (g.id || g.provider) === selected?.provider);
@@ -2269,7 +2297,8 @@ function setModel(catalog, selected) {
 }
 async function readCatalog(chat) {
   if (!client.info || !navigator.onLine) throw new Error('连接电脑后可以更改模型和强度');
-  const catalog = await client.models(chat && !chat.newChat ? chat.id : undefined);
+  const catalog = await client.models(chat && !chat.newChat ? chat.id : undefined,
+    client.engine === 'codex' ? (chat?.cwd || state.workspace) : undefined);
   if ((!chat || chat.newChat) && state.explicit && chat === current) return { ...catalog, current: state.explicit };
   return catalog;
 }
@@ -2291,7 +2320,8 @@ async function chooseModel(chat, selection) {
     if (device !== client.device || modelWrites.get(key) !== write) return;
     const selected = chat && !chat.newChat ? await client.selectModel(chat.id, selection) : selection;
     if (chat !== current || device !== client.device || modelWrites.get(key) !== write) return;
-    state.explicit = {provider:selected.provider,model:selected.model,...(selected.reasoningEffort ? {reasoningEffort:selected.reasoningEffort} : {})};
+    state.explicit = {provider:selected.provider,model:selected.model,...(selected.reasoningEffort ? {reasoningEffort:selected.reasoningEffort} : {}),
+      ...(Object.hasOwn(selected,'serviceTier') ? {serviceTier:selected.serviceTier} : {})};
     return loadModels(true);
   });
   modelWrites.set(key, write);
@@ -2311,7 +2341,8 @@ async function loadModels(propagate = false) {
     setModel(catalog, selected);
     const saved = state.explicit;
     if (saved && (saved.model !== selected?.model || saved.provider !== selected?.provider ||
-       (saved.reasoningEffort && saved.reasoningEffort !== selected?.reasoningEffort))) state.explicit = null;
+       (saved.reasoningEffort && saved.reasoningEffort !== selected?.reasoningEffort) ||
+       (Object.hasOwn(saved,'serviceTier') && saved.serviceTier !== selected?.serviceTier))) state.explicit = null;
     lastModelCatalog = {chat, device:client.device, data:catalog};
     modelPopup.refresh(chat, catalog);
     return catalog;
@@ -2403,7 +2434,8 @@ async function selfCheck() {
 
 // ——— 输入框跟着行数长高（手机上占位文字会折行，固定一行会被裁掉）
 
-$('text').addEventListener('input', () => { queueEditor.remember(); fitText(); controls(); });
+$('text').addEventListener('input', e => { queueEditor.remember(e.isComposing); fitText(); controls(); });
+$('text').addEventListener('compositionend', () => queueEditor.remember());
 composeViewport($('chat'), $('text'), fitText);
 $('open-more').onclick = () => {
   if (current && !current.newChat && (!current.readOnly || (current.archived && nativeTools.supported('session/archive'))))

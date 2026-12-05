@@ -10,9 +10,9 @@
   <link rel="manifest" href="/m/app.webmanifest">
   <link rel="apple-touch-icon" sizes="180x180" href="/m/apple-touch-icon.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/m/icon-192.png?v=whale">
-  <link rel="stylesheet" href="/m/style.css?v=0.24.17">
-  <script src="/m/heal.js?v=0.24.17"></script>
-  <script type="module" src="/m/app.js?v=0.24.17"></script>
+  <link rel="stylesheet" href="/m/style.css?v=0.24.18">
+  <script src="/m/heal.js?v=0.24.18"></script>
+  <script type="module" src="/m/app.js?v=0.24.18"></script>
 </head>
 <body>
   <svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -130,7 +130,7 @@
           <div class="composer-actions">
             <button id="plus" class="icon-button" type="button" aria-label="添加" aria-haspopup="dialog"><span class="symbol plus-icon" aria-hidden="true"></span></button>
             <button id="access-chip" class="icon-button" type="button" aria-haspopup="dialog" aria-controls="mode-dialog" aria-expanded="false" aria-label="会话访问权限"><svg width="19" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 2.5 20 6v6.2c0 4.1-3.5 7.2-8 9.3-4.5-2.1-8-5.2-8-9.3V6z"/><path d="M12 8v5m0 2.5v.5" stroke-linecap="round"/></svg><span id="access-state" hidden></span></button>
-            <button id="model-chip" class="model-chip" type="button" aria-haspopup="dialog" aria-controls="model-panel" aria-expanded="false"><span id="model-name">跟随会话</span><span id="effort-name" hidden></span><span class="caret" aria-hidden="true"></span></button>
+            <button id="model-chip" class="model-chip" type="button" aria-haspopup="dialog" aria-controls="model-panel" aria-expanded="false"><span id="speed-icon" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m11.4 2.3-7.5 9h5.4l-.8 6.4 7.6-9.4h-5.6z"/></svg></span><span id="model-name">跟随会话</span><span id="effort-name" hidden></span><span class="caret" aria-hidden="true"></span></button>
             <button id="stop" class="icon-button" type="button" aria-label="停止回复" title="停止回复" hidden><span class="stop-icon" aria-hidden="true"></span></button>
             <button id="steer" class="quiet steer" type="submit" hidden>立即插话</button>
             <button id="send" class="icon-button" type="submit" title="发送" aria-label="发送"><span class="symbol send-icon" aria-hidden="true"></span><span class="queue-label" hidden>排队</span></button>
@@ -278,6 +278,7 @@
   <dialog id="model-panel" data-view="effort" tabindex="-1" autofocus aria-label="思考等级">
     <section id="effort-card">
       <div class="effort-heading">
+        <button id="codex-model-reset" type="button" title="重置为默认" aria-label="重置为默认" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1.5 7M4 4v6h6"/></svg></button>
         <strong id="effort-current">思考等级</strong>
         <button id="effort-model" type="button" aria-controls="model-options" aria-expanded="false">
           <span id="effort-model-name">选择模型</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
@@ -291,6 +292,7 @@
         </div>
         <div class="effort-travel" aria-hidden="true"><div class="effort-handle"><i class="effort-thumb"></i></div></div>
       </div>
+      <label id="speed-row" hidden><span>速度</span><select id="model-speed" aria-label="Codex 速度"></select></label>
       <button id="effort-close" class="sr" type="button">关闭思考等级</button>
     </section>
     <button id="provider-options" class="quiet small" type="button" hidden>速度与输出详略</button>

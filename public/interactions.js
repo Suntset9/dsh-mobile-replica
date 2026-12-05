@@ -1,6 +1,6 @@
 import { toolForm } from './codex-form.js';
 import { ask } from './text-input.js';
-import { renderCodexQueue } from './codex-queue.js';
+import { renderCodexQueue } from './codex-queue.js?v=0.24.18';
 import { renderMarkdown } from './markdown.js?v=0.16.0-ui.1';
 import { lineIcon } from './chat-layout.js';
 

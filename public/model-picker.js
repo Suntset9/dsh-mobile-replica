@@ -1,5 +1,16 @@
 import { effortSlider } from './effort-slider.js?v=0.17.0';
 
+export function speedName(tier) {
+  if (tier?.id === 'priority') return '快速';
+  if (tier?.id === 'ultrafast') return '极速';
+  return tier?.name || tier?.id || '标准';
+}
+export function speedDescription(tier) {
+  const rate = /^(\d+(?:\.\d+)?)x speed, increased usage\.?$/i.exec(tier?.description || '');
+  if (rate) return rate[1] + ' 倍速度，用量更多';
+  return tier?.description || (tier?.id === 'priority' ? '用量更多' : '');
+}
+
 export function modelPicker({ read, current, cached, apply, providerOptions, hasProviderOptions }) {
   const el = id => document.getElementById(id);
   const anchor = el('model-chip'), panel = el('model-panel');
@@ -8,8 +19,14 @@ export function modelPicker({ read, current, cached, apply, providerOptions, has
   const extras=el('provider-options');
   extras.onclick=()=>{const provider=selected?.provider;close();providerOptions?.(provider);};
   const reset = el('effort-reset');
+  const resetModel = el('codex-model-reset');
+  const defaultChoice = data => data?.default?.provider === 'codex'
+    ? {...data.default,serviceTier:data.default.serviceTier ?? 'default'} : data?.default;
+  resetModel.onclick = () => { if (!pending && catalog?.default) void save(defaultChoice(catalog),'reset'); };
+  const speed = el('model-speed'), speedRow = el('speed-row');
+  speed.onchange = () => { if (selected && !pending) void save({...selected,serviceTier:speed.value || null},'speed'); };
   const slider = effortSlider(card, reset, reasoningEffort => {
-    if (selected) void save({ provider: selected.provider, model: selected.model, reasoningEffort }, 'effort');
+    if (selected) void save({ ...selected, reasoningEffort }, 'effort');
   });
   let generation = 0, revision = 0, target, catalog, selected, loading = false, pending = '';
 
@@ -49,7 +66,7 @@ export function modelPicker({ read, current, cached, apply, providerOptions, has
   function drawList() {
     if (options.hidden || !catalog) return;
     const content = document.createDocumentFragment();
-    const query = search.value.trim().toLocaleLowerCase(), def = catalog.default;
+    const query = search.value.trim().toLocaleLowerCase(), def = defaultChoice(catalog);
     if (!query && def?.provider && def.model) option(content, '默认', def, false);
     for (const group of catalog.groups || []) {
       const provider = group.id || group.provider, name = group.name || group.title || provider;
@@ -60,7 +77,8 @@ export function modelPicker({ read, current, cached, apply, providerOptions, has
       section.setAttribute('role', 'group'); section.setAttribute('aria-label', name); section.append(heading);
       for (const m of matches) {
         const id = m.id || m.model;
-        option(section, m.name || id, { provider, model: id }, selected?.provider === provider && selected?.model === id);
+        const resetSpeed = provider === 'codex' && selected?.provider === provider && selected.model !== id && selected.serviceTier;
+        option(section, m.name || id, {provider,model:id,...(resetSpeed ? {serviceTier:'default'} : {})}, selected?.provider === provider && selected?.model === id);
       }
       content.append(section);
     }
@@ -89,6 +107,23 @@ export function modelPicker({ read, current, cached, apply, providerOptions, has
     }
     const group = data.groups?.find(g => (g.id || g.provider) === selected?.provider);
     const model = group?.models?.find(m => (m.id || m.model) === selected?.model);
+    const def = defaultChoice(data);
+    const effectiveTier = selected?.serviceTier || (def?.model === selected?.model && def?.serviceTier) || model?.defaultServiceTier || 'default';
+    panel.toggleAttribute('data-codex',selected?.provider === 'codex');
+    resetModel.hidden = !model || selected.provider !== 'codex' || !def?.model ||
+      (selected.model === def.model && (selected.reasoningEffort || model.reasoning?.defaultEffort) === def.reasoningEffort &&
+        effectiveTier === def.serviceTier);
+    speedRow.hidden = selected?.provider !== 'codex' || !model?.serviceTiers?.length;
+    if (!speedRow.hidden) {
+      speed.replaceChildren(new Option('标准','default'));
+      for (const tier of model.serviceTiers) {
+        const detail = speedDescription(tier);
+        const option = new Option(speedName(tier) + (detail ? ' · ' + detail : ''), tier.id);
+        speed.add(option);
+      }
+      speed.value = effectiveTier;
+      speed.disabled = false;
+    }
     el('effort-model-name').textContent = model?.name || selected?.model || '选择模型';
     slider.configure(JSON.stringify([selected?.provider, selected?.model]), model?.reasoning?.efforts || [],
       selected?.reasoningEffort, model?.reasoning?.defaultEffort);
@@ -100,10 +135,12 @@ export function modelPicker({ read, current, cached, apply, providerOptions, has
     if (panel.open && chat === target && !loading && !pending) display(data);
   }
   async function save(selection, kind) {
-    if (!catalog || target !== current() || pending === 'model') return;
+    if (!catalog || target !== current() || ['model','speed','reset'].includes(pending)) return;
     const opened = generation, edit = ++revision, chat = target;
     const active = () => opened === generation && edit === revision && chat === current();
     pending = kind;
+    speed.disabled = true;
+    if (kind === 'speed' || kind === 'reset') { card.inert = true; slider.cancel(); }
     panel.setAttribute('aria-busy', 'true'); note('');
     if (kind === 'model') {
       options.inert = true;
@@ -127,7 +164,7 @@ export function modelPicker({ read, current, cached, apply, providerOptions, has
       display(actual);
       note(error.message || '保存失败，请重试');
     } finally {
-      if (active()) { panel.removeAttribute('aria-busy'); position(); }
+      if (active()) { card.inert = false; panel.removeAttribute('aria-busy'); position(); }
     }
   }
   function close() {
@@ -138,10 +175,11 @@ export function modelPicker({ read, current, cached, apply, providerOptions, has
   async function open() {
     const opened = ++generation, initialEdit = revision;
     target = current(); catalog = selected = null; loading = true; pending = '';
+    card.inert = false;
     panel.removeAttribute('aria-busy'); back.disabled = false;
     options.inert = false;
     modelButton.disabled = search.disabled = true;
-    extras.hidden=true;
+    extras.hidden=true; speedRow.hidden=true; resetModel.hidden=true; panel.removeAttribute('data-codex');
     el('effort-model-name').textContent = el('model-name').textContent || '选择模型';
     slider.configure(null, [], null, null);
     el('effort-current').textContent = el('effort-name').textContent || '思考等级';

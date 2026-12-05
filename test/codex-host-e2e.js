@@ -26,6 +26,7 @@ const deadline = AbortSignal.timeout(process.argv.includes('--switch') ? 240000 
 let calls = 0;
 let askOnNextTurn = false, sawAnswer = false;
 let requestPermission, permissionFeedback;
+const speedRequests = new Map();
 const modelAnswers = new Map();
 let desktopActivity, partialReply, proposedPlan, reviewOutput, sharedStarted = false;
 const model = http.createServer(async (req, res) => {
@@ -40,6 +41,10 @@ const model = http.createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
   const payload = JSON.parse(Buffer.concat(chunks).toString());
+  const prompt = payload.input.findLast(i=>i.role==='user')?.content;
+  for (const marker of ['标准速度回环','从手机停止本轮']) {
+    if (JSON.stringify(prompt || '').includes(marker)) speedRequests.set(marker,payload.service_tier ?? 'default');
+  }
   if (payload.input.some(item => item.type === 'function_call_output' &&
       JSON.stringify(item.output).includes('手机选乙'))) sawAnswer = true;
   for (const item of payload.input.filter(i=>i.type==='function_call_output' && i.call_id?.startsWith('call_fixture_'))) {
@@ -740,16 +745,28 @@ async function checkSharedDesktop(phone, browserCheck) {
       if (browserCheck) await browserCheck.removeQueued();
       else await phone.queue(id,remove.id,{kind:'remove',revision:remove.revision});
       await until(async () => (await queued()).every(q=>q.id !== remove.id));
+      if (browserCheck?.clearEdited) {
+        await source.call('thread/queue/add',{threadId:thread.id,clientUserMessageId:crypto.randomUUID(),
+          input:[{type:'text',text:'删空排队草稿'},queuedPhoto]});
+        await browserCheck.clearEdited();
+        const fresh = await until(async ()=>(await queued()).find(q=>q.input[0]?.text==='清空后重新输入'));
+        assert.deepEqual(fresh.input.map(p=>p.type),['text']);
+        const freshItem = (await phone.messages(id)).queue.find(q=>q.id===fresh.id);
+        await phone.queue(id,fresh.id,{kind:'remove',revision:freshItem.revision});
+        assert.deepEqual((await queued()).map(q=>q.clientUserMessageId),[phoneId]);
+      }
       partialReply.resolve(); partialReply = undefined;
       const done = await until(async () => {
         const rows = await turns();
         return rows.some(t=>t.status==='completed' && t.items.some(i=>i.clientId === phoneId)) && rows;
       });
       const seen = done.flatMap(t=>t.items.filter(i=>i.type==='userMessage').map(i=>({turn:t.id,id:i.clientId,text:i.content[0].text})));
+      if (browserCheck && !legacy) assert.deepEqual(seen.filter(i=>i.text==='关闭排队后发送').map(i=>i.turn),[turn.id]);
       assert.deepEqual(seen.filter(i=>i.id === submittedId),[{turn:turn.id,id:submittedId,text:'引导这一轮'}]);
       if (!legacy) assert.ok(!seen.some(i=>i.id === fromDesk));
       assert.notEqual(seen.find(i=>i.id === phoneId).turn,turn.id);
       assert.ok(!seen.some(i=>i.text === '撤回这一条'));
+      assert.ok(!seen.some(i=>i.text === '删空排队草稿'));
       assert.deepEqual(await queued(),[]);
       console.log('Shared native queue: desktop and phone entries, edit, stale action, withdraw, single same-turn steer and automatic next turn verified.');
     } finally { partialReply?.resolve(); partialReply = undefined; }
@@ -780,15 +797,48 @@ async function checkSharedDesktop(phone, browserCheck) {
         console.log('Withdrawn draft stayed unsent through native turn completion and started exactly one turn on explicit send.');
       } finally { partialReply?.resolve(); partialReply=undefined; }
     }
-    const offered = (await phone.models(id)).groups[0].models[0];
+    const models = (await phone.models(id)).groups[0].models;
+    const offered = models.find(m=>m.serviceTiers?.some(t=>t.id==='priority')) || models[0];
     const setting = {provider:'codex', model:offered.id, reasoningEffort:offered.reasoning.defaultEffort};
+    if (offered.serviceTiers?.some(t=>t.id==='priority')) setting.serviceTier = 'priority';
     await phone.selectModel(id, setting);
     const nativeSettings = await source.call('thread/resume',{threadId:thread.id,excludeTurns:true});
     assert.equal(nativeSettings.model, setting.model);
     assert.equal(nativeSettings.reasoningEffort, setting.reasoningEffort);
+    if (setting.serviceTier) {
+      assert.equal(nativeSettings.serviceTier,'priority');
+      const modelState = () => phone.models(id).then(data=>data.current.serviceTier);
+      await until(async ()=>(await modelState())==='priority');
+      if (browserCheck?.speed) await browserCheck.speed('default');
+      else await phone.selectModel(id,{...setting,serviceTier:'default'});
+      const standard = await source.call('thread/resume',{threadId:thread.id,excludeTurns:true});
+      assert.equal(standard.serviceTier,'default');
+      const mid = crypto.randomUUID();
+      await phone.send(id,'标准速度回环',mid);
+      await until(()=>speedRequests.has('标准速度回环'));
+      assert.equal(speedRequests.get('标准速度回环'),'default');
+      await until(async()=> (await turns()).some(t=>t.status==='completed' && t.items.some(i=>i.clientId===mid)));
+      await phone.selectModel(id,setting);
+      await until(async()=>(await modelState())==='priority');
+      const {default:def} = await phone.models(id);
+      const turnCount = (await turns()).length;
+      if (browserCheck?.resetModel) await browserCheck.resetModel();
+      else await phone.selectModel(id,def);
+      const reset = await source.call('thread/resume',{threadId:thread.id,excludeTurns:true});
+      assert.equal(reset.model,def.model);
+      assert.equal(reset.reasoningEffort,def.reasoningEffort);
+      assert.equal(reset.serviceTier,def.serviceTier);
+      assert.equal((await turns()).length,turnCount);
+      await phone.selectModel(id,setting);
+    }
     partialReply = Promise.withResolvers();
     try {
       const {turn} = await source.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'从手机停止本轮'}]});
+      if (setting.serviceTier) {
+        await until(()=>speedRequests.has('从手机停止本轮'));
+        assert.equal(speedRequests.get('从手机停止本轮'),'priority');
+        console.log('Native Codex and loopback model confirmed standard and priority on their respective turns.');
+      }
       await assert.rejects(phone.archive(id),{status:409});
       await phone.stop(id);
       const stopped = await until(() => notices.find(n => n.method === 'turn/completed' && n.params.turn.id === turn.id));
@@ -1088,8 +1138,11 @@ async function main() {
         await draftField.fill('保留已有草稿');
         await editButton.tap();
         await page.waitForFunction(()=>document.querySelector('#text').value==='来自手机页面');
-        await page.getByRole('button',{name:'放弃编辑'}).tap();
-        await page.waitForFunction(()=>document.querySelector('#text').value==='保留已有草稿');
+        assert.equal(await page.getByRole('button',{name:'放弃编辑'}).count(),0);
+        const beforeClear = calls;
+        await draftField.fill('');
+        await page.waitForFunction(()=>document.querySelector('#text').value==='' && document.querySelector('#queue-draft').hidden && !document.querySelector('#text').readOnly);
+        assert.equal(calls,beforeClear);
         assert.equal(await page.locator('#sheet').isVisible(),false);
         await page.getByRole('button',{name:'从这一轮创建分支'}).first().waitFor();
         await page.locator('#open-more').tap();
@@ -1133,7 +1186,7 @@ async function main() {
         assert.equal(alternateInput.length,1);
         assert.equal(calls,baseline+2);
         assert.ok(!(await phone.messages(original)).messages.some(m=>m.text==='手机编辑并发送'));
-        console.log('WebKit: cancelled history edit restored the draft, Send branched, one-tap retry delivered once and preserved both originals.');
+        console.log('WebKit: cleared history edit left the composer empty, Send branched, one-tap retry delivered once and preserved both originals.');
 
       }
       await checkDesktopHistory(phone, async (id) => {
@@ -1235,6 +1288,41 @@ async function main() {
           await page.locator('#queue').getByText(/下一轮/).first().waitFor();
         },
         legacy:!!stable,
+        ...(!stable ? {async resetModel() {
+          await page.locator('#model-chip').tap();
+          await page.getByRole('button',{name:'重置为默认'}).tap();
+          await page.waitForFunction(()=>document.querySelector('#codex-model-reset').hidden &&
+            !document.querySelector('#model-panel').hasAttribute('aria-busy') && !document.querySelector('#model-panel-note').textContent);
+          await page.keyboard.press('Escape');
+        }, async clearEdited() {
+          await page.locator('#text').fill('取回前的草稿');
+          const row = page.locator('#queue .cq-bar').filter({hasText:'删空排队草稿'});
+          await row.getByRole('button',{name:'排队消息详情'}).tap();
+          await page.getByRole('menuitem',{name:'编辑消息'}).tap();
+          await page.waitForFunction(()=>document.querySelector('#text').value==='删空排队草稿');
+          await page.locator('#text').fill('');
+          const attachment = page.locator('#queue-draft').getByRole('button',{name:/移除/});
+          await attachment.waitFor();
+          await context.setOffline(true);
+          try {
+            await attachment.tap();
+            await page.waitForFunction(()=>document.querySelector('#text').value==='' && document.querySelector('#queue-draft').hidden && !document.querySelector('#text').readOnly);
+          } finally { await context.setOffline(false); }
+          await page.reload();
+          await page.locator('#model-chip').waitFor();
+          await page.waitForFunction(()=>document.querySelector('#text')?.value==='' && !document.querySelector('#text').readOnly);
+          await page.locator('#text').fill('清空后重新输入');
+          await page.getByRole('button',{name:'发送',exact:true}).tap();
+          await page.waitForFunction(()=>document.querySelector('#text').value==='');
+        }, async speed(tier) {
+          await page.locator('#model-chip').tap();
+          const speed = page.getByLabel('Codex 速度');
+          await speed.waitFor();
+          await speed.selectOption(tier);
+          await page.waitForFunction(()=>document.querySelector('#model-panel')?.getAttribute('aria-busy') !== 'true' &&
+            document.querySelector('#model-speed')?.value === 'default' && !document.querySelector('#model-panel-note')?.textContent);
+          await page.keyboard.press('Escape');
+        }} : {}),
         async editQueued() {
           if (!stable) await page.locator('#text').fill('保留先写好的草稿');
           const q = page.locator('#queue');
@@ -1248,7 +1336,33 @@ async function main() {
                 button => button.getBoundingClientRect().width >= 44 && button.getBoundingClientRect().height >= 44);
             });
             await more.tap();
-            await q.getByRole('button',{name:'编辑消息',exact:true}).tap();
+            if (stable) await q.getByRole('button',{name:'编辑消息',exact:true}).tap();
+            else {
+              const menu = page.getByRole('menu',{name:'排队消息详情'}), guide=q.locator('.cq-bar').first().getByRole('button',{name:'引导',exact:true});
+              assert.equal(await guide.isEnabled(),true);
+              assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['编辑消息','在侧边聊天中打开','关闭排队']);
+              assert.equal(await menu.getByText('桌面排队',{exact:true}).count(),0);
+              const box = await menu.boundingBox(), viewport=page.viewportSize();
+              assert.ok(box.x >= 0 && box.y >= 0 && box.x+box.width <= viewport.width+1 && box.y+box.height <= viewport.height+1);
+              await page.setViewportSize({width:1280,height:800});
+              await page.waitForFunction(()=>{
+                const m=document.querySelector('.cq-menu'); if (!m) return false;
+                const r=m.getBoundingClientRect();
+                return r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1 && m.contains(document.elementFromPoint(r.left+20,r.top+18));
+              });
+              await page.setViewportSize(viewport);
+              await menu.getByRole('menuitem',{name:'关闭排队'}).tap();
+              await page.locator('#text').fill('关闭排队后发送');
+              await page.getByRole('button',{name:'发送',exact:true}).tap();
+              await page.waitForFunction(()=>document.querySelector('#text').value==='');
+              await page.locator('#text').fill('保留先写好的草稿');
+              await more.tap();
+              await menu.getByRole('menuitem',{name:'启用队列模式'}).tap();
+              await more.tap(); await page.keyboard.press('Escape');
+              await menu.waitFor({state:'detached'});
+              await more.tap();
+              await menu.getByRole('menuitem',{name:'编辑消息',exact:true}).tap();
+            }
           } else await q.getByRole('button',{name:'编辑',exact:true}).first().tap();
           if (stable) {
             const form = page.locator('#text-entry');
@@ -1267,7 +1381,7 @@ async function main() {
         },
         async sendEdited() {
           await page.getByRole('button',{name:'发送',exact:true}).tap();
-          await page.waitForFunction(() => document.getElementById('text')?.value === '保留先写好的草稿');
+          await page.waitForFunction(() => document.getElementById('text')?.value === '' && !document.getElementById('text').readOnly);
           assert.equal(await page.locator('#queue-draft').isVisible(),false);
           await page.locator('#text').fill('');
         },

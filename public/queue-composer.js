@@ -1,9 +1,19 @@
 // A native queue edit is a withdrawal followed by a fresh, explicit send.
 // Persist the withdrawal ID before asking Codex to remove anything.
-export function queueComposer({store, field, tray, read, replace, redraw, sender, onTaken, confirmRevert, onError}) {
+export function queueComposer({store, changeDraft, field, tray, read, replace, redraw, sender, otherInput, onTaken, confirmRevert, onError}) {
   let slot;
   function save(s) {
-    return s.head ? store('put',s.head,s.key) : store('delete',null,s.key);
+    const h = s.head;
+    return changeDraft(s.key,{expected:h?.id || null,next:h}).then(live => {
+      if (s.head === h && live?.id !== h?.id) { s.head = live; show(s); }
+    });
+  }
+  // Older shells stacked the input that preceded an edit. Drop that stack
+  // once the replacement is ready, and release any withdrawn attachments.
+  function releases(head) {
+    const items = [];
+    for (let h = head; h; h = h.previous) if (h.id) items.push({id:h.id,row:h.row});
+    return items;
   }
   function button(label, action) {
     const b = document.createElement('button');
@@ -37,12 +47,12 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
         } else chip.textContent = a.name;
         const remove = button('×',() => {
           if (slot?.head !== head || slot.pending) return;
-          head.omit.push(a.index); void save(slot).catch(onError); paint();
+          head.omit.push(a.index); remember(); paint();
         });
         remove.setAttribute('aria-label','移除'+a.name); chip.append(remove); tray.append(chip);
       }
-      tray.append(button('放弃编辑',() => void discard()));
     }
+    tray.hidden = !tray.childElementCount;
     redraw();
   }
   function show(s) {
@@ -57,16 +67,15 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
     s.pending = true; if (slot === s) paint();
     try {
       const result = await s.sender.queue(s.chat,h.row,{kind:'take',revision:h.revision,draftId:h.id});
-      const ready = {...h,phase:'ready',text:result.text,attachments:result.attachments,omit:[],photos:[]};
-      await store('put',ready,s.key);
-      s.head = ready;
+      const ready = {id:h.id,row:h.row,phase:'ready',text:result.text,attachments:result.attachments,omit:[],photos:[]};
+      s.head = await changeDraft(s.key,{expected:h.id,next:ready,release:releases(h.previous)});
+      void clean(s);
       show(s); onTaken(s.owner,s.chat,h.row);
       if (slot === s && document.activeElement === field) field.setSelectionRange(field.value.length,field.value.length);
       if (slot === s && result.notice) onError(new Error(result.notice));
     } catch (error) {
       if (error.status === 409 || error.status === 404 || error.status === 400) {
-        s.head = h.previous;
-        await save(s); show(s);
+        s.head = await changeDraft(s.key,{expected:h.id,next:h.previous}); show(s);
       }
       if (slot === s) onError(error);
     } finally {
@@ -74,16 +83,38 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       if (slot === s) paint();
     }
   }
-  async function discard() {
-    const s = slot, h = s?.head;
-    if (!h?.id || h.phase !== 'ready' || s.pending) return;
-    s.pending = true;
+  async function clean(s) {
+    if (s.cleaning || !navigator.onLine) return;
+    s.cleaning = true;
     try {
-      if (!h.history) await s.sender.queue(s.chat,h.row,{kind:'discardDraft',draftId:h.id});
-      s.head = h.previous;
-      await save(s); show(s);
+      for (;;) {
+        const [draft] = await store('get',null,s.key+'/cleanup') || [];
+        if (!draft) return;
+        await s.sender.queue(s.chat,draft.row,{kind:'discardDraft',draftId:draft.id});
+        await changeDraft(s.key,{acknowledged:draft.id});
+      }
+    } catch { /* Keep the ID for the next connection. The unsent edit is already closed. */ }
+    finally { s.cleaning = false; }
+  }
+  const emptyEdit = h => h?.id && h.phase === 'ready' && !h.text && !h.photos?.length &&
+    !h.attachments.some(a => !h.omit.includes(a.index)) && !otherInput();
+  async function discard(s) {
+    const h = s.head;
+    s.pending = true;
+    paint();
+    try {
+      s.head = await changeDraft(s.key,{expected:h.id,release:releases(h)});
+      show(s); void clean(s);
     } catch (error) { if (slot === s) onError(error); }
     finally { s.pending = false; if (slot === s) paint(); }
+  }
+  function remember(composing = false) {
+    const s = slot;
+    if (!s?.head || s.loading || s.pending || s.head.phase === 'taking') return;
+    if (composing) return;
+    Object.assign(s.head,read());
+    if (emptyEdit(s.head)) { void discard(s); return; }
+    void save(s).catch(onError);
   }
   const sessions = new Map();
   return {
@@ -95,7 +126,13 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       if (!s) {
         s = {key,owner,chat,sender:sender(),head:null,loading:true,pending:false};
         sessions.set(key,s);
-        s.loaded = store('get',null,key).then(head => { s.head = head; }).finally(() => { s.loading=false; });
+        s.loaded = store('get',null,key).then(async head => {
+          if (head?.phase === 'ready' && head.previous) {
+            const {previous,...current} = head;
+            head = await changeDraft(key,{expected:current.id,next:current,release:releases(previous)});
+          }
+          s.head = head;
+        }).finally(() => { s.loading=false; });
       } else if (!s.pending) s.sender = sender();
       slot = s; paint();
       try { await s.loaded; }
@@ -104,6 +141,8 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       if (s.head) show(s);
       else paint();
       if (s.head?.phase === 'taking') void retrieve(s);
+      else if (!s.pending && emptyEdit(s.head)) void discard(s);
+      void clean(s);
     },
     detach() {
       if (slot && !slot.pending && slot.head?.phase !== 'taking') sessions.delete(slot.key);
@@ -113,6 +152,7 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       if (!slot || slot.pending) return;
       slot.sender = sender();
       if (slot.head?.phase === 'taking') void retrieve(slot);
+      void clean(slot);
     },
     get managesDraft() { return !!slot?.head; },
     async take(item) {
@@ -124,7 +164,10 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       const h = {id:crypto.randomUUID(),row:item.id,revision:item.revision,phase:'taking',previous};
       s.head = h;
       paint();
-      try { await save(s); }
+      try {
+        s.head = await changeDraft(s.key,{expected:previous?.id || null,next:h});
+        if (s.head?.id !== h.id) { show(s); return; }
+      }
       catch (error) { s.head = previous; if (slot === s) { paint(); onError(error); } return; }
       await retrieve(s);
     },
@@ -134,25 +177,22 @@ export function queueComposer({store, field, tray, read, replace, redraw, sender
       if(!s || s.owner!==owner || s.chat!==chat) return;
       await s.loaded;
       if(slot!==s || s.pending || s.head?.phase==='taking') throw new Error('请先完成当前草稿的取回');
-      const contents=read();
-      const previous=s.head || (contents.text || contents.photos.length ? contents : null);
-      s.head={id:draft.id,row:draft.row,phase:'ready',text:draft.text,attachments:draft.attachments,photos:[],omit:[],previous,...(draft.history?{history:draft.history}:{})};
-      await save(s);show(s);
+      const next={id:draft.id,row:draft.row,phase:'ready',text:draft.text,attachments:draft.attachments,photos:[],omit:[],...(draft.history?{history:draft.history}:{})};
+      s.pending=true; paint();
+      try {
+        s.head=await changeDraft(s.key,{expected:s.head?.id || null,next,release:releases(s.head)});
+        show(s); void clean(s);
+      } finally { s.pending=false; if(slot===s)paint(); }
     },
-    remember() {
-      const s = slot;
-      if (!s?.head || s.loading || s.pending || s.head.phase === 'taking') return;
-      Object.assign(s.head,read());
-      void save(s).catch(onError);
-    },
+    remember,
     get locked() { return !!(slot?.loading || slot?.pending || slot?.head?.phase === 'taking'); },
     get attached() { const h = slot?.head; return !!h?.attachments?.some(a => !h.omit.includes(a.index)); },
     checkout() {
       const s = slot, h = s?.head;
       if (!h || this.locked) return;
-      return {key:s.key,previous:h.previous || null,history:h.history,ref:h.id ? {id:h.id,omit:[...h.omit]} : null,finish() {
+      return {key:s.key,history:h.history,ref:h.id ? {id:h.id,omit:[...h.omit]} : null,finish() {
         if (s.head !== h) return;
-        s.head = h.previous || null; show(s);
+        s.head = null; show(s);
       }};
     },
   };

@@ -36,6 +36,7 @@ await withPhoneHost(async ({ base, client, store, a }) => {
     assert.ok((await panel.boundingBox()).height <= 108, 'compact opening card');
     assert.equal(await el('effort-card').locator('.effort-bolt, #effort-reset').count(),0);
     assert.equal(await el('model-search').isVisible(), false);
+    assert.equal(await el('codex-model-reset').isVisible(),false);
     await el('effort-current').click();
     assert.equal(await panel.getAttribute('data-view'), 'effort');
     await preview('effort-normal');

@@ -9,6 +9,7 @@ import { createApprovals } from '../lib/approvals.js';
 import { codexHost } from '../lib/codex/host.js';
 import { projectFor } from '../lib/codex/desktop-history.js';
 import { startChatgptDns } from '../lib/codex/chatgpt-dns.js';
+import { changeQueueDraft, outbox, tabDatabase } from '../public/outbox.js';
 import { randomUUID } from 'node:crypto';
 
 test('the optional ChatGPT resolver requires a local credential and rejects unrelated CONNECT targets', async (t) => {
@@ -34,7 +35,7 @@ test('the optional ChatGPT resolver requires a local credential and rejects unre
     assert.equal(await connect(target, auth), 403);
 });
 
-async function fixture(t) {
+async function fixture(t, config = {}, managed = {}) {
   const root = await mkdtemp(join(tmpdir(), 'codex-adapter-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const rpc = new EventEmitter();
@@ -46,6 +47,8 @@ async function fixture(t) {
     interruptedSend;
   rpc.call = async (method, params) => {
     calls.push({ method, params });
+    if (method === 'config/read') return {config};
+    if (method === 'configRequirements/read') return {requirements:{models:{newThread:managed}}};
     if (method === 'thread/start' || method === 'thread/resume')
       return { thread: { id: 'native', turns: history } };
     if (method === 'turn/start') {
@@ -69,6 +72,7 @@ async function fixture(t) {
       row.input = params.input; return {submission:row};
     }
     if (method === 'thread/settings/update') return {};
+    if (method === 'experimentalFeature/list') return {data:[{name:'fast_mode',enabled:true}]};
     if (method === 'model/list')
       return {
         data: [
@@ -78,6 +82,7 @@ async function fixture(t) {
             displayName: 'Alpha',
             isDefault: true,
             defaultReasoningEffort: 'low',
+            serviceTiers: [{id:'priority',name:'Fast',description:'1.5x speed, increased usage'}],
             supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
           },
         ],
@@ -139,6 +144,61 @@ test('Codex validates the registered workspace, model and effort and addresses t
     turn: { id: 'turn-one', status: 'interrupted', items: [] },
   });
   await stopping;
+});
+
+test('Codex advertises model-specific speed and applies it to the intended native turn', async t => {
+  const {host,chat,rpc,calls} = await fixture(t);
+  const model = {provider:'codex',model:'alpha',reasoningEffort:'high'};
+  const offered = (await host.models(chat)).groups[0].models[0].serviceTiers;
+  assert.deepEqual(offered,[{id:'priority',name:'Fast',description:'1.5x speed, increased usage'}]);
+  await assert.rejects(host.selectModel(chat,{...model,serviceTier:'ultrafast'}),{status:400});
+  await host.selectModel(chat,{...model,serviceTier:'priority'});
+  await host.selectModel(chat,model);
+  assert.equal((await host.models(chat)).current.serviceTier,'priority');
+  await host.send(chat,'fast','fast',[]);
+  assert.deepEqual(calls.find(c=>c.method==='turn/start').params,{
+    threadId:'native',clientUserMessageId:'fast',input:[{type:'text',text:'fast'}],model:'alpha',effort:'high',serviceTier:'priority',
+  });
+  await host.send(chat,'guide','guide',[],undefined,'steer');
+  assert.ok(!Object.hasOwn(calls.find(c=>c.method==='turn/steer').params,'serviceTier'));
+  await host.send(chat,'standard','normal',[],{...model,serviceTier:'default'});
+  rpc.emit('notification','turn/completed',{threadId:'native',turn:{id:'turn-one',status:'completed',items:[]}});
+  await new Promise(resolve=>setImmediate(resolve));
+  const start = calls.findIndex(c=>c.method==='thread/queue/start');
+  assert.deepEqual(calls[start-1],{method:'thread/settings/update',params:{threadId:'native',model:'alpha',effort:'high',serviceTier:'default'}});
+});
+
+test('Codex reset resolves project defaults, validates advertised choices and clears a speed override without sending', async t => {
+  const {host,chat,root,calls} = await fixture(t,{model:'alpha',model_reasoning_effort:'high',service_tier:'unavailable'},{modelReasoningEffort:'low'});
+  const {default:def} = await host.models(chat);
+  assert.deepEqual(def,{provider:'codex',model:'alpha',reasoningEffort:'high',serviceTier:'default'});
+  assert.equal(calls.find(c=>c.method==='config/read').params.cwd,root);
+  assert.deepEqual((await host.models(undefined,root)).default,def);
+  await assert.rejects(host.models(undefined,join(root,'unregistered')),{status:403});
+  await host.selectModel(chat,{...def,reasoningEffort:'low',serviceTier:'priority'});
+  await host.selectModel(chat,def);
+  assert.deepEqual((await host.models(chat)).current,def);
+  assert.ok(!calls.some(c=>c.method==='turn/start'));
+});
+
+test('clearing or sending the current edit leaves one empty composer and stale tabs cannot resurrect it', async () => {
+  const db=tabDatabase(), key='queue-composer:test', box=outbox(db);
+  const draft={id:'one',row:'row-one',text:'edited',previous:{text:'earlier input'}};
+  db.device.set(key,draft);
+  await changeQueueDraft(db,key,{expected:draft.id,release:[draft]});
+  assert.equal(db.device.has(key),false);
+  assert.deepEqual(db.device.get(key+'/cleanup'),[{id:'one',row:'row-one'}]);
+  await changeQueueDraft(db,key,{expected:draft.id,next:draft});
+  assert.equal(db.device.has(key),false);
+  await assert.rejects(async()=>box.put({messageId:draft.id},{key,ref:draft}),/草稿/);
+  const fresh={id:'two',row:'row-two',text:'fresh input'};
+  await changeQueueDraft(db,key,{expected:null,next:fresh});
+  await changeQueueDraft(db,key,{acknowledged:draft.id});
+  assert.deepEqual(db.device.get(key),fresh);
+  await box.put({messageId:fresh.id},{key,ref:fresh});
+  assert.equal(db.device.has(key),false);
+  assert.equal(db.device.has(key+'/cleanup'),false);
+  assert.deepEqual([...db.rows.keys()],[fresh.id]);
 });
 
 test('Codex queue edits use the native row, steer once and deliver remaining items in order', async t => {

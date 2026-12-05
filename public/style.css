@@ -612,6 +612,12 @@ label.decision-option, button.decision-option { cursor:pointer; }
 #model-chip::before { content: ""; position: absolute; inset: 5px 0; z-index: -1; border-radius: inherit; background: var(--pill); }
 #model-chip[aria-expanded=true]::before { background: var(--tint); }
 #model-chip .caret, #effort-name { flex: none; }
+#speed-icon { display: inline-flex; flex: none; color: var(--muted); }
+#speed-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+#speed-icon.accelerated { color: var(--accent); }
+#speed-icon.accelerated svg { fill: currentColor; }
+#speed-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 7px; border-top: 1px solid var(--line); font-size: 13px; }
+#model-speed { flex: 1; min-width: 0; min-height: 36px; font: inherit; color: var(--ink); background: var(--pill); border: 0; border-radius: 8px; padding-inline: 6px; }
 #effort-name { color: var(--accent); font-size: 12px; }
 #model-panel {
   position: fixed; inset: auto; margin: 0; overflow: auto; overscroll-behavior: contain;
@@ -640,6 +646,10 @@ html[data-theme="dark"] #effort-card { --muted: #b9b9be; }
 #model-list button[aria-pressed=true]::after { content: '✓'; flex: none; margin-left: 8px; }
 #effort-card { flex: none; position: relative; }
 .effort-heading { display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 8px 44px; align-items: center; text-align: center; }
+#codex-model-reset { position: absolute; inset: 0 0 auto auto; width: 44px; height: 44px; display: grid; place-items: center; color: var(--muted); border-radius: 10px; }
+#codex-model-reset:hover, #codex-model-reset:focus-visible { background: var(--pill); color: var(--ink); }
+.effort-heading:has(#codex-model-reset:not([hidden])) { padding-inline: 39px; }
+#model-panel[data-codex] #effort-reset { display: none; }
 #effort-reset { min-height: 44px; margin-left: auto; padding: 0 6px; color: var(--accent); font-size: 13px; }
 #effort-current { grid-area: 1 / 1; align-self: start; justify-self: center; z-index: 1; font-size: 17px; line-height: 22px; font-weight: 620; }
 #effort-model {

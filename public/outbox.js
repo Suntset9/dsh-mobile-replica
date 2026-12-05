@@ -34,6 +34,39 @@ function claimNext(rows, now) {
 export function tabDatabase() {
   return {device:new Map(), rows:new Map()};
 }
+
+// Replace the one current edit and remember the attachment cleanup in one transaction.
+// Sending from another tab races against the same draft ID in outbox.put().
+export function changeQueueDraft(db, key, {expected, next, release = [], acknowledged}) {
+  const cleanupKey = key + '/cleanup';
+  function update(head, pending = [], put, remove) {
+    if (!acknowledged) {
+      if ((head?.id || null) !== expected) return head;
+      head = next || null;
+      if (head) put(key,head); else remove(key);
+    }
+    if (acknowledged || release.length) {
+      const remaining = new Map(pending.map(item => [item.id,item]));
+      for (const {id,row} of release) remaining.set(id,{id,row});
+      if (acknowledged) remaining.delete(acknowledged);
+      if (remaining.size) put(cleanupKey,[...remaining.values()]); else remove(cleanupKey);
+    }
+    return head;
+  }
+  if (db.device instanceof Map) {
+    const store = db.device;
+    return update(structuredClone(store.get(key)),store.get(cleanupKey),
+      (k,v) => store.set(k,structuredClone(v)),k => store.delete(k));
+  }
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction('device','readwrite'), store = tx.objectStore('device');
+    const head = store.get(key), pending = store.get(cleanupKey);
+    let result;
+    pending.onsuccess = () => { result = update(head.result,pending.result,(k,v) => store.put(v,k),k => store.delete(k)); };
+    tx.oncomplete = () => resolve(result);
+    tx.onerror = tx.onabort = () => reject(tx.error || new Error('无法保存草稿'));
+  });
+}
 export function outbox(db) {
   function transaction(mode, action) {
     return new Promise((resolve, reject) => {
@@ -75,12 +108,11 @@ export function outbox(db) {
         if (composer && (db.device.get(composer.key)?.id || null) !== (composer.ref?.id || null))
           throw new Error('草稿已变更，请重新打开会话');
         db.rows.set(row.messageId, structuredClone(row));
-        if (composer?.previous) db.device.set(composer.key, structuredClone(composer.previous));
-        else if (composer) db.device.delete(composer.key);
+        if (composer) db.device.delete(composer.key);
         return;
       }
       if (!composer) return transaction('readwrite', store => store.add(row));
-      // Hand off the edited draft and restore the previous composer atomically.
+      // Hand off the edited input and clear the composer atomically.
       return new Promise((resolve,reject) => {
         const tx = db.transaction(['device','outbox'],'readwrite');
         const drafts = tx.objectStore('device');
@@ -88,8 +120,7 @@ export function outbox(db) {
         current.onsuccess = () => {
           if ((current.result?.id || null) !== (composer.ref?.id || null)) { tx.abort(); return; }
           tx.objectStore('outbox').add(row);
-          if (composer.previous) drafts.put(composer.previous,composer.key);
-          else drafts.delete(composer.key);
+          drafts.delete(composer.key);
         };
         tx.oncomplete = resolve;
         tx.onerror = tx.onabort = () => reject(tx.error || new Error('草稿已在另一个窗口变化，请重新打开会话'));
