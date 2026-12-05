@@ -12,7 +12,7 @@ import { operations } from './operations.js?v=0.21.5';
 import { codexTools } from './codex-tools.js?v=0.24.16';
 import { queueComposer } from './queue-composer.js?v=0.24.18';
 import { codexUserText } from './codex-message.js?v=0.24.15';
-import { codexTranscript } from './codex-transcript.js';
+import { codexTranscript } from './codex-transcript.js?v=0.24.19';
 import { openMobileDb, outbox, ownerOf, changeQueueDraft, tabDatabase } from './outbox.js?v=0.24.18';
 import { phoneDelivery } from './phone-delivery.js';
 import { MobileClient } from './client.js?v=0.24.18';
@@ -735,7 +735,11 @@ function paint(frame) {
     case 'message':
       if (frame.replaceStep && (client.engine === 'codex' ? transcript.hasTool(frame) : activity.hasTool(frame))) {
         const saved = historyWindow.groups.get(frame.seq)?.find(row => row?.callId === frame.callId);
-        if (saved) saved.brief = frame.brief;
+        if (saved && client.engine === 'codex') {
+          // A later history repaint must keep the same command and completion state.
+          const {type,replaceStep,part,...message} = frame;
+          Object.assign(saved,message);
+        } else if (saved) saved.brief = frame.brief;
         if (client.engine === 'codex') transcript.add(frame); else activity.step(frame);
         break;
       }

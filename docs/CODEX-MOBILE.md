@@ -7,7 +7,7 @@
 ## 在电脑上安装
 
 1. 先在 Mac 或 Windows x64 安装 Codex 桌面版，用自己的账号打开一次。安装器要求带有 `codex plugin` 和 `codex app-server` 的 Codex，以及 Node.js 24 或更新版本。双击安装器会查找系统和桌面应用随附的 Node。
-2. 解压本分支的 `codex-mobile-0.4.9.zip` 到长期保留的文件夹。Mac 双击 `scripts/install-codex-macos.command`，Windows 双击 `scripts\install-codex-windows.cmd`。安装器向当前用户的 Codex 登记一个本地插件。插件会从解压目录加载程序，移动目录后需再运行一次安装器。
+2. 解压本分支的 `codex-mobile-0.4.10.zip` 到长期保留的文件夹。Mac 双击 `scripts/install-codex-macos.command`，Windows 双击 `scripts\install-codex-windows.cmd`。安装器向当前用户的 Codex 登记一个本地插件。插件会从解压目录加载程序，移动目录后需再运行一次安装器。
 3. 用日常的 Codex 图标打开一个新会话，或重新进入一个已有会话。安装目录之外会生成一份用户配置。Mac 在 Finder 按 ⇧⌘G 输入 `~/.dsh-mobile-codex`，Windows 在资源管理器地址栏输入 `%USERPROFILE%\.dsh-mobile-codex`。打开其中的「手机配对」，等电脑显示公网隧道已连接，点「生成配对码」。本机浏览器也可以打开 [配对面板](http://127.0.0.1:17861/m/settings.html)。
 4. 从原 iPhone 主屏幕图标打开侧栏，点电脑名 →「再连一台电脑」→「扫码配对」。选择「电脑名 · Codex」就可以发消息。在「电脑与线路」选「自动选择线路」。同一 Wi-Fi 下，手机验证电脑的域名证书并优先直连。切到 5G 后使用公网，回到家会再试局域网。如果 iOS 询问能否访问本地网络，选「允许」。换 IP 和证书续期均由电脑处理。[手机主屏幕入口](https://dsh.sunsetfield.xyz/m/)
 
@@ -88,4 +88,4 @@ node scripts/install-codex.js --history desktop
 - 「＋ → 选择技能」使用当前工作区启用的 Codex 技能。MCP 普通表单支持文本、数字、布尔、单选和多选，桌面和手机共用同一个待答请求。身份核验及外部授权在桌面完成。
 - 会话可显示 Codex 返回的生成图片、搜索词、来源链接和摘要。图片优先使用原生结果和已保存的图片，也可从当前会话本地记录恢复。仅有云端文件编号且本机没有图片内容时，手机显示「图片不可用」。
 
-Codex 回复进行中，手机按顺序显示进度说明、公开的思考摘要和工具活动。最终回复开始后，前面的活动收进「用时」一行，点开可查看原顺序和命令输出。已结束轮次的时长来自 Codex 记录。
+Codex 回复进行中，两条进度说明之间的连续活动默认折成一行。有公开摘要时，标题显示最新摘要。点开可按发生顺序查看命令，失败的命令也留在原位置。再点命令可看流式输出和完整参数。最终回复开始后，前面的活动收进「用时」一行。已结束轮次的时长来自 Codex 记录。

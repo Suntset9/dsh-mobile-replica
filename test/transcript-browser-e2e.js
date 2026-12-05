@@ -129,7 +129,11 @@ await withPhoneHost(async({base, client, store, a})=>{
     });
     assert.deepEqual(result,{active:true,foldedAtFirstDelta:true,kept:true,remembered:true,isolated:true,stopped:true,
       caption:'用时 1 分 50 秒',grouped:2,ordering:['r','c','a','b','c2','d']});
-    console.log(browserName+' Codex kept native order, adjacent tool groups, elapsed duration, interrupted turns and per-chat disclosure choices.');
+    for (const mobile of [true,false]) {
+      const screen=await browser.newPage(mobile ? {...pw.devices['iPhone 13'],viewport:{width:375,height:812}} : {viewport:{width:1280,height:820}});
+      try { await checkActivity(screen,base,mobile); } finally { await screen.close(); }
+    }
+    console.log(browserName+' Codex showed one activity heading with ordered live commands on phone and desktop, retaining disclosure choices across history updates.');
   } finally {await browser.close();}
 },{respond:async()=>{
   if (hold) await hold.promise;
@@ -137,3 +141,81 @@ await withPhoneHost(async({base, client, store, a})=>{
   requested=true;
   return {thinking:'正在查看测试备注。',tool:'present',args:{files:[{path:'note.txt'}]}};
 }});
+
+async function checkActivity(page,base,mobile) {
+  await page.route('**/activity-fixture',route=>route.fulfill({contentType:'text/html',
+    body:'<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/m/style.css"><main id="activity"></main>'}));
+  await page.goto(base+'/activity-fixture');
+  await page.evaluate(async()=>{
+    const {codexTranscript}=await import('/m/codex-transcript.js');
+    const list=document.querySelector('#activity'), turnId='t';
+    const view=codexTranscript(list,{markdown:{render:(el,text)=>{el.textContent=text;}},
+      renderComment:(el,m)=>{el.textContent=m.text;},reading(){},inspectCommand:id=>{list.dataset.inspected=id;}});
+    const msg=(role,itemId,body)=>({turnId,role,itemId,...body});
+    const command=(id,body)=>msg('tool',id,{name:'运行命令',phase:'end',callId:id,commandKind:'command',...body});
+    const live=command('live',{commandPreview:'Get-Location',brief:'Get-Location\nline 1',phase:'start'});
+    const history=[msg('assistant','c',{text:'我会先核对表结构。',phase:'commentary'}),
+      command('git',{brief:"/bin/zsh -lc 'git status --short --branch'"}),
+      command('rg',{brief:'rg --files\nNOTES.md',commandKind:'listFiles',commandLabel:'.'}),
+      command('failed',{brief:'"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command "rg -n missing"\n退出码 1',isError:true}),
+      msg('thinking','r1',{text:'**Preparing settings**\n\n正在查看配置。'}),
+      command('long',{commandPreview:'rg --files ' + ' --glob "*.md"'.repeat(80)}),
+      msg('thinking','r2',{text:'**Validating row scope**'}),live];
+    view.select('computer/session');view.update([{id:turnId,status:'inProgress'}],turnId);
+    const draw=()=>{list.replaceChildren();view.resetRows();history.forEach(m=>view.add(m));};
+    draw();
+    window.activityFixture={
+      stream() {
+        Object.assign(live,{brief:'Get-Location\nline 1\nline 2'});
+        view.add(live);
+        view.thinking({turnId,itemId:'r3',text:'**Checking '});
+        view.thinking({turnId,itemId:'r3',text:'results**'});
+        history.push(msg('thinking','r3',{text:'**Checking results**'}));
+        view.add(history.at(-1));
+      },
+      rebuild() {
+        history.splice(1,0,command('older',{commandPreview:'git log -1'}));
+        draw();
+      },
+      next() {
+        view.draft('下一段。','commentary',turnId);
+        view.add(msg('assistant','c2',{text:'下一段。',phase:'commentary'}));
+        view.add(command('next',{commandPreview:'git diff'}));
+        view.add(msg('thinking','r4',{text:'**Checking diff**'}));
+      }
+    };
+  });
+  const batch=page.locator('.codex-batch').first(), head=batch.locator(':scope > summary');
+  assert.equal(await page.locator('.codex-work-body > *').count(),2);
+  assert.equal(await head.innerText(),'Validating row scope');
+  assert.equal(await batch.evaluate(el=>el.open),false);
+  assert.equal(await batch.locator('.codex-tool summary:visible').count(),0);
+  if (mobile) await head.tap(); else {await head.focus();await head.press('Enter');}
+  const commands=batch.locator('.codex-tool summary');
+  const labels=await commands.allInnerTexts();
+  assert.deepEqual(labels.slice(0,3),['git status --short --branch','rg --files','命令执行失败（rg -n missing）']);
+  assert.match(labels[3],/^rg --files\s+--glob/);
+  assert.deepEqual(labels.slice(4),['正在运行 Get-Location']);
+  const fits=await commands.nth(3).evaluate(el=>{
+    const label=el.querySelector('.codex-label');
+    return getComputedStyle(el.parentElement).borderTopWidth==='0px' && label.scrollWidth>label.clientWidth &&
+      el.getBoundingClientRect().right<=innerWidth && getComputedStyle(el.closest('.codex-batch-body')).borderInlineStartWidth==='1px';
+  });
+  assert.ok(fits,'long commands stay on one indented line without horizontal overflow or separators');
+  await commands.nth(2).click();
+  await batch.locator('[data-member=failed]').getByRole('button',{name:'完整参数与结果'}).click();
+  assert.equal(await page.locator('#activity').getAttribute('data-inspected'),'failed');
+  await commands.nth(4).click();
+  await page.evaluate(()=>window.activityFixture.stream());
+  assert.equal(await head.innerText(),'Checking results');
+  assert.equal(await batch.locator('[data-member=live] .codex-output').innerText(),'Get-Location\nline 1\nline 2');
+  assert.equal(await batch.locator('[data-codex-item=r3]').count(),1);
+  await page.evaluate(()=>window.activityFixture.rebuild());
+  assert.equal(await batch.evaluate(el=>el.open),true);
+  assert.equal(await batch.locator('.codex-tool summary').first().innerText(),'git log -1');
+  assert.equal(await batch.locator('[data-member=live]').evaluate(el=>el.open),true);
+  await head.click();
+  await page.evaluate(()=>window.activityFixture.next());
+  assert.deepEqual(await page.locator('.codex-batch > summary').allInnerTexts(),['Checking results','Checking diff']);
+  assert.deepEqual(await page.locator('.codex-batch').evaluateAll(nodes=>nodes.map(el=>el.open)),[false,false]);
+}

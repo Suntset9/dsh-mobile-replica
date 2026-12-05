@@ -1,6 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { commandDetails, commandRow } from '../lib/codex/commands.js';
+import { activityRow } from '../lib/codex/activity.js';
+import { commandPreview } from '../public/codex-command.js';
+
+test('Codex command previews use the native script and retain verbatim inspection data', () => {
+  const ps = 'C:\\Program Files\\PowerShell\\7\\pwsh.exe';
+  const script = "rg -n 'a\\d+' C:\\work\nGet-Location";
+  const windows = JSON.stringify(ps) + ' -NoLogo -NoProfile -NonInteractive -Command ' + JSON.stringify(script);
+  assert.equal(commandPreview(windows),script);
+  assert.equal(commandPreview('"' + ps + '" -Command "Get-Location"'),'Get-Location');
+  assert.equal(commandPreview("/bin/zsh -lc 'git status --short --branch'"),'git status --short --branch');
+  assert.equal(commandPreview("/bin/bash -lc 'printf '\\''%s'\\'' text'"),"printf '%s' text");
+  assert.equal(commandPreview('cmd.exe /d /s /c "git log -1 --oneline"'),'git log -1 --oneline');
+  assert.equal(commandPreview('git -c alias.ps=powershell ps -Command literal'),'git -c alias.ps=powershell ps -Command literal');
+  const item = {type:'commandExecution',id:'exec',command:windows,status:'completed',exitCode:1};
+  const row = activityRow(item,false,'thread','turn');
+  assert.equal(row.commandPreview,script.replace('\n',' '));
+  assert.equal(row.isError,true);
+  assert.equal(row.brief,windows + '\n退出码 1');
+  const read = commandRow('thread','turn',{...item,commandActions:[{type:'read',command:'cat NOTES.md',name:'NOTES.md'}]});
+  assert.deepEqual([read.commandKind,read.commandLabel,read.commandPreview],['read','NOTES.md','cat NOTES.md']);
+  assert.equal(commandRow('thread','turn',{...item,command:'sh -c "one && two"',commandActions:[{command:'one'},{command:'two'}]}).commandPreview,'one && two');
+});
 
 test('command output stays bounded across chunks and the final native result replaces the preview',async () => {
   const api = commandDetails({call:() => assert.fail('live output does not need hydration')});

@@ -1,4 +1,6 @@
 // Codex publishes user-facing summaries, commentary and tool items in native turn order.
+import { commandPreview } from './codex-command.js';
+
 const commandLabels = {
   command: ['正在运行', '已运行'], read: ['正在读取', '已读取'],
   listFiles: ['正在列出', '已列出'], search: ['正在搜索', '已搜索'],
@@ -23,7 +25,7 @@ function duration(ms) {
 function glyph(name) {
   const shapes = {
     thought:'M7 11a5 5 0 1 1 9 3l-2 2H10l-2-2a5 5 0 0 1-1-3Zm3 8h4',
-    command:'m5 7 4 4-4 4m7 1h6', folder:'M3 7V5h6l2 2h10v12H3Z',
+    command:'M6 3.5h12a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-11a3 3 0 0 1 3-3Zm1 5 3 3-3 3m6 0h3', folder:'M3 7V5h6l2 2h10v12H3Z',
     search:'M16 15l5 5m-4-10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Z',
     file:'M6 3h8l4 4v14H6Zm7 1v4h4M9 12h6m-6 4h5',
     tool:'M6 6h12M6 12h8M6 18h10',
@@ -43,6 +45,7 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
     if (choices.size > 512) choices.delete(choices.keys().next().value);
   }
   function bindDetail(box, summary, key) {
+    box.dataset.preference = key;
     box.open = choices.get(key) === true;
     summary.addEventListener('click', () => {
       if (box.dataset.plain === 'true') return;
@@ -90,46 +93,70 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
     if (Number.isSafeInteger(message.seq)) node.dataset.seq=message.seq;
     if (message.itemId) node.dataset.codexItem=message.itemId;
   }
-  // Only adjacent finished calls of the same kind form a group. A live command,
-  // an error, a thought or a progress message keeps its own position.
-  function groupTools(box, kind, label) {
-    if (!box.parentElement?.classList.contains('codex-work-body')) return;
-    box.dataset.toolKind = kind;
-    const siblings = [box.previousElementSibling,box.nextElementSibling];
-    const matching = siblings.filter(el => el?.dataset.toolKind === kind);
-    if (!matching.length) return;
-    let batch = matching.find(el => el.classList.contains('codex-batch'));
-    if (!batch) {
-      batch=element('details','codex-batch');
-      const head=element('summary'), body=element('div','codex-batch-body');
-      batch.append(head,body);batch.dataset.toolKind=kind;
-      (matching.includes(siblings[0]) ? siblings[0] : box).before(batch);
-      head.addEventListener('click',()=>{
-        reading();
-        for (const member of body.children) remember(choiceKey('batch',member.dataset.member),!batch.open);
-        if(!batch.open && batch.closest('.codex-work').dataset.mode==='live')
-          remember(batch.closest('.codex-work').dataset.preference,true);
-      });
+  function rememberBatch(batch, open) {
+    // Pages can begin halfway through a group. Any member still in view can
+    // restore the reader's choice after earlier history or a snapshot arrives.
+    for (const member of batch.lastElementChild.children) remember(choiceKey('batch',member.dataset.member),open);
+  }
+  function appendActivity(message, row) {
+    const group = groupFor(message.turnId);
+    if (message.childActivity) {
+      group.segment = null;
+      group.body.append(row.box);
+      return;
     }
-    const body=batch.lastElementChild, after=matching.includes(siblings[1]) && siblings[1]===batch;
-    const members=[...(matching.includes(siblings[0])?[siblings[0]]:[]),box,...(matching.includes(siblings[1])?[siblings[1]]:[])];
-    const added=members.filter(el=>el!==batch).flatMap(el=>el.classList.contains('codex-batch')?[...el.lastElementChild.children]:[el]);
-    if(after) body.prepend(...added); else body.append(...added);
-    for(const el of matching) if(el!==batch && el.classList.contains('codex-batch')) el.remove();
-    if(added.some(el=>el.open || choices.get(choiceKey('batch',el.dataset.member)))) batch.open=true;
-    batch.firstElementChild.textContent=label+' · '+body.childElementCount+' 次调用';
+    const segment = group.segment ||= {};
+    row.segment = segment;
+    row.box.dataset.member = keyOf(message);
+    if (!segment.first) {
+      segment.first = row;
+      group.body.append(row.box);
+    } else {
+      if (!segment.batch) {
+        const batch = element('details','codex-batch'), head = element('summary');
+        const title = element('span','codex-label'), body = element('div','codex-batch-body');
+        head.append(title); batch.append(head,body);
+        const first = segment.first.box, focus = first.contains(document.activeElement) && document.activeElement;
+        first.before(batch); body.append(first);
+        batch.open = choices.get(choiceKey('batch',first.dataset.member)) ?? first.open;
+        if (focus && batch.open) focus.focus({preventScroll:true});
+        head.addEventListener('click',()=>{
+          reading(); rememberBatch(batch,!batch.open);
+          if (!batch.open && group.box.dataset.mode==='live') remember(group.box.dataset.preference,true);
+        });
+        Object.assign(segment,{batch,head,title,body});
+      }
+      segment.body.append(row.box);
+      const saved = choices.get(choiceKey('batch',row.box.dataset.member));
+      if (saved !== undefined) segment.batch.open = saved;
+    }
+    if (row.icon==='thought') segment.thought = row;
+    else segment.tool = row;
+    if (message.callId) segment.hasCommand = true;
+  }
+  function paintActivity(segment) {
+    if (!segment?.batch) return;
+    const icon = segment.hasCommand ? 'command' : segment.tool?.icon || 'thought';
+    if (segment.icon !== icon) {
+      segment.head.querySelector('svg')?.remove();
+      segment.head.prepend(glyph(icon)); segment.icon = icon;
+    }
+    const label = segment.thought?.headline || segment.tool?.caption || '活动';
+    if (segment.title.textContent !== label) segment.title.textContent = label;
   }
   function thought(text, message, streaming) {
     if (!text) return;
     const key = keyOf(message);
     let row = rows.get(key);
-    if (!row && liveThought && (!message.itemId || !liveThought.itemId || liveThought.itemId === message.itemId)) row=liveThought;
+    if (!row && liveThought && liveThought.turn === (message.turnId || active || latest) &&
+        (!message.itemId || !liveThought.itemId || liveThought.itemId === message.itemId)) row=liveThought;
     if (!row) {
       const box=element('details','codex-thought'), head=element('summary'), title=element('span'), body=element('div','md');
-      head.append(glyph('thought'),title); box.append(head,body); groupFor(message.turnId).body.append(box);
+      head.append(glyph('thought'),title); box.append(head,body);
       bindDetail(box,head,choiceKey('thought',key));
       head.addEventListener('click', e => { if (box.dataset.plain==='true') e.preventDefault(); });
-      row={box,title,body,text:'',itemId:message.itemId};
+      row={box,title,body,text:'',icon:'thought',turn:message.turnId || active || latest,itemId:message.itemId};
+      appendActivity(message,row);
     }
     rows.set(key,row); identify(row.box,message);
     row.text=streaming ? row.text+text : text;
@@ -137,37 +164,51 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
     const line=first.replace(/^#{1,6}\s+/, '').replace(/^\*\*/, '').replace(/\*\*$/, '');
     const split = line.length > 140 ? (line.slice(0,140).match(/^.{24,}?[。！？.!?](?:\s|$)?/u)?.[0].length || 120) : line.length;
     row.title.textContent=line.slice(0,split) + (split<line.length ? '…' : '');
+    // One native item can publish several summary paragraphs as the turn advances.
+    const heading = rest.filter(s=>/^(?:\*\*.+\*\*|#{1,6}\s+.+)$/.test(s.trim())).at(-1);
+    row.headline = heading ? heading.trim().replace(/^(?:\*\*|#{1,6}\s+)|\*\*$/g,'') : row.title.textContent;
     const detail=[line.slice(split),...rest].join('\n').trim();
     row.box.dataset.plain=String(!detail);
     row.box.querySelector('summary').tabIndex=detail?0:-1;
     if (detail) markdown.render(row.body,detail,'codex-thought:'+key);
     else row.body.replaceChildren();
+    paintActivity(row.segment);
     liveThought=streaming ? row : null;
   }
   function tool(message) {
     const key = keyOf(message);
     let row=rows.get(key);
     if (!row) {
-      const box=element('details','codex-tool'), head=element('summary'), title=element('span'), target=element('span','codex-target');
-      box.dataset.member=key;
+      const box=element('details','codex-tool'), head=element('summary'), title=element('span','codex-label');
       const content=element('div','codex-tool-body'), output=element('pre','codex-output'), links=element('div','codex-sources');
       const kind=message.commandKind, icon=kind==='read'?'file':kind==='listFiles'?'folder':kind==='search'||message.search?'search':message.callId?'command':'tool';
-      head.append(glyph(icon),title,target); content.append(output,links); box.append(head,content);
+      head.append(glyph(icon),title); content.append(output,links); box.append(head,content);
       for (const [enabled,label,action] of [[message.callId && inspectCommand,'完整参数与结果',()=>inspectCommand(message.callId)],[message.childActivity && showChildren,'查看子任务',showChildren]]) {
         if (!enabled) continue;
         const button=element('button','quiet small'); button.type='button';button.textContent=label;button.onclick=action;content.append(button);
       }
-      groupFor(message.turnId).body.append(box);
       bindDetail(box,head,choiceKey('tool',key));
       head.addEventListener('click',e=>{if(box.dataset.plain==='true')e.preventDefault();});
-      row={box,head,title,target,output,links};rows.set(key,row);
+      row={box,head,title,output,links,icon};rows.set(key,row);
+      appendActivity(message,row);
     }
     identify(row.box,message);
     const done=message.phase==='end', labels=commandLabels[message.commandKind] || commandLabels.command;
-    row.title.textContent=message.callId ? (message.isError?'命令失败':labels[done?1:0]) :
-      (message.name || '工具') + (message.isError?'失败':'');
-    const subject = message.commandLabel || (message.callId ? message.brief?.split('\n')[0] : message.search?.query) || '';
-    row.target.textContent=subject;row.target.hidden=!subject;
+    const action = message.name || '工具';
+    row.caption = message.callId ? (message.isError ? '命令执行失败' : labels[done?1:0] +
+      (!message.commandKind || message.commandKind==='command' ? '命令' : '')) : action + (message.isError ? '失败' : '');
+    if (message.callId) {
+      // Older gateways sent a classified target or a clipped launcher in commandLabel.
+      const label = message.commandLabel;
+      const fullLabel = (!message.commandKind || message.commandKind==='command') && label && !label.includes('\n… 已省略中间部分 …\n');
+      const legacy = fullLabel ? label : message.brief?.split('\n')[0] || label;
+      const cmd = message.commandPreview || commandPreview(legacy).replace(/\r?\n/g,' ').trim() || label;
+      if (!cmd) row.title.textContent = row.caption;
+      else if (message.isError) row.title.textContent = '命令执行失败（' + cmd + '）';
+      else row.title.textContent = done ? cmd : '正在运行 ' + cmd;
+    } else {
+      row.title.textContent = [row.caption,message.search?.query].filter(Boolean).join(' ');
+    }
     row.box.classList.toggle('failed',!!message.isError);
     if (message.brief !== undefined && row.output.textContent!==message.brief) row.output.textContent=message.brief;
     row.output.hidden=!row.output.textContent;
@@ -182,9 +223,12 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
     }
     row.box.dataset.plain=String(!row.box.querySelector('button') && !row.output.textContent && !row.links.childElementCount);
     row.head.tabIndex=row.box.dataset.plain==='true'?-1:0;
-    if (done && !message.isError && !message.childActivity)
-      groupTools(row.box,message.callId ? message.commandKind || 'command' : 'tool/'+message.name,
-        message.callId ? labels[1]+(message.commandKind==='command' || !message.commandKind ? '命令' : '') : message.name || '工具');
+    paintActivity(row.segment);
+  }
+  function appendComment(row,turn) {
+    const group = groupFor(turn);
+    group.segment = null; liveThought = null;
+    group.body.append(row);
   }
   function answer(turn) {
     for (const group of groups) if (group.turn===turn) {group.answer=true;paintGroup(group);}
@@ -219,7 +263,7 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
       if(message.role==='assistant' && message.phase==='commentary' && !message.persistent) {
         const row=liveComment || element('div','codex-commentary md');liveComment=null;
         identify(row,message);renderComment(row,message,cached);
-        if (!row.parentNode) groupFor(turn).body.append(row);
+        if (!row.parentNode) appendComment(row,turn);
         return true;
       }
       if(message.role==='assistant' && !message.persistent) answer(turn);
@@ -229,7 +273,7 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
     thinking(frame) {thought(frame.text,frame,true);},
     draft(text,phase,turn) {
       if (text && phase==='commentary') {
-        if (!liveComment) {liveComment=element('div','codex-commentary md');groupFor(turn).body.append(liveComment);}
+        if (!liveComment) {liveComment=element('div','codex-commentary md');appendComment(liveComment,turn);}
         markdown.render(liveComment,text,'draft');return true;
       }
       liveComment?.remove();liveComment=null;
@@ -240,6 +284,7 @@ export function codexTranscript(list, {markdown, renderComment, inspectCommand, 
     reveal(node) {
       for(let box=node.closest('details');box;box=box.parentElement.closest('details')) {
         if(box.dataset.preference)remember(box.dataset.preference,true);
+        if(box.classList.contains('codex-batch'))rememberBatch(box,true);
         box.open=true;
       }
     }
