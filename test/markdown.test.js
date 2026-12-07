@@ -67,3 +67,27 @@ test('streamed fences and ordinary hash-prefixed text can be rendered before com
   assert.ok(html.includes('<code data-lang="js">\tconst value = 1;</code>'));
   assert.ok(renderMarkdown('~~~').includes('title="复制代码" disabled'));
 });
+
+test('会话截图只在正文引用处显示一张图片卡', () => {
+  const source = '图前\n\n![结果图](<图集 1/结果(示例).jpg>)\n\n图后';
+  const html = renderMarkdown(source, undefined, {imageCards:true});
+  assert.equal(html.match(/class="local-image"/g)?.length, 1);
+  assert.equal(html.match(/结果图/g)?.length, 1);
+  assert.ok(html.includes('data-image-path="图集 1/结果(示例).jpg"'));
+  assert.ok(html.indexOf('图前') < html.indexOf('class="local-image"'));
+  assert.ok(html.indexOf('图后') > html.indexOf('</button>'));
+  assert.ok(!html.includes('!'));
+  const restricted = renderMarkdown(source);
+  assert.ok(restricted.includes('结果图'));
+  assert.ok(!restricted.includes('data-image-path'));
+});
+
+test('代码示例与外部图片不触发工作区图片读取', () => {
+  const source = ['`![示例](demo.png)`', '', '~~~md', '![围栏](demo.png)', '~~~', '', '![网址](https://example.com/demo.png)'].join('\n');
+  const html = renderMarkdown(source, undefined, {imageCards:true});
+  assert.ok(html.includes('<code>![示例](demo.png)</code>'));
+  assert.ok(html.includes('![围栏](demo.png)</code>'));
+  assert.ok(html.includes('href="https://example.com/demo.png"'));
+  assert.ok(!html.includes('data-image-path'));
+  assert.ok(!html.includes('<img'));
+});

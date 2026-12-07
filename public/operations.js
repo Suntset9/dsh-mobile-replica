@@ -65,16 +65,21 @@ export function operations({
   document.getElementById('inspection-close').onclick = () => document.getElementById('inspection').close();
   const extra=moreTools({client,call,chat,workspace,sheet,show,notice,download,refresh,startWorktreeChat});
   const localImages = new Map();
+  const inlineReads = new Map();
   const clearImages = () => {
+    inlineReads.clear();
     for (const url of localImages.values()) URL.revokeObjectURL(url);
     localImages.clear();
   };
-  async function fileBytes(path, cwd, budget = 32 * 1024 * 1024) {
+  async function fileBytes(path, cwd, budget = 32 * 1024 * 1024, session) {
+    const owner = client.device;
     const chunks = [];
     let offset = 0,
       total;
     for (;;) {
-      const page = await client.readFile(path, { workspace: cwd, offset });
+      if (client.device !== owner || (session && chat()?.id !== session))
+        throw new DOMException('会话已切换', 'AbortError');
+      const page = await client.readFile(path, { workspace: cwd, offset, session });
       if (
         !Number.isSafeInteger(page.total) ||
         page.total > budget ||
@@ -113,20 +118,20 @@ export function operations({
       );
     } else download(new Blob([bytes], { type }), name);
   }
-  async function inlineImage(el, path, cwd) {
-    const key = cwd + '/' + path;
-    if (!localImages.has(key)) {
-      const bytes = await fileBytes(path, cwd, 12 * 1024 * 1024);
-      if (!el.isConnected) return;
-      if (!localImages.has(key))
-        localImages.set(key, URL.createObjectURL(new Blob([bytes], { type: blobType(path) })));
-    }
-    if (!el.isConnected) return;
-    const image = document.createElement('img');
-    image.alt = el.textContent || leaf(path);
-    image.src = localImages.get(key);
-    el.replaceChildren(image);
-    el.onclick = () => viewImage(localImages.get(key), el);
+  async function inlineImage(path, cwd, session) {
+    const key = JSON.stringify([session,cwd,path]);
+    if (localImages.has(key)) return localImages.get(key);
+    if (inlineReads.has(key)) return inlineReads.get(key);
+    const task = fileBytes(path, cwd, 12 * 1024 * 1024, session).then(bytes => {
+      if (inlineReads.get(key) !== task) throw new DOMException('会话已切换','AbortError');
+      const url = URL.createObjectURL(new Blob([bytes], {type:blobType(path)}));
+      localImages.set(key,url);
+      return url;
+    }).finally(() => {
+      if (inlineReads.get(key) === task) inlineReads.delete(key);
+    });
+    inlineReads.set(key,task);
+    return task;
   }
   function fileMenu(path, cwd, back) {
     sheet(leaf(path), [
